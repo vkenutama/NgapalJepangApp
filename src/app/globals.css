@@ -1,26 +1,302 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --background: #f8f7f4;
+  --surface: #ffffff;
+  --surface-muted: #f4f4f5;
+  --foreground: #18181b;
+  --muted: #71717a;
+  --border: #e4e4e7;
+  --accent: #5d6ca8;
+  --accent-hover: #4e5c96;
+  --accent-fg: #ffffff;
+  --accent-soft: rgba(93, 108, 168, 0.12);
+  --matcha: #3d7a5a;
+  --aizome: #4e7396;
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
+  --font-sans: var(--font-geist-sans), "Hiragino Sans", "Yu Gothic UI", "Meiryo", sans-serif;
+  --font-serif: var(--font-noto-serif-jp), "Hiragino Mincho ProN", "Yu Mincho", serif;
   --font-mono: var(--font-geist-mono);
 }
 
+html.dark {
+  --background: #101114;
+  --surface: #18181b;
+  --surface-muted: #222226;
+  --foreground: #f4f4f5;
+  --muted: #a1a1aa;
+  --border: #27272a;
+  --accent: #95a4e2;
+  --accent-hover: #a7b5ec;
+  --accent-fg: #101114;
+  --accent-soft: rgba(149, 164, 226, 0.16);
+  --matcha: #68b088;
+  --aizome: #7eb0d4;
+}
+
 @media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+  :root:not(.light) {
+    --background: #101114;
+    --surface: #18181b;
+    --surface-muted: #222226;
+    --foreground: #f4f4f5;
+    --muted: #a1a1aa;
+    --border: #27272a;
+    --accent: #95a4e2;
+    --accent-hover: #a7b5ec;
+    --accent-fg: #101114;
+    --accent-soft: rgba(149, 164, 226, 0.16);
+    --matcha: #68b088;
+    --aizome: #7eb0d4;
   }
 }
 
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: var(--font-sans);
+  text-rendering: optimizeLegibility;
 }
+
+::selection {
+  background: var(--accent-soft);
+  color: var(--foreground);
+}
+
+.font-editorial {
+  font-family: var(--font-serif);
+}
+
+ruby rt {
+  font-size: 0.56em;
+  line-height: 1;
+  color: var(--accent);
+  font-weight: 500;
+}
+
+html.dark ruby rt {
+  color: var(--accent);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not(.light) ruby rt {
+    color: var(--accent);
+  }
+}
+
+ruby.ruby-hover {
+  cursor: help;
+}
+
+ruby.ruby-hover rt {
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+ruby.ruby-hover:hover rt,
+ruby.ruby-hover:focus-within rt {
+  opacity: 1;
+}
+
+/* Prevent iOS Safari / iOS PWA from auto-zooming when focusing inputs < 16px */
+@supports (-webkit-touch-callout: none) {
+  input:not([type="checkbox"]):not([type="radio"]),
+  textarea,
+  select {
+    font-size: 16px !important;
+  }
+}
+
+/* Subtle warm scrollbar */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--muted);
+}
+
+@keyframes sakura-fall {
+  0% {
+    transform: translate3d(0, -10vh, 0) rotate(var(--sakura-rot, 0deg));
+  }
+  50% {
+    transform: translate3d(var(--sakura-drift, 20px), 52vh, 0)
+      rotate(calc(var(--sakura-rot, 0deg) + 140deg));
+  }
+  100% {
+    transform: translate3d(calc(var(--sakura-drift, 20px) * -0.4), 112vh, 0)
+      rotate(calc(var(--sakura-rot, 0deg) + 290deg));
+  }
+}
+
+.sakura-petal {
+  will-change: transform;
+  animation-name: sakura-fall;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+  filter: drop-shadow(0 0 5px rgba(226, 134, 162, 0.32));
+}
+
+html.dark .sakura-petal {
+  filter: drop-shadow(0 0 7px rgba(244, 184, 204, 0.42));
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not(.light) .sakura-petal {
+    filter: drop-shadow(0 0 7px rgba(244, 184, 204, 0.42));
+  }
+}
+
+/* Seasonal backdrop scene animations */
+@keyframes seasonal-twinkle {
+  0%,
+  100% {
+    opacity: 0.2;
+    transform: scale(0.75);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.2);
+  }
+}
+
+@keyframes seasonal-glow {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes seasonal-sway {
+  0%,
+  100% {
+    transform: rotate(-3.5deg);
+  }
+  50% {
+    transform: rotate(3.5deg);
+  }
+}
+
+@keyframes seasonal-aurora {
+  0% {
+    transform: translateX(-6%) skewX(-8deg) scaleY(0.9);
+    opacity: 0.45;
+  }
+  50% {
+    transform: translateX(6%) skewX(8deg) scaleY(1.1);
+    opacity: 0.95;
+  }
+  100% {
+    transform: translateX(-6%) skewX(-8deg) scaleY(0.9);
+    opacity: 0.45;
+  }
+}
+
+@keyframes seasonal-cloud {
+  from {
+    transform: translateX(-30vw);
+  }
+  to {
+    transform: translateX(130vw);
+  }
+}
+
+.seasonal-twinkle,
+.seasonal-glow,
+.seasonal-bulb {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.seasonal-twinkle {
+  animation: seasonal-twinkle 4s ease-in-out infinite;
+}
+
+.seasonal-glow {
+  animation: seasonal-glow 3.6s ease-in-out infinite;
+}
+
+.seasonal-bulb {
+  animation: seasonal-glow 2.4s ease-in-out infinite;
+}
+
+.seasonal-sway {
+  transform-box: fill-box;
+  transform-origin: 50% 0%;
+  animation: seasonal-sway 6s ease-in-out infinite;
+}
+
+.seasonal-aurora {
+  animation: seasonal-aurora 16s ease-in-out infinite;
+}
+
+.seasonal-cloud {
+  animation: seasonal-cloud 120s linear infinite;
+}
+
+.seasonal-flake {
+  will-change: transform;
+  animation-name: sakura-fall;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+  filter: drop-shadow(0 0 4px rgba(125, 190, 235, 0.45));
+}
+
+html.dark .seasonal-flake {
+  filter: drop-shadow(0 0 5px rgba(200, 225, 255, 0.55));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sakura-backdrop {
+    display: none;
+  }
+  .flashcard-inner {
+    transition-duration: 0.01ms;
+  }
+}
+
+/* 3D Flashcard Flip */
+.flashcard-scene {
+  perspective: 1200px;
+}
+
+.flashcard-inner {
+  display: grid;
+  transform-style: preserve-3d;
+  transition: transform 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+.flashcard-inner.is-flipped {
+  transform: rotateY(180deg);
+}
+
+.flashcard-face {
+  grid-area: 1 / 1;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.flashcard-face-back {
+  transform: rotateY(180deg);
+}
+

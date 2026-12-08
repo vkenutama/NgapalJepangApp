@@ -1,0 +1,170 @@
+const DEFAULT_SERVER_URL = "http://localhost:3000";
+
+let serverUrl = DEFAULT_SERVER_URL;
+let bookmarkKind = "kotoba";
+let immersionKind = "dokkai";
+
+function todayYmd() {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+function showBanner(msg, type) {
+  const el = document.getElementById("status-banner");
+  el.textContent = msg;
+  el.className = `banner ${type}`;
+}
+
+async function init() {
+  const stored = await chrome.storage.sync.get(["serverUrl"]);
+  if (stored.serverUrl) serverUrl = stored.serverUrl.replace(/\/+$/, "");
+  document.getElementById("server-url").value = serverUrl;
+  document.getElementById("im-date").value = todayYmd();
+
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (tab?.url && tab.url.startsWith("http")) {
+    document.getElementById("bm-url").value = tab.url;
+    document.getElementById("im-url").value = tab.url;
+    document.getElementById("im-title").value = tab.title || "";
+    if (tab.url.includes("youtube.com") || tab.url.includes("youtu.be")) {
+      setImmersionKind("douga");
+    }
+  }
+}
+
+function setBookmarkKind(kind) {
+  bookmarkKind = kind;
+  document.querySelectorAll("[data-bkind]").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.bkind === kind);
+  });
+  document.getElementById("bm-term-label").textContent =
+    kind === "kotoba" ? "Kata (Kanji / Kana) *" : "Pola Kalimat *";
+  document.getElementById("bm-reading-label").textContent =
+    kind === "kotoba" ? "Cara Baca (Opsional)" : "Koneksi (Opsional)";
+}
+
+function setImmersionKind(kind) {
+  immersionKind = kind;
+  document.querySelectorAll("[data-ikind]").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.ikind === kind);
+  });
+}
+
+document.querySelectorAll(".tab").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const target = btn.dataset.tab;
+    document.querySelectorAll(".tab").forEach((t) => {
+      t.classList.toggle("active", t.dataset.tab === target);
+    });
+    document
+      .getElementById("bookmark-form")
+      .classList.toggle("hidden", target !== "bookmark");
+    document
+      .getElementById("immersion-form")
+      .classList.toggle("hidden", target !== "immersion");
+  });
+});
+
+document.querySelectorAll("[data-bkind]").forEach((btn) => {
+  btn.addEventListener("click", () => setBookmarkKind(btn.dataset.bkind));
+});
+
+document.querySelectorAll("[data-ikind]").forEach((btn) => {
+  btn.addEventListener("click", () => setImmersionKind(btn.dataset.ikind));
+});
+
+document.getElementById("open-app-btn").addEventListener("click", () => {
+  chrome.tabs.create({ url: serverUrl });
+});
+
+document.getElementById("toggle-settings").addEventListener("click", () => {
+  document.getElementById("settings-box").classList.toggle("hidden");
+});
+
+document.getElementById("save-server").addEventListener("click", async () => {
+  const val = document.getElementById("server-url").value.trim();
+  if (!val) return;
+  serverUrl = val.replace(/\/+$/, "");
+  await chrome.storage.sync.set({ serverUrl });
+  showBanner(`Server URL disimpan: ${serverUrl}`, "ok");
+});
+
+document
+  .getElementById("bookmark-form")
+  .addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const btn = document.getElementById("bm-submit");
+    const term = document.getElementById("bm-term").value.trim();
+    const reading = document.getElementById("bm-reading").value.trim();
+    const sourceUrl = document.getElementById("bm-url").value.trim();
+    if (!term) return;
+
+    btn.disabled = true;
+    try {
+      const res = await fetch(`${serverUrl}/api/inbox`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          kind: bookmarkKind,
+          term,
+          reading,
+          sourceUrl,
+        }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      document.getElementById("bm-term").value = "";
+      document.getElementById("bm-reading").value = "";
+      showBanner(`Tersimpan ke Bookmark: "${term}"`, "ok");
+    } catch {
+      showBanner(
+        `Gagal terhubung ke ${serverUrl}. Pastikan npm run dev berjalan.`,
+        "err"
+      );
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+document
+  .getElementById("immersion-form")
+  .addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const btn = document.getElementById("im-submit");
+    const title = document.getElementById("im-title").value.trim();
+    const jlptLevel = document.getElementById("im-jlpt").value;
+    const scheduledDate = document.getElementById("im-date").value;
+    const sourceUrl = document.getElementById("im-url").value.trim();
+    const content = document.getElementById("im-content").value.trim();
+    if (!title) return;
+
+    btn.disabled = true;
+    try {
+      const res = await fetch(`${serverUrl}/api/immersion`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          kind: immersionKind,
+          title,
+          jlptLevel,
+          scheduledDate,
+          sourceUrl,
+          content,
+        }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      document.getElementById("im-content").value = "";
+      showBanner(`Tersimpan ke Immersion: "${title}"`, "ok");
+    } catch {
+      showBanner(
+        `Gagal terhubung ke ${serverUrl}. Pastikan npm run dev berjalan.`,
+        "err"
+      );
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+init();

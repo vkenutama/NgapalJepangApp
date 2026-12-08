@@ -1,0 +1,2256 @@
+"use client";
+
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import { useParams, useRouter } from "next/navigation";
+import {
+  AlertTriangle,
+  ArrowDownAZ,
+  ArrowLeft,
+  ArrowUp,
+  ArrowUpDown,
+  BarChart3,
+  BookOpen,
+  CheckCircle2,
+  CheckSquare,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  Copy,
+  FileText,
+  FolderInput,
+  FolderPlus,
+  GraduationCap,
+  Grid2x2,
+  History,
+  Layers,
+  LayoutList,
+  Package,
+  PauseCircle,
+  Pencil,
+  Play,
+  PlayCircle,
+  Plus,
+  RotateCcw,
+  Search,
+  Settings,
+  SlidersHorizontal,
+  Sparkles,
+  Square,
+  Trash2,
+  TrendingDown,
+  Upload,
+  Volume2,
+  X,
+  Zap,
+} from "lucide-react";
+import { CardProgressModal } from "@/components/CardProgressModal";
+import { useConfirm } from "@/components/ConfirmDialogProvider";
+import { DeckSelect, type DeckSelectItem } from "@/components/DeckSelect";
+import { FuriganaText } from "@/components/FuriganaText";
+import { MeaningText } from "@/components/MeaningText";
+import { ModernSelect } from "@/components/ModernSelect";
+import { StudyPickerModal } from "@/components/StudyPickerModal";
+import { useTts } from "@/components/TtsProvider";
+import {
+  formatDueStatus,
+  isCardDueNow,
+  isCardWeak,
+  sortNoteItems,
+  TERM_SORT_OPTIONS,
+  type TermSortKey,
+} from "@/lib/card-sort";
+import { matchesSearchQuery } from "@/lib/search";
+import { stripFurigana } from "@/lib/furigana";
+import {
+  formatPartOfSpeech,
+  parseFieldDefsJson,
+  parseFieldsJson,
+} from "@/lib/types";
+
+interface NoteItem {
+  id: string;
+  fieldsJson: string;
+  tags: string;
+  createdAt?: string;
+  deck: {
+    id: string;
+    name: string;
+  };
+  noteType: {
+    id: string;
+    name: string;
+    kind: string;
+    fieldsJson: string;
+    frontField: string;
+    backField: string;
+  };
+  cards: {
+    id: string;
+    state: number;
+    reps: number;
+    lapses?: number;
+    due: string;
+    suspended?: boolean;
+    masteryScore?: number;
+    masteryStage?: number;
+    scheduledDays?: number;
+  }[];
+}
+
+interface SubdeckItem {
+  id: string;
+  name: string;
+  category: string;
+  cardCount: number;
+  noteCount: number;
+  subdeckCount: number;
+  newCount: number;
+  learningCount: number;
+  reviewDueCount: number;
+  dueCount: number;
+}
+
+interface DeckDetail {
+  id: string;
+  name: string;
+  description: string | null;
+  category: string;
+  dailyReviewLimit?: number | null;
+  breadcrumbs?: { id: string; name: string }[];
+  subdecks?: SubdeckItem[];
+  stats?: {
+    cardCount: number;
+    newCount: number;
+    learningCount: number;
+    reviewDueCount: number;
+    dueCount: number;
+    studiedCount: number;
+    masteredCount?: number;
+    avgMastery?: number;
+    dailyReviewLimit?: number | null;
+    effectiveDailyReviewLimit?: number;
+    reviewedTodayCount?: number;
+  };
+  notes: NoteItem[];
+}
+
+const STATE_BADGE: Record<number, { label: string; style: string }> = {
+  0: {
+    label: "New cards",
+    style:
+      "bg-purple-100 text-purple-700 dark:bg-purple-500/20 dark:text-purple-300",
+  },
+  1: {
+    label: "Learning",
+    style:
+      "bg-rose-100 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300",
+  },
+  2: {
+    label: "Review",
+    style:
+      "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300",
+  },
+  3: {
+    label: "Relearning",
+    style:
+      "bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300",
+  },
+};
+
+export default function DeckDetailPage() {
+  const confirmDialog = useConfirm();
+  const params = useParams<{ id: string }>();
+  const router = useRouter();
+  const [deck, setDeck] = useState<DeckDetail | null>(null);
+  const [query, setQuery] = useState("");
+  const [stateFilter, setStateFilter] = useState<
+    "all" | "due" | "weak" | "0" | "1" | "2"
+  >("all");
+  const [sortBy, setSortBy] = useState<TermSortKey>("newest");
+  const [termPage, setTermPage] = useState(0);
+  const [pageInput, setPageInput] = useState("1");
+  const [termsPerPage, setTermsPerPage] = useState<25 | 50 | 100>(50);
+  const [compactView, setCompactView] = useState(false);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    setTermPage(0);
+  }, [query, stateFilter, sortBy, termsPerPage]);
+
+  useEffect(() => {
+    setPageInput(String(termPage + 1));
+  }, [termPage]);
+
+  useEffect(() => {
+    try {
+      const savedSize = Number(localStorage.getItem("ngapal:deck-page-size"));
+      if (savedSize === 25 || savedSize === 50 || savedSize === 100) {
+        setTermsPerPage(savedSize);
+      }
+      const savedCompact = localStorage.getItem("ngapal:deck-compact-view");
+      if (savedCompact === "true") {
+        setCompactView(true);
+      }
+    } catch {}
+  }, []);
+
+  function handlePageSizeChange(nextSize: 25 | 50 | 100) {
+    setTermsPerPage(nextSize);
+    try {
+      localStorage.setItem("ngapal:deck-page-size", String(nextSize));
+    } catch {}
+  }
+
+  function toggleCompactView() {
+    setCompactView((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem("ngapal:deck-compact-view", String(next));
+      } catch {}
+      return next;
+    });
+  }
+
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem("ngapal:deck-sort");
+      if (saved && TERM_SORT_OPTIONS.some((o) => o.value === saved)) {
+        setSortBy(saved as TermSortKey);
+      }
+    } catch {}
+  }, []);
+
+  function handleSortChange(next: TermSortKey) {
+    setSortBy(next);
+    try {
+      localStorage.setItem("ngapal:deck-sort", next);
+    } catch {}
+  }
+
+  const [showSubCreate, setShowSubCreate] = useState(false);
+  const [subName, setSubName] = useState("");
+  const [subQuery, setSubQuery] = useState("");
+  const [creatingSub, setCreatingSub] = useState(false);
+
+  // Inline edit state
+  const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
+  const [editFields, setEditFields] = useState<Record<string, string>>({});
+  const [editTags, setEditTags] = useState("");
+  const [editDeckId, setEditDeckId] = useState("");
+  const [savingEdit, setSavingEdit] = useState(false);
+
+  // Bulk management state
+  const [allDecks, setAllDecks] = useState<DeckSelectItem[]>([]);
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [bulkTargetDeckId, setBulkTargetDeckId] = useState("");
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [showStudyPicker, setShowStudyPicker] = useState(false);
+  const [showModePicker, setShowModePicker] = useState(false);
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const [showLimitModal, setShowLimitModal] = useState(false);
+  const [deckNameInput, setDeckNameInput] = useState("");
+  const [deckDescInput, setDeckDescInput] = useState("");
+  const [deckCategoryInput, setDeckCategoryInput] = useState("mixed");
+  const [limitInput, setLimitInput] = useState("");
+  const [savingLimit, setSavingLimit] = useState(false);
+  const [limitError, setLimitError] = useState("");
+  const [showScrollTop, setShowScrollTop] = useState(false);
+  const [progressNoteId, setProgressNoteId] = useState<string | null>(null);
+
+  useEffect(() => {
+    const onScroll = () => setShowScrollTop(window.scrollY > 280);
+    onScroll();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, []);
+  const [contextMenu, setContextMenu] = useState<{
+    note: NoteItem;
+    x: number;
+    y: number;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!contextMenu) return;
+    const close = () => setContextMenu(null);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setContextMenu(null);
+    };
+    window.addEventListener("click", close);
+    window.addEventListener("scroll", close, true);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("click", close);
+      window.removeEventListener("scroll", close, true);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [contextMenu]);
+
+  const loadDeck = useCallback(async () => {
+    try {
+      const [deckRes, listRes] = await Promise.all([
+        fetch(`/api/decks/${params.id}`),
+        fetch("/api/decks"),
+      ]);
+      if (!deckRes.ok) {
+        setDeck(null);
+        return;
+      }
+      const deckData = await deckRes.json();
+      setDeck(deckData.deck);
+
+      if (listRes.ok) {
+        const listData = await listRes.json();
+        const decksList: DeckSelectItem[] = listData.decks ?? [];
+        setAllDecks(decksList);
+        if (!bulkTargetDeckId) {
+          const other = decksList.find((d) => d.id !== params.id);
+          if (other) setBulkTargetDeckId(other.id);
+        }
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, [bulkTargetDeckId, params.id]);
+
+  useEffect(() => {
+    loadDeck();
+    const onAdded = () => loadDeck();
+    window.addEventListener("ngapal:note-added", onAdded);
+    return () => window.removeEventListener("ngapal:note-added", onAdded);
+  }, [loadDeck]);
+
+  useEffect(() => {
+    if (!exportMenuOpen) return;
+    const close = () => setExportMenuOpen(false);
+    window.addEventListener("click", close);
+    return () => window.removeEventListener("click", close);
+  }, [exportMenuOpen]);
+
+  const { toggleSpeak, isSpeakingText } = useTts();
+
+  function speakJapanese(text: string) {
+    toggleSpeak(text);
+  }
+
+  function startEdit(note: NoteItem) {
+    setEditingNoteId(note.id);
+    setEditFields(parseFieldsJson(note.fieldsJson));
+    setEditTags(note.tags);
+    setEditDeckId(note.deck?.id ?? params.id);
+  }
+
+  async function handleSaveEdit(e: React.FormEvent, noteId: string) {
+    e.preventDefault();
+    setSavingEdit(true);
+    try {
+      const res = await fetch(`/api/notes/${noteId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          fields: editFields,
+          tags: editTags,
+          ...(editDeckId ? { deckId: editDeckId } : {}),
+        }),
+      });
+      if (res.ok) {
+        setEditingNoteId(null);
+        await loadDeck();
+      }
+    } finally {
+      setSavingEdit(false);
+    }
+  }
+
+  function toggleSelect(noteId: string) {
+    setSelectedIds((prev) =>
+      prev.includes(noteId)
+        ? prev.filter((id) => id !== noteId)
+        : [...prev, noteId]
+    );
+  }
+
+  async function runBulkAction(
+    action: "move" | "suspend" | "unsuspend" | "reset" | "delete"
+  ) {
+    if (selectedIds.length === 0) return;
+    if (
+      action === "delete" &&
+      !(await confirmDialog({
+        title: "Hapus Kartu Terpilih",
+        message: `Hapus ${selectedIds.length} kartu terpilih?`,
+        confirmLabel: "Hapus",
+        variant: "danger",
+      }))
+    ) {
+      return;
+    }
+    if (
+      action === "reset" &&
+      !(await confirmDialog({
+        title: "Reset Progres FSRS",
+        message: `Reset progres FSRS untuk ${selectedIds.length} kartu terpilih?`,
+        confirmLabel: "Reset",
+        variant: "warning",
+      }))
+    ) {
+      return;
+    }
+
+    setBulkBusy(true);
+    try {
+      const res = await fetch("/api/notes/bulk", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          noteIds: selectedIds,
+          action,
+          targetDeckId: action === "move" ? bulkTargetDeckId : undefined,
+        }),
+      });
+      if (res.ok) {
+        setSelectedIds([]);
+        setSelectionMode(false);
+        await loadDeck();
+      }
+    } finally {
+      setBulkBusy(false);
+    }
+  }
+
+  async function handleDeleteNote(noteId: string) {
+    if (
+      !(await confirmDialog({
+        title: "Hapus Catatan",
+        message: "Hapus catatan dan kartunya?",
+        confirmLabel: "Hapus",
+        variant: "danger",
+      }))
+    ) {
+      return;
+    }
+    await fetch(`/api/notes/${noteId}`, { method: "DELETE" });
+    await loadDeck();
+  }
+
+  async function handleDeleteDeck() {
+    if (
+      !(await confirmDialog({
+        title: "Hapus Deck",
+        message: "Hapus seluruh deck ini beserta semua kartu dan subdeck-nya?",
+        confirmLabel: "Hapus Deck",
+        variant: "danger",
+      }))
+    ) {
+      return;
+    }
+    const res = await fetch(`/api/decks/${params.id}`, { method: "DELETE" });
+    if (res.ok) router.push("/");
+  }
+
+  async function handleCreateSubdeck(e: React.FormEvent) {
+    e.preventDefault();
+    if (!subName.trim() || !deck) return;
+    setCreatingSub(true);
+    try {
+      const res = await fetch("/api/decks", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: subName.trim(),
+          category: deck.category,
+          parentId: deck.id,
+        }),
+      });
+      if (res.ok) {
+        setSubName("");
+        setShowSubCreate(false);
+        await loadDeck();
+      }
+    } finally {
+      setCreatingSub(false);
+    }
+  }
+
+  const stateCounts = useMemo(() => {
+    const notes = deck?.notes ?? [];
+    const now = new Date();
+    let newC = 0;
+    let learnC = 0;
+    let revC = 0;
+    let dueC = 0;
+    let weakC = 0;
+    for (const n of notes) {
+      const card = n.cards[0];
+      const st = card?.state ?? 0;
+      if (st === 0) newC++;
+      else if (st === 1 || st === 3) learnC++;
+      else if (st === 2) revC++;
+      if (isCardDueNow(card, now)) dueC++;
+      if (isCardWeak(card)) weakC++;
+    }
+    return { total: notes.length, newC, learnC, revC, dueC, weakC };
+  }, [deck?.notes]);
+
+  const filteredNotes = useMemo(() => {
+    const notes = deck?.notes ?? [];
+    const now = new Date();
+    const filtered = notes.filter((n) => {
+      const card = n.cards[0];
+      const st = card?.state ?? 0;
+      if (stateFilter === "due" && !isCardDueNow(card, now)) return false;
+      if (stateFilter === "weak" && !isCardWeak(card)) return false;
+      if (stateFilter === "0" && st !== 0) return false;
+      if (stateFilter === "1" && st !== 1 && st !== 3) return false;
+      if (stateFilter === "2" && st !== 2) return false;
+
+      if (!query.trim()) return true;
+      return matchesSearchQuery(query, n.fieldsJson, n.tags);
+    });
+
+    return sortNoteItems(
+      filtered,
+      sortBy,
+      (n) => parseFieldsJson(n.fieldsJson)[n.noteType.frontField] ?? ""
+    );
+  }, [deck?.notes, query, sortBy, stateFilter]);
+
+  if (loading) {
+    return <div className="p-6 text-sm text-stone-500">Memuat deck...</div>;
+  }
+
+  if (!deck) {
+    return (
+      <div className="p-6 space-y-3">
+        <p className="text-sm text-stone-500">Deck tidak ditemukan.</p>
+        <Link href="/" className="text-sm text-indigo-600 hover:underline">
+          ← Kembali ke Dashboard
+        </Link>
+      </div>
+    );
+  }
+
+  const rawReadyToday =
+    (deck.stats?.dueCount ?? 0) + (deck.stats?.newCount ?? 0);
+  const effectiveDailyLimit =
+    deck.stats?.effectiveDailyReviewLimit ?? 200;
+  const reviewedTodayCount = deck.stats?.reviewedTodayCount ?? 0;
+  const remainingDailyBudget = Math.max(
+    0,
+    effectiveDailyLimit - reviewedTodayCount
+  );
+  const readyToday = Math.min(rawReadyToday, remainingDailyBudget);
+
+  function openLimitModal() {
+    setDeckNameInput(deck?.name ?? "");
+    setDeckDescInput(deck?.description ?? "");
+    setDeckCategoryInput(deck?.category ?? "mixed");
+    setLimitInput(
+      deck?.stats?.dailyReviewLimit != null
+        ? String(deck.stats.dailyReviewLimit)
+        : ""
+    );
+    setLimitError("");
+    setShowLimitModal(true);
+  }
+
+  async function saveDeckSettings(nextLimit: number | null) {
+    if (!deck) return;
+    const trimmedName = deckNameInput.trim();
+    if (!trimmedName) {
+      setLimitError("Nama deck tidak boleh kosong.");
+      return;
+    }
+    setSavingLimit(true);
+    setLimitError("");
+    try {
+      const res = await fetch(`/api/decks/${deck.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: trimmedName,
+          description: deckDescInput.trim(),
+          category: deckCategoryInput,
+          dailyReviewLimit: nextLimit,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setLimitError(data.error || "Gagal menyimpan pengaturan deck.");
+        return;
+      }
+      setShowLimitModal(false);
+      await loadDeck();
+    } catch {
+      setLimitError("Terjadi kesalahan jaringan saat menyimpan.");
+    } finally {
+      setSavingLimit(false);
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      {/* Header & Breadcrumb */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <div className="flex items-center flex-wrap gap-1 text-xs text-stone-500 mb-1">
+            <Link
+              href="/"
+              className="inline-flex items-center gap-1 hover:text-stone-900 dark:hover:text-stone-200"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              Semua Deck
+            </Link>
+            {(deck.breadcrumbs ?? []).map((bc) => (
+              <React.Fragment key={bc.id}>
+                <ChevronRight className="w-3 h-3 text-stone-400" />
+                <Link
+                  href={`/decks/${bc.id}`}
+                  className="hover:text-stone-900 dark:hover:text-stone-200"
+                >
+                  {bc.name}
+                </Link>
+              </React.Fragment>
+            ))}
+          </div>
+          <h1 className="text-xl sm:text-2xl font-bold tracking-tight">
+            {deck.name}
+          </h1>
+          {deck.description && (
+            <p className="text-sm text-stone-500 dark:text-stone-400">
+              {deck.description}
+            </p>
+          )}
+          {deck.stats && (
+            <div className="flex flex-wrap items-center gap-2 mt-2 text-xs">
+              {readyToday > 0 ? (
+                <span
+                  title={`${deck.stats.dueCount} jatuh tempo + ${deck.stats.newCount} kartu baru`}
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-rose-500 text-white font-bold tabular-nums shadow-xs"
+                >
+                  <Clock className="w-3.5 h-3.5" />
+                  <span>{readyToday} Siap Direview</span>
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-semibold">
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  <span>Selesai Hari Ini</span>
+                </span>
+              )}
+              <span
+                title={`${deck.stats.newCount} Kartu Baru`}
+                aria-label={`${deck.stats.newCount} Kartu Baru`}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-sky-50 text-sky-700 dark:bg-sky-500/15 dark:text-sky-300 font-semibold tabular-nums"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>{deck.stats.newCount}</span>
+              </span>
+              <span
+                title={`${deck.stats.learningCount} Salah / Belajar`}
+                aria-label={`${deck.stats.learningCount} Salah / Belajar`}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-rose-50 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300 font-semibold tabular-nums"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>{deck.stats.learningCount}</span>
+              </span>
+              <span
+                title={`${deck.stats.reviewDueCount} Sisa Review`}
+                aria-label={`${deck.stats.reviewDueCount} Sisa Review`}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300 font-semibold tabular-nums"
+              >
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                <span>{deck.stats.reviewDueCount}</span>
+              </span>
+              <span
+                title={`${deck.stats.cardCount} Total Kartu`}
+                aria-label={`${deck.stats.cardCount} Total Kartu`}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-stone-100 text-stone-600 dark:bg-stone-800 dark:text-stone-300 font-medium tabular-nums"
+              >
+                <Layers className="w-3.5 h-3.5" />
+                <span>{deck.stats.cardCount} Cards</span>
+              </span>
+            </div>
+          )}
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              setExportMenuOpen(false);
+              setShowModePicker(true);
+            }}
+            title="Mulai Belajar / Review"
+            aria-label="Mulai Belajar / Review"
+            className="h-9 px-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 dark:bg-indigo-500 dark:hover:bg-indigo-400 text-white inline-flex items-center gap-1.5 text-xs font-semibold transition-colors shadow-xs"
+          >
+            <GraduationCap className="w-4 h-4" />
+            <span>Mulai</span>
+            {readyToday > 0 && (
+              <span className="ml-0.5 px-1.5 py-0.5 rounded-full bg-white/20 text-[10px] font-bold tabular-nums leading-none">
+                {readyToday}
+              </span>
+            )}
+          </button>
+
+          {showModePicker && (
+            <div
+              onClick={() => setShowModePicker(false)}
+              className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+            >
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="w-full max-w-md rounded-3xl bg-white dark:bg-[#18181B] border border-stone-200 dark:border-stone-800 shadow-2xl p-6 space-y-5"
+              >
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h2 className="text-base font-bold text-stone-900 dark:text-stone-100">
+                      Pilih Mode Sesi
+                    </h2>
+                    <p className="text-xs text-stone-500 dark:text-stone-400">
+                      {deck.name} • {deck.stats?.cardCount ?? 0} total kartu
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowModePicker(false)}
+                    aria-label="Tutup pilihan mode"
+                    className="w-8 h-8 rounded-xl border border-stone-200 dark:border-stone-700 flex items-center justify-center text-stone-500 hover:text-stone-900 hover:bg-stone-100 dark:text-stone-400 dark:hover:text-stone-100 dark:hover:bg-stone-800 transition-colors"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                {/* Clean Geometric Circular Wheel */}
+                <div className="relative mx-auto w-72 h-72 sm:w-80 sm:h-80">
+                  <div className="grid grid-cols-2 grid-rows-2 gap-px w-full h-full rounded-full overflow-hidden bg-stone-200 dark:bg-stone-800 border-2 border-stone-200 dark:border-stone-800 shadow-inner">
+                    {/* Top-Left: Review FSRS */}
+                    {(deck.subdecks?.length ?? 0) > 0 ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowModePicker(false);
+                          setShowStudyPicker(true);
+                        }}
+                        className="group bg-white dark:bg-[#18181B] hover:bg-indigo-50/90 dark:hover:bg-indigo-950/60 flex flex-col items-center justify-center gap-1 pt-4 pr-3 pb-6 pl-5 transition-colors"
+                      >
+                        <div className="w-9 h-9 rounded-full bg-indigo-100 dark:bg-indigo-500/20 text-indigo-600 dark:text-indigo-300 flex items-center justify-center group-hover:scale-110 transition-transform">
+                          <GraduationCap className="w-4 h-4" />
+                        </div>
+                        <span className="text-xs font-bold text-stone-900 dark:text-stone-100">
+                          Review FSRS
+                        </span>
+                        <span className="text-[10px] text-stone-500 dark:text-stone-400">
+                          Pilih Subdeck
+                        </span>
+                      </button>
+                    ) : (
+                      <Link
+                        href={`/study/${deck.id}?mode=fsrs`}
+                        onClick={() => setShowModePicker(false)}
+                        className="group bg-white dark:bg-[#18181B] hover:bg-indigo-50/90 dark:hover:bg-indigo-950/60 flex flex-col items-center justify-center gap-1 pt-4 pr-3 pb-6 pl-5 transition-colors"
+                      >
+                        <div className="w-9 h-9 rounded-full bg-indigo-100 dark:bg-indigo-500/20 text-indigo-600 dark:text-indigo-300 flex items-center justify-center group-hover:scale-110 transition-transform">
+                          <GraduationCap className="w-4 h-4" />
+                        </div>
+                        <span className="text-xs font-bold text-stone-900 dark:text-stone-100">
+                          Review FSRS
+                        </span>
+                        <span className="text-[10px] font-semibold text-indigo-600 dark:text-indigo-400 tabular-nums">
+                          {readyToday} siap review
+                        </span>
+                      </Link>
+                    )}
+
+                    {/* Top-Right: Belajar Kotoba */}
+                    <Link
+                      href={`/learn/${deck.id}`}
+                      onClick={() => setShowModePicker(false)}
+                      className="group bg-white dark:bg-[#18181B] hover:bg-emerald-50/90 dark:hover:bg-emerald-950/60 flex flex-col items-center justify-center gap-1 pt-4 pl-3 pb-6 pr-5 transition-colors"
+                    >
+                      <div className="w-9 h-9 rounded-full bg-emerald-100 dark:bg-emerald-500/20 text-emerald-600 dark:text-emerald-300 flex items-center justify-center group-hover:scale-110 transition-transform">
+                        <BookOpen className="w-4 h-4" />
+                      </div>
+                      <span className="text-xs font-bold text-stone-900 dark:text-stone-100">
+                        Belajar
+                      </span>
+                      <span className="text-[10px] text-stone-500 dark:text-stone-400">
+                        Fokus Kotoba
+                      </span>
+                    </Link>
+
+                    {/* Bottom-Left: Extra / Ahead */}
+                    <Link
+                      href={`/study/${deck.id}?mode=extra_ahead`}
+                      onClick={() => setShowModePicker(false)}
+                      className="group bg-white dark:bg-[#18181B] hover:bg-rose-50/90 dark:hover:bg-rose-950/60 flex flex-col items-center justify-center gap-1 pb-4 pr-3 pt-6 pl-5 transition-colors"
+                    >
+                      <div className="w-9 h-9 rounded-full bg-rose-100 dark:bg-rose-500/20 text-rose-600 dark:text-rose-300 flex items-center justify-center group-hover:scale-110 transition-transform">
+                        <Zap className="w-4 h-4" />
+                      </div>
+                      <span className="text-xs font-bold text-stone-900 dark:text-stone-100">
+                        Extra Ahead
+                      </span>
+                      <span className="text-[10px] text-stone-500 dark:text-stone-400">
+                        Review Lebih Awal
+                      </span>
+                    </Link>
+
+                    {/* Bottom-Right: Knowt Mode */}
+                    <Link
+                      href={`/study/${deck.id}?mode=free`}
+                      onClick={() => setShowModePicker(false)}
+                      className="group bg-white dark:bg-[#18181B] hover:bg-teal-50/90 dark:hover:bg-teal-950/60 flex flex-col items-center justify-center gap-1 pb-4 pl-3 pt-6 pr-5 transition-colors"
+                    >
+                      <div className="w-9 h-9 rounded-full bg-teal-100 dark:bg-teal-500/20 text-teal-600 dark:text-teal-300 flex items-center justify-center group-hover:scale-110 transition-transform">
+                        <Sparkles className="w-4 h-4" />
+                      </div>
+                      <span className="text-xs font-bold text-stone-900 dark:text-stone-100">
+                        Knowt Mode
+                      </span>
+                      <span className="text-[10px] text-stone-500 dark:text-stone-400">
+                        Latihan Bebas
+                      </span>
+                    </Link>
+                  </div>
+
+                  {/* Center Wheel Hub */}
+                  <div className="pointer-events-none absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-12 h-12 rounded-full bg-white dark:bg-[#18181B] border-2 border-stone-200 dark:border-stone-700 shadow-md flex items-center justify-center">
+                    <Play className="w-4 h-4 text-indigo-600 dark:text-indigo-400 ml-0.5" />
+                  </div>
+                </div>
+
+                {/* Today's Review Summary Strip */}
+                {deck.stats && (
+                  <div className="rounded-2xl bg-stone-50 dark:bg-stone-900/70 border border-stone-200/80 dark:border-stone-800 px-4 py-3 flex items-center justify-between gap-3">
+                    <div className="space-y-0.5">
+                      <div className="text-xs font-bold text-stone-900 dark:text-stone-100">
+                        {readyToday > 0
+                          ? `${readyToday} kartu siap direview hari ini`
+                          : "Tidak ada kartu jatuh tempo hari ini"}
+                      </div>
+                      <div className="text-[11px] text-stone-500 dark:text-stone-400 tabular-nums">
+                        {deck.stats.dueCount} jatuh tempo · {deck.stats.newCount} kartu baru · Selesai hari ini:{" "}
+                        {reviewedTodayCount}/{effectiveDailyLimit}
+                      </div>
+                    </div>
+                    <span
+                      className={`shrink-0 px-2.5 py-1 rounded-full text-xs font-bold tabular-nums ${
+                        readyToday > 0
+                          ? "bg-rose-500 text-white"
+                          : "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                      }`}
+                    >
+                      {readyToday}
+                    </span>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={openLimitModal}
+            title="Pengaturan Deck"
+            aria-label="Pengaturan Deck"
+            className={`w-9 h-9 rounded-xl border inline-flex items-center justify-center transition-colors ${
+              deck.stats?.dailyReviewLimit != null
+                ? "bg-indigo-50 border-indigo-200 text-indigo-700 hover:bg-indigo-100 dark:bg-indigo-500/15 dark:border-indigo-500/30 dark:text-indigo-300 dark:hover:bg-indigo-500/25"
+                : "border-stone-200 dark:border-stone-700 text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800"
+            }`}
+          >
+            <Settings className="w-4 h-4" />
+          </button>
+          <Link
+            href={`/quick-add?deckId=${deck.id}`}
+            title="Tambah Kartu"
+            aria-label="Tambah Kartu"
+            className="w-9 h-9 rounded-xl border border-stone-200 dark:border-stone-700 flex items-center justify-center hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors"
+          >
+            <Plus className="w-4 h-4" />
+          </Link>
+          <div className="relative">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setExportMenuOpen((v) => !v);
+              }}
+              title="Export ke Anki"
+              aria-label="Export ke Anki"
+              className="w-9 h-9 rounded-xl border border-stone-200 dark:border-stone-700 flex items-center justify-center hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors"
+            >
+              <Upload className="w-4 h-4" />
+            </button>
+            {exportMenuOpen && (
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="absolute right-0 top-11 z-30 w-48 rounded-xl bg-white dark:bg-[#222226] border border-stone-200 dark:border-stone-700 shadow-lg py-1.5 text-xs"
+              >
+                <a
+                  href={`/api/export?format=apkg&deckId=${deck.id}&includeSubdecks=true`}
+                  onClick={() => setExportMenuOpen(false)}
+                  className="flex items-center gap-2 px-3 py-2 hover:bg-stone-100 dark:hover:bg-stone-800"
+                >
+                  <Package className="w-3.5 h-3.5 text-amber-500" />
+                  Export .apkg (Anki)
+                </a>
+                <a
+                  href={`/api/export?format=txt&deckId=${deck.id}&includeSubdecks=true`}
+                  onClick={() => setExportMenuOpen(false)}
+                  className="flex items-center gap-2 px-3 py-2 hover:bg-stone-100 dark:hover:bg-stone-800"
+                >
+                  <FileText className="w-3.5 h-3.5 text-stone-400" />
+                  Export .txt (Anki)
+                </a>
+              </div>
+            )}
+          </div>
+          <button
+            onClick={handleDeleteDeck}
+            title="Hapus Deck"
+            aria-label="Hapus Deck"
+            className="w-9 h-9 rounded-xl border border-rose-200 dark:border-rose-900/60 text-rose-600 dark:text-rose-400 flex items-center justify-center hover:bg-rose-50 dark:hover:bg-rose-950/50 transition-colors"
+          >
+            <Trash2 className="w-4 h-4" />
+          </button>
+        </div>
+      </div>
+
+      {/* Statistik Deck (before Subdecks) */}
+      {deck.stats && (
+        <div className="rounded-2xl bg-[var(--surface)] border border-[var(--border)] p-4 sm:p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <BarChart3 className="w-4 h-4 text-[var(--accent)]" />
+              <h2 className="font-editorial text-base font-bold">
+                Statistik Deck
+              </h2>
+            </div>
+
+            <Link
+              href={`/decks/${deck.id}/heatmap`}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--accent-soft)] hover:bg-[var(--accent)] hover:text-[var(--accent-fg)] text-[var(--accent)] text-xs font-semibold transition-colors"
+            >
+              <Grid2x2 className="w-3.5 h-3.5" />
+              Kotoba Heatmap →
+            </Link>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div className="rounded-xl bg-[var(--surface-muted)]/60 border border-[var(--border)] px-3.5 py-2.5">
+              <div className="text-[11px] text-[var(--muted)]">Dikuasai</div>
+              <div className="text-lg font-bold font-editorial tabular-nums mt-0.5 text-emerald-500 dark:text-emerald-400">
+                {deck.stats.masteredCount ?? 0}
+                <span className="text-xs font-sans font-normal text-[var(--muted)] ml-1">
+                  / {deck.stats.cardCount}
+                </span>
+              </div>
+            </div>
+
+            <div className="rounded-xl bg-[var(--surface-muted)]/60 border border-[var(--border)] px-3.5 py-2.5">
+              <div className="text-[11px] text-[var(--muted)]">
+                Sudah Dipelajari
+              </div>
+              <div className="text-lg font-bold font-editorial tabular-nums mt-0.5">
+                {deck.stats.studiedCount}
+                <span className="text-xs font-sans font-normal text-[var(--muted)] ml-1">
+                  (
+                  {deck.stats.cardCount > 0
+                    ? Math.round(
+                        (deck.stats.studiedCount / deck.stats.cardCount) * 100
+                      )
+                    : 0}
+                  %)
+                </span>
+              </div>
+            </div>
+
+            <div className="rounded-xl bg-[var(--surface-muted)]/60 border border-[var(--border)] px-3.5 py-2.5">
+              <div className="text-[11px] text-[var(--muted)]">
+                Rata-rata Penguasaan
+              </div>
+              <div className="text-lg font-bold font-editorial tabular-nums mt-0.5 text-[var(--accent)]">
+                {deck.stats.avgMastery ?? 0}%
+              </div>
+            </div>
+
+            <div className="rounded-xl bg-[var(--surface-muted)]/60 border border-[var(--border)] px-3.5 py-2.5">
+              <div className="text-[11px] text-[var(--muted)]">
+                Baru / Salah / Review
+              </div>
+              <div className="text-base font-bold font-mono tabular-nums mt-1">
+                <span className="text-[var(--aizome)]">
+                  {deck.stats.newCount}
+                </span>
+                <span className="text-[var(--muted)] mx-1">/</span>
+                <span className="text-rose-500 dark:text-rose-400">
+                  {deck.stats.learningCount}
+                </span>
+                <span className="text-[var(--muted)] mx-1">/</span>
+                <span className="text-emerald-500 dark:text-emerald-400">
+                  {deck.stats.reviewDueCount}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {deck.stats.cardCount > 0 && (
+            <div className="space-y-1.5">
+              <div className="h-2 w-full rounded-full bg-[var(--surface-muted)] overflow-hidden flex">
+                {(() => {
+                  const total = deck.stats!.cardCount;
+                  const mastered = deck.stats!.masteredCount ?? 0;
+                  const learning = deck.stats!.learningCount;
+                  const newC = deck.stats!.newCount;
+                  const growing = Math.max(
+                    0,
+                    total - mastered - learning - newC
+                  );
+                  return (
+                    <>
+                      {mastered > 0 && (
+                        <div
+                          className="h-full bg-emerald-400"
+                          style={{ width: `${(mastered / total) * 100}%` }}
+                          title={`Dikuasai: ${mastered}`}
+                        />
+                      )}
+                      {growing > 0 && (
+                        <div
+                          className="h-full bg-sky-400/80"
+                          style={{ width: `${(growing / total) * 100}%` }}
+                          title={`Berkembang: ${growing}`}
+                        />
+                      )}
+                      {learning > 0 && (
+                        <div
+                          className="h-full bg-rose-400"
+                          style={{ width: `${(learning / total) * 100}%` }}
+                          title={`Belajar / Salah: ${learning}`}
+                        />
+                      )}
+                    </>
+                  );
+                })()}
+              </div>
+              <div className="flex flex-wrap items-center gap-4 text-[11px] text-[var(--muted)]">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-emerald-400" />
+                  Dikuasai
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-sky-400/80" />
+                  Berkembang
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-rose-400" />
+                  Belajar / Salah
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-[var(--border)]" />
+                  Baru
+                </span>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Subdecks Section */}
+      {((deck.subdecks?.length ?? 0) > 0 || showSubCreate) && (
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold text-[var(--foreground)]">
+              Subdeck ({deck.subdecks?.length ?? 0})
+            </h2>
+
+            <div className="flex items-center gap-2">
+              {(deck.subdecks?.length ?? 0) > 0 && (
+                <div className="relative w-44 sm:w-56">
+                  <Search className="w-3.5 h-3.5 text-[var(--muted)] absolute left-2.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={subQuery}
+                    onChange={(e) => setSubQuery(e.target.value)}
+                    placeholder="Cari subdeck..."
+                    className="w-full pl-8 pr-2.5 py-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface)] text-xs placeholder:text-[var(--muted)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+                  />
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setShowSubCreate((v) => !v)}
+                title="Buat Subdeck"
+                aria-label="Buat Subdeck"
+                className="w-8 h-8 rounded-xl border border-[var(--border)] bg-[var(--surface)] flex items-center justify-center hover:bg-[var(--surface-muted)] transition-colors"
+              >
+                <FolderPlus className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          {showSubCreate && (
+            <form
+              onSubmit={handleCreateSubdeck}
+              className="flex flex-col sm:flex-row gap-2 rounded-2xl bg-[var(--surface)] border border-[var(--border)] p-3"
+            >
+              <input
+                type="text"
+                required
+                value={subName}
+                onChange={(e) => setSubName(e.target.value)}
+                placeholder="Nama subdeck (mis. Bab 1 / Minggu 1)..."
+                className="flex-1 rounded-xl border border-[var(--border)] bg-transparent px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+              />
+              <div className="flex gap-2 justify-end">
+                <button
+                  type="button"
+                  onClick={() => setShowSubCreate(false)}
+                  className="px-3 py-2 text-xs text-[var(--muted)]"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={creatingSub}
+                  className="px-4 py-2 rounded-xl bg-[var(--accent)] text-[var(--accent-fg)] text-xs font-semibold disabled:opacity-50"
+                >
+                  {creatingSub ? "Menyimpan..." : "Simpan"}
+                </button>
+              </div>
+            </form>
+          )}
+
+          {(deck.subdecks?.length ?? 0) > 0 && (() => {
+            const q = subQuery.trim().toLowerCase();
+            const filteredSubs = q
+              ? deck.subdecks!.filter((s) =>
+                  s.name.toLowerCase().includes(q)
+                )
+              : deck.subdecks!;
+
+            if (filteredSubs.length === 0) {
+              return (
+                <div className="rounded-xl border border-dashed border-[var(--border)] p-4 text-center text-xs text-[var(--muted)]">
+                  Subdeck &ldquo;{subQuery}&rdquo; tidak ditemukan.
+                </div>
+              );
+            }
+
+            return (
+              <div className="max-h-[272px] overflow-y-auto">
+                <div className="grid sm:grid-cols-2 gap-3 pt-3 pr-3 pb-1">
+                  {filteredSubs.map((sub) => {
+                    const ready = sub.dueCount + sub.newCount;
+                    return (
+                      <div
+                        key={sub.id}
+                        onClick={() => router.push(`/decks/${sub.id}`)}
+                        className="relative cursor-pointer rounded-2xl bg-[var(--surface)] border border-[var(--border)] p-4 flex items-center justify-between gap-3 hover:border-[var(--muted)]/55 transition-colors"
+                      >
+                        {ready > 0 && (
+                          <span
+                            title={`${ready} kartu siap direview`}
+                            aria-label={`${ready} kartu siap direview`}
+                            className="absolute -top-2 -right-2 z-10 w-6 h-6 rounded-full bg-rose-500 text-white text-[10px] font-bold tabular-nums flex items-center justify-center shadow-md ring-2 ring-[var(--background)] leading-none"
+                          >
+                            {ready > 99 ? "99+" : ready}
+                          </span>
+                        )}
+                        <div className="flex items-center gap-3 min-w-0 flex-1">
+                          <div className="w-9 h-9 rounded-lg bg-[var(--surface-muted)] flex items-center justify-center text-[var(--muted)] shrink-0">
+                            <Layers className="w-4 h-4" />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2">
+                              <span className="font-semibold text-sm truncate">
+                                {sub.name}
+                              </span>
+                              <span className="text-[11px] px-2 py-0.5 rounded-full bg-[var(--surface-muted)] text-[var(--muted)] tabular-nums shrink-0">
+                                {sub.cardCount}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0">
+                          {(sub.newCount > 0 ||
+                            sub.learningCount > 0 ||
+                            sub.reviewDueCount > 0) && (
+                            <div
+                              className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-[var(--surface-muted)] text-xs font-semibold tabular-nums font-mono"
+                              title="Biru: Baru • Merah: Salah / Belajar • Hijau: Sisa Review"
+                            >
+                              <span className="text-[var(--aizome)]">
+                                {sub.newCount}
+                              </span>
+                              <span className="text-rose-500 dark:text-rose-400">
+                                {sub.learningCount}
+                              </span>
+                              <span className="text-[var(--matcha)]">
+                                {sub.reviewDueCount}
+                              </span>
+                            </div>
+                          )}
+                          <Link
+                            href={`/study/${sub.id}?mode=${ready > 0 ? "fsrs" : "free"}`}
+                            onClick={(e) => e.stopPropagation()}
+                            className="w-8 h-8 rounded-full bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] flex items-center justify-center shrink-0 transition-colors"
+                            title="Belajar Subdeck"
+                            aria-label="Belajar Subdeck"
+                          >
+                            <GraduationCap className="w-4 h-4" />
+                          </Link>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })()}
+        </div>
+      )}
+
+      {/* Terms Section (Knowt-inspired Layout) */}
+      <div className="space-y-4">
+        {/* Top Row: "X Terms" + Pill Search + Buat Subdeck */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <h2 className="text-lg font-bold tracking-tight">
+              {stateCounts.total} Terms
+            </h2>
+            {(deck.subdecks?.length ?? 0) === 0 && !showSubCreate && (
+              <button
+                type="button"
+                onClick={() => setShowSubCreate(true)}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-stone-200 dark:border-stone-800 text-[11px] font-medium text-stone-500 hover:text-stone-800 dark:hover:text-stone-200"
+              >
+                <FolderPlus className="w-3 h-3" />
+                + Subdeck
+              </button>
+            )}
+          </div>
+
+          <div className="relative w-full sm:w-72">
+            <Search className="w-4 h-4 text-stone-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search terms/definitions"
+              className="w-full pl-9 pr-4 py-2 rounded-full bg-white dark:bg-[#18181B] border border-stone-200 dark:border-stone-800 text-sm focus:outline-none focus:ring-2 focus:ring-amber-400"
+            />
+          </div>
+        </div>
+
+        {/* Modern Filter & Sort Dropdowns + Select All */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="w-44">
+              <ModernSelect
+                compact
+                hideEmptyOption
+                icon={<SlidersHorizontal className="w-3.5 h-3.5 text-stone-400 shrink-0" />}
+                options={[
+                  {
+                    value: "all",
+                    label: `Semua (${stateCounts.total})`,
+                    icon: <Layers className="w-3.5 h-3.5 text-stone-400" />,
+                  },
+                  {
+                    value: "due",
+                    label: `Due (${stateCounts.dueC})`,
+                    icon: <Clock className="w-3.5 h-3.5 text-rose-500" />,
+                  },
+                  {
+                    value: "weak",
+                    label: `Lemah (${stateCounts.weakC})`,
+                    icon: <AlertTriangle className="w-3.5 h-3.5 text-amber-500" />,
+                  },
+                  {
+                    value: "0",
+                    label: `Baru (${stateCounts.newC})`,
+                    icon: <Sparkles className="w-3.5 h-3.5 text-sky-500" />,
+                  },
+                  {
+                    value: "1",
+                    label: `Belajar (${stateCounts.learnC})`,
+                    icon: <RotateCcw className="w-3.5 h-3.5 text-rose-500" />,
+                  },
+                  {
+                    value: "2",
+                    label: `Review (${stateCounts.revC})`,
+                    icon: <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />,
+                  },
+                ]}
+                value={stateFilter}
+                onChange={(v) =>
+                  setStateFilter(
+                    v as "all" | "due" | "weak" | "0" | "1" | "2"
+                  )
+                }
+              />
+            </div>
+
+            <div className="w-48">
+              <ModernSelect
+                compact
+                hideEmptyOption
+                icon={<ArrowUpDown className="w-3.5 h-3.5 text-stone-400 shrink-0" />}
+                options={TERM_SORT_OPTIONS.map((opt) => ({
+                  ...opt,
+                  icon:
+                    opt.value === "due_asc" ? (
+                      <Clock className="w-3.5 h-3.5 text-rose-500" />
+                    ) : opt.value === "mastery_asc" ? (
+                      <TrendingDown className="w-3.5 h-3.5 text-amber-500" />
+                    ) : opt.value === "lapses_desc" ? (
+                      <RotateCcw className="w-3.5 h-3.5 text-rose-500" />
+                    ) : opt.value === "oldest" ? (
+                      <History className="w-3.5 h-3.5 text-stone-400" />
+                    ) : opt.value === "alpha_asc" ? (
+                      <ArrowDownAZ className="w-3.5 h-3.5 text-indigo-500" />
+                    ) : (
+                      <Clock className="w-3.5 h-3.5 text-stone-400" />
+                    ),
+                }))}
+                value={sortBy}
+                onChange={(v) => handleSortChange(v as TermSortKey)}
+              />
+            </div>
+          </div>
+
+          {filteredNotes.length > 0 && (
+            <div className="flex items-center gap-1.5">
+              {selectionMode ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const allFilteredIds = filteredNotes.map((n) => n.id);
+                      const allSelected = allFilteredIds.every((id) =>
+                        selectedIds.includes(id)
+                      );
+                      setSelectedIds(allSelected ? [] : allFilteredIds);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#18181B] text-xs font-medium text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800"
+                  >
+                    <CheckSquare className="w-3.5 h-3.5 text-amber-500" />
+                    {filteredNotes.every((n) => selectedIds.includes(n.id))
+                      ? "Batal Semua"
+                      : `Pilih Semua (${filteredNotes.length})`}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectionMode(false);
+                      setSelectedIds([]);
+                    }}
+                    className="px-3 py-1.5 rounded-full bg-stone-900 text-white dark:bg-white dark:text-stone-950 text-xs font-semibold"
+                  >
+                    Selesai
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setSelectionMode(true)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#18181B] text-xs font-medium text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800"
+                >
+                  <CheckSquare className="w-3.5 h-3.5" />
+                  Pilih
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Term Cards (Paginated 50/page for fast rendering on large decks) */}
+        {filteredNotes.length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-stone-300 dark:border-stone-800 p-10 text-center text-sm text-stone-500">
+            Belum ada kartu yang cocok.
+          </div>
+        ) : (() => {
+          const totalTermPages = Math.max(
+            1,
+            Math.ceil(filteredNotes.length / termsPerPage)
+          );
+          const safeTermPage = Math.min(termPage, totalTermPages - 1);
+          const termPageStart = safeTermPage * termsPerPage;
+          const paginatedNotes = filteredNotes.slice(
+            termPageStart,
+            termPageStart + termsPerPage
+          );
+          const selectedIdSet = new Set(selectedIds);
+          const defsCache = new Map<
+            string,
+            ReturnType<typeof parseFieldDefsJson>
+          >();
+
+          return (
+            <>
+              <div className="space-y-3 pb-24">
+                {paginatedNotes.map((note, idx) => {
+                  const fields = parseFieldsJson(note.fieldsJson);
+                  let defs = defsCache.get(note.noteType.id);
+                  if (!defs) {
+                    defs = parseFieldDefsJson(note.noteType.fieldsJson);
+                    defsCache.set(note.noteType.id, defs);
+                  }
+                  const front = fields[note.noteType.frontField] ?? "";
+                  const back = fields[note.noteType.backField] ?? "";
+                  const cardState = note.cards[0]?.state ?? 0;
+                  const isSuspended = Boolean(note.cards[0]?.suspended);
+                  const masteryScore = note.cards[0]?.masteryScore ?? 0;
+                  const masteryStage = note.cards[0]?.masteryStage ?? 0;
+                  const isMastered =
+                    masteryStage === 3 &&
+                    masteryScore >= 85 &&
+                    (note.cards[0]?.scheduledDays ?? 0) >= 7;
+                  const isSelected = selectedIdSet.has(note.id);
+                  const badge = STATE_BADGE[cardState] ?? STATE_BADGE[0];
+                  const isEditing = editingNoteId === note.id;
+
+              const detailDefs = defs.filter(
+                (d) =>
+                  d.key !== note.noteType.frontField &&
+                  d.key !== note.noteType.backField &&
+                  d.key !== "reading" &&
+                  d.key !== "jlptLevel" &&
+                  d.key !== "partOfSpeech" &&
+                  fields[d.key]
+              );
+
+              return (
+                <div
+                  key={note.id}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    const x = Math.min(e.clientX, window.innerWidth - 240);
+                    const y = Math.min(e.clientY, window.innerHeight - 280);
+                    setContextMenu({
+                      note,
+                      x: Math.max(8, x),
+                      y: Math.max(8, y),
+                    });
+                  }}
+                  className={`rounded-2xl bg-white dark:bg-[#18181B] border p-5 shadow-xs space-y-4 transition-colors ${
+                    contextMenu?.note.id === note.id
+                      ? "border-indigo-400 ring-2 ring-indigo-400/30"
+                      : isSelected
+                        ? "border-amber-400 ring-1 ring-amber-400/50"
+                        : "border-stone-200/90 dark:border-stone-800"
+                  }`}
+                >
+                  {/* Top Bar inside Card: Checkbox (only in selectionMode) + Index + Audio/Edit/Delete + Status Pill */}
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2">
+                      {selectionMode && (
+                        <button
+                          type="button"
+                          onClick={() => toggleSelect(note.id)}
+                          className="text-stone-400 hover:text-amber-500 transition-colors"
+                          title="Pilih kartu"
+                        >
+                          {isSelected ? (
+                            <CheckSquare className="w-4 h-4 text-amber-500" />
+                          ) : (
+                            <Square className="w-4 h-4" />
+                          )}
+                        </button>
+                      )}
+                      <span className="w-7 h-7 rounded-full bg-stone-100 dark:bg-stone-800 text-xs font-semibold text-stone-600 dark:text-stone-300 flex items-center justify-center tabular-nums">
+                        {termPageStart + idx + 1}
+                      </span>
+                      {note.deck && note.deck.id !== deck.id && (
+                        <Link
+                          href={`/decks/${note.deck.id}`}
+                          className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-stone-100 hover:bg-stone-200 dark:bg-stone-800 dark:hover:bg-stone-700 text-[11px] font-medium text-stone-600 dark:text-stone-300 transition-colors"
+                          title={`Kartu berada di subdeck ${note.deck.name}`}
+                        >
+                          <Layers className="w-3 h-3 text-stone-400" />
+                          {note.deck.name}
+                        </Link>
+                      )}
+                      {isSuspended && (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-stone-200 dark:bg-stone-800 text-stone-500">
+                          Suspended
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => speakJapanese(front)}
+                        className={`w-8 h-8 rounded-full border flex items-center justify-center transition-colors ${
+                          isSpeakingText(front)
+                            ? "border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-500"
+                            : "border-stone-200 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800 text-stone-500 dark:text-stone-300"
+                        }`}
+                        title={
+                          isSpeakingText(front)
+                            ? "Hentikan suara"
+                            : "Dengarkan pelafalan (JP)"
+                        }
+                      >
+                        {isSpeakingText(front) ? (
+                          <Square className="w-3 h-3 fill-current" />
+                        ) : (
+                          <Volume2 className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          isEditing ? setEditingNoteId(null) : startEdit(note)
+                        }
+                        className={`w-8 h-8 rounded-full border flex items-center justify-center transition-colors ${
+                          isEditing
+                            ? "border-amber-400 bg-amber-400/20 text-amber-600 dark:text-amber-300"
+                            : "border-stone-200 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800 text-stone-500 dark:text-stone-300"
+                        }`}
+                        title="Edit kartu"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteNote(note.id)}
+                        className="w-8 h-8 rounded-full border border-stone-200 dark:border-stone-700 hover:border-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/40 flex items-center justify-center text-stone-400 hover:text-rose-600 transition-colors"
+                        title="Hapus kartu"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+
+                      {(() => {
+                        const dueInfo = formatDueStatus(note.cards[0]);
+                        const pillStyle = dueInfo.isDueNow
+                          ? "bg-rose-50 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300"
+                          : badge.style;
+                        return (
+                          <span
+                            title={dueInfo.label}
+                            className={`ml-1 inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold tabular-nums ${pillStyle}`}
+                          >
+                            <span className="w-2 h-2 rounded-full bg-current opacity-60" />
+                            <span>
+                              {dueInfo.shortLabel
+                                ? `${badge.label} · ${dueInfo.shortLabel}`
+                                : badge.label}
+                            </span>
+                          </span>
+                        );
+                      })()}
+                      {masteryScore > 0 && (
+                        <span
+                          className={`px-2.5 py-1 rounded-full text-[11px] font-semibold tabular-nums ${
+                            isMastered
+                              ? "bg-amber-400/20 text-amber-700 dark:text-amber-300"
+                              : "bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300"
+                          }`}
+                          title={`Stage ${masteryStage}/3`}
+                        >
+                          {isMastered ? "Lulus Sistem" : `${masteryScore}%`}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Body: Either Inline Edit Form or Knowt 2-Column Split */}
+                  {isEditing ? (
+                    <form
+                      onSubmit={(e) => handleSaveEdit(e, note.id)}
+                      className="space-y-3 pt-2 border-t border-stone-100 dark:border-stone-800"
+                    >
+                      <div className="grid sm:grid-cols-2 gap-3">
+                        {defs.map((d) => (
+                          <div
+                            key={d.key}
+                            className={
+                              d.type === "textarea" ? "sm:col-span-2" : ""
+                            }
+                          >
+                            <label className="block text-[11px] font-medium text-stone-500 mb-1">
+                              {d.label}
+                            </label>
+                            {d.type === "textarea" ? (
+                              <textarea
+                                rows={2}
+                                value={editFields[d.key] ?? ""}
+                                onChange={(e) =>
+                                  setEditFields((prev) => ({
+                                    ...prev,
+                                    [d.key]: e.target.value,
+                                  }))
+                                }
+                                className="w-full rounded-xl border border-stone-200 dark:border-stone-700 bg-transparent px-3 py-2 text-sm"
+                              />
+                            ) : (
+                              <input
+                                type="text"
+                                value={editFields[d.key] ?? ""}
+                                onChange={(e) =>
+                                  setEditFields((prev) => ({
+                                    ...prev,
+                                    [d.key]: e.target.value,
+                                  }))
+                                }
+                                className="w-full rounded-xl border border-stone-200 dark:border-stone-700 bg-transparent px-3 py-2 text-sm"
+                              />
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                      <div className="grid sm:grid-cols-2 gap-3 pt-1">
+                        <div>
+                          <label className="block text-[11px] font-medium text-stone-500 mb-1">
+                            Tag (pisahkan dengan koma)
+                          </label>
+                          <input
+                            type="text"
+                            value={editTags}
+                            onChange={(e) => setEditTags(e.target.value)}
+                            className="w-full rounded-xl border border-stone-200 dark:border-stone-700 bg-transparent px-3 py-2 text-sm"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-medium text-stone-500 mb-1">
+                            Pindahkan ke Deck / Subdeck
+                          </label>
+                          <DeckSelect
+                            decks={allDecks}
+                            value={editDeckId}
+                            onChange={setEditDeckId}
+                          />
+                        </div>
+                      </div>
+                      <div className="flex justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setEditingNoteId(null)}
+                          className="px-3 py-1.5 text-xs text-stone-500"
+                        >
+                          Batal
+                        </button>
+                        <button
+                          type="submit"
+                          disabled={savingEdit}
+                          className="px-4 py-1.5 rounded-xl bg-amber-400 text-stone-950 text-xs font-semibold disabled:opacity-50"
+                        >
+                          {savingEdit ? "Menyimpan..." : "Simpan Perubahan"}
+                        </button>
+                      </div>
+                    </form>
+                  ) : (
+                    <div className="grid sm:grid-cols-12 gap-4 items-start pt-1">
+                      {/* Left Column: Front Term */}
+                      <div className="sm:col-span-4 sm:border-r sm:border-stone-200/80 sm:dark:border-stone-800 sm:pr-4 space-y-1.5">
+                        <div className="text-lg font-bold leading-snug">
+                          <FuriganaText text={front} />
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {fields.partOfSpeech && (
+                            <span className="inline-block text-[10px] font-semibold px-2 py-0.5 rounded-full bg-teal-50 text-teal-700 dark:bg-teal-950/60 dark:text-teal-300">
+                              {formatPartOfSpeech(fields.partOfSpeech)}
+                            </span>
+                          )}
+                          {fields.jlptLevel && (
+                            <span className="inline-block text-[10px] font-semibold px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300">
+                              {fields.jlptLevel}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Right Column: Reading + Definition + Examples */}
+                      <div className="sm:col-span-8 space-y-2.5 text-sm">
+                        {fields.reading && (
+                          <div className="text-stone-500 dark:text-stone-300 font-medium">
+                            {fields.reading}
+                          </div>
+                        )}
+
+                        <MeaningText text={back} compact />
+
+                        {!compactView &&
+                          detailDefs.map((d) => (
+                            <div
+                              key={d.key}
+                              className="text-xs sm:text-sm text-[var(--foreground)] leading-relaxed pt-1"
+                            >
+                              <div className="text-[11px] font-semibold text-[var(--muted)] mb-0.5">
+                                {d.label} :
+                              </div>
+                              <FuriganaText text={fields[d.key]} />
+                            </div>
+                          ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+              </div>
+
+              {/* Fixed Floating Pagination & Card Display Controls */}
+              {selectedIds.length === 0 && (
+                <div className="fixed bottom-20 md:bottom-6 left-3 right-36 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 z-30 sm:w-[calc(100%-16rem)] sm:max-w-3xl rounded-2xl bg-white/95 dark:bg-[#18181B]/95 backdrop-blur-md border border-stone-200 dark:border-stone-700 shadow-2xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs tabular-nums">
+                  <div className="flex items-center gap-2">
+                    {totalTermPages > 1 && (
+                      <>
+                        <button
+                          type="button"
+                          disabled={safeTermPage === 0}
+                          onClick={() => {
+                            setTermPage((p) => Math.max(0, p - 1));
+                            window.scrollTo({ top: 0, behavior: "smooth" });
+                          }}
+                          title="Halaman sebelumnya"
+                          aria-label="Halaman sebelumnya"
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-stone-200 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-zinc-800 disabled:opacity-40 font-medium transition-colors"
+                        >
+                          <ChevronLeft className="w-3.5 h-3.5" />
+                          <span className="hidden sm:inline">Prev</span>
+                        </button>
+
+                        <form
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            const parsed = parseInt(pageInput.trim(), 10);
+                            if (Number.isNaN(parsed)) {
+                              setPageInput(String(safeTermPage + 1));
+                              return;
+                            }
+                            const nextIdx =
+                              Math.max(1, Math.min(totalTermPages, parsed)) - 1;
+                            setPageInput(String(nextIdx + 1));
+                            if (nextIdx !== safeTermPage) {
+                              setTermPage(nextIdx);
+                              window.scrollTo({ top: 0, behavior: "smooth" });
+                            }
+                          }}
+                          className="inline-flex items-center gap-1.5 px-1"
+                        >
+                          <span className="hidden sm:inline text-stone-500 dark:text-stone-400">
+                            Hal
+                          </span>
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            aria-label="Halaman saat ini"
+                            value={pageInput}
+                            onChange={(e) =>
+                              setPageInput(e.target.value.replace(/[^\d]/g, ""))
+                            }
+                            onBlur={() => {
+                              const parsed = parseInt(pageInput.trim(), 10);
+                              if (Number.isNaN(parsed)) {
+                                setPageInput(String(safeTermPage + 1));
+                                return;
+                              }
+                              const nextIdx =
+                                Math.max(1, Math.min(totalTermPages, parsed)) -
+                                1;
+                              setPageInput(String(nextIdx + 1));
+                              if (nextIdx !== safeTermPage) {
+                                setTermPage(nextIdx);
+                                window.scrollTo({
+                                  top: 0,
+                                  behavior: "smooth",
+                                });
+                              }
+                            }}
+                            className="w-12 px-2 py-1 rounded-lg bg-stone-50 dark:bg-zinc-900 border border-stone-200 dark:border-stone-700 text-center font-semibold text-stone-900 dark:text-stone-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                          />
+                          <span className="font-semibold text-stone-600 dark:text-stone-300">
+                            / {totalTermPages}
+                          </span>
+                        </form>
+
+                        <button
+                          type="button"
+                          disabled={safeTermPage >= totalTermPages - 1}
+                          onClick={() => {
+                            setTermPage((p) =>
+                              Math.min(totalTermPages - 1, p + 1)
+                            );
+                            window.scrollTo({ top: 0, behavior: "smooth" });
+                          }}
+                          title="Halaman berikutnya"
+                          aria-label="Halaman berikutnya"
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-stone-200 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-zinc-800 disabled:opacity-40 font-medium transition-colors"
+                        >
+                          <span className="hidden sm:inline">Next</span>
+                          <ChevronRight className="w-3.5 h-3.5" />
+                        </button>
+                      </>
+                    )}
+
+                    <span className="hidden md:inline text-stone-400 pl-1">
+                      {(termPageStart + 1).toLocaleString("id-ID")}–
+                      {Math.min(
+                        termPageStart + termsPerPage,
+                        filteredNotes.length
+                      ).toLocaleString("id-ID")}
+                      {" / "}
+                      {filteredNotes.length.toLocaleString("id-ID")}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-2 ml-auto">
+                    {/* Cards per page control */}
+                    <div
+                      className="inline-flex items-center rounded-xl bg-stone-100 dark:bg-zinc-800 p-0.5"
+                      title="Jumlah kartu per halaman"
+                    >
+                      {([25, 50, 100] as const).map((size) => (
+                        <button
+                          key={size}
+                          type="button"
+                          onClick={() => handlePageSizeChange(size)}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors ${
+                            termsPerPage === size
+                              ? "bg-white dark:bg-[#18181B] text-stone-900 dark:text-stone-100 shadow-2xs"
+                              : "text-stone-500 dark:text-stone-400 hover:text-stone-800 dark:hover:text-stone-200"
+                          }`}
+                        >
+                          {size}
+                        </button>
+                      ))}
+                    </div>
+
+                    {/* Compact / Full card display toggle */}
+                    <button
+                      type="button"
+                      onClick={toggleCompactView}
+                      title={
+                        compactView
+                          ? "Tampilkan detail lengkap kartu"
+                          : "Tampilkan mode ringkas kartu"
+                      }
+                      aria-label="Ubah tampilan kartu"
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border font-medium transition-colors ${
+                        compactView
+                          ? "bg-indigo-50 border-indigo-200 text-indigo-700 hover:bg-indigo-100 dark:bg-indigo-500/15 dark:border-indigo-500/30 dark:text-indigo-300 dark:hover:bg-indigo-500/25"
+                          : "border-stone-200 dark:border-stone-700 text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-zinc-800"
+                      }`}
+                    >
+                      <LayoutList className="w-3.5 h-3.5" />
+                      <span className="hidden sm:inline">
+                        {compactView ? "Ringkas" : "Lengkap"}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </>
+          );
+        })()}
+      </div>
+
+      {/* Floating Bulk Action Bar */}
+      {selectedIds.length > 0 && (
+        <div className="fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-2rem)] max-w-2xl rounded-2xl bg-white dark:bg-[#202026] border border-stone-200 dark:border-stone-700 shadow-2xl p-3.5 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold">
+              {selectedIds.length} kartu dipilih
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedIds([]);
+                setSelectionMode(false);
+              }}
+              className="p-1 rounded-lg text-stone-400 hover:text-stone-600 dark:hover:text-stone-200"
+              title="Batal pilih"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+            <div className="flex-1 min-w-0">
+              <DeckSelect
+                decks={allDecks}
+                value={bulkTargetDeckId}
+                onChange={setBulkTargetDeckId}
+                placeholder="Pilih deck / subdeck tujuan..."
+                direction="up"
+              />
+            </div>
+            <button
+              type="button"
+              disabled={bulkBusy || !bulkTargetDeckId}
+              onClick={() => runBulkAction("move")}
+              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-stone-950 text-xs font-semibold disabled:opacity-50 shrink-0"
+            >
+              <FolderInput className="w-3.5 h-3.5" />
+              Pindahkan
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-stone-100 dark:border-stone-800">
+            <button
+              type="button"
+              disabled={bulkBusy}
+              onClick={() => runBulkAction("reset")}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-stone-100 hover:bg-stone-200 dark:bg-stone-800 dark:hover:bg-stone-700 text-xs font-medium"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              Reset FSRS
+            </button>
+            <button
+              type="button"
+              disabled={bulkBusy}
+              onClick={() => runBulkAction("suspend")}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-stone-100 hover:bg-stone-200 dark:bg-stone-800 dark:hover:bg-stone-700 text-xs font-medium"
+            >
+              <PauseCircle className="w-3.5 h-3.5" />
+              Suspend
+            </button>
+            <button
+              type="button"
+              disabled={bulkBusy}
+              onClick={() => runBulkAction("unsuspend")}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-stone-100 hover:bg-stone-200 dark:bg-stone-800 dark:hover:bg-stone-700 text-xs font-medium"
+            >
+              Aktifkan
+            </button>
+            <button
+              type="button"
+              disabled={bulkBusy}
+              onClick={() => runBulkAction("delete")}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300 text-xs font-medium ml-auto"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              Hapus
+            </button>
+          </div>
+        </div>
+      )}
+
+      {(deck.subdecks?.length ?? 0) > 0 && (
+        <StudyPickerModal
+          open={showStudyPicker}
+          onClose={() => setShowStudyPicker(false)}
+          parentDeckId={deck.id}
+          parentDeckName={deck.name}
+          subdecks={deck.subdecks!}
+        />
+      )}
+
+      {/* Right-Click Context Menu for Flashcard */}
+      {contextMenu && (() => {
+        const cmFields = parseFieldsJson(contextMenu.note.fieldsJson);
+        const cmFront = cmFields[contextMenu.note.noteType.frontField] ?? "";
+        const cmSuspended = Boolean(contextMenu.note.cards[0]?.suspended);
+        return (
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{ top: contextMenu.y, left: contextMenu.x }}
+            className="fixed z-50 w-56 rounded-2xl bg-white dark:bg-[#18181B] border border-stone-200 dark:border-stone-800 shadow-2xl p-1.5 text-xs"
+          >
+            <div className="px-2.5 py-1.5 border-b border-stone-100 dark:border-stone-800 mb-1">
+              <div className="font-semibold text-stone-900 dark:text-stone-100 truncate">
+                {stripFurigana(cmFront) || "Kartu"}
+              </div>
+              <div className="text-[10px] text-stone-400">
+                Menu Cepat Kartu
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                setProgressNoteId(contextMenu.note.id);
+                setContextMenu(null);
+              }}
+              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left font-semibold text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 transition-colors"
+            >
+              <BarChart3 className="w-3.5 h-3.5 shrink-0" />
+              <span>Lihat Kemajuan Progress</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                speakJapanese(cmFront);
+                setContextMenu(null);
+              }}
+              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-zinc-800 transition-colors"
+            >
+              <Volume2 className="w-3.5 h-3.5 shrink-0 text-stone-400" />
+              <span>Dengarkan Pelafalan</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                navigator.clipboard?.writeText(stripFurigana(cmFront));
+                setContextMenu(null);
+              }}
+              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-zinc-800 transition-colors"
+            >
+              <Copy className="w-3.5 h-3.5 shrink-0 text-stone-400" />
+              <span>Salin Kata / Pola</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                startEdit(contextMenu.note);
+                setContextMenu(null);
+              }}
+              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-zinc-800 transition-colors"
+            >
+              <Pencil className="w-3.5 h-3.5 shrink-0 text-stone-400" />
+              <span>Edit Kartu</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={async () => {
+                const targetId = contextMenu.note.id;
+                setContextMenu(null);
+                await fetch("/api/notes/bulk", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({
+                    noteIds: [targetId],
+                    action: cmSuspended ? "unsuspend" : "suspend",
+                  }),
+                });
+                await loadDeck();
+              }}
+              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-zinc-800 transition-colors"
+            >
+              {cmSuspended ? (
+                <PlayCircle className="w-3.5 h-3.5 shrink-0 text-emerald-500" />
+              ) : (
+                <PauseCircle className="w-3.5 h-3.5 shrink-0 text-amber-500" />
+              )}
+              <span>{cmSuspended ? "Aktifkan Kembali" : "Jeda (Suspend)"}</span>
+            </button>
+
+            <div className="my-1 border-t border-stone-100 dark:border-stone-800" />
+
+            <button
+              type="button"
+              onClick={() => {
+                const targetId = contextMenu.note.id;
+                setContextMenu(null);
+                handleDeleteNote(targetId);
+              }}
+              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors"
+            >
+              <Trash2 className="w-3.5 h-3.5 shrink-0" />
+              <span>Hapus Kartu</span>
+            </button>
+          </div>
+        );
+      })()}
+
+      <CardProgressModal
+        noteId={progressNoteId}
+        onClose={() => setProgressNoteId(null)}
+      />
+
+      {/* Scroll to Top Button (next to global FloatingAddButton, Deck View only) */}
+      {showScrollTop && (
+        <button
+          type="button"
+          onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
+          title="Kembali ke atas"
+          aria-label="Kembali ke atas"
+          className="fixed right-20 bottom-20 md:bottom-6 z-30 w-12 h-12 rounded-full bg-white dark:bg-[#18181B] border border-stone-200 dark:border-stone-700 text-stone-700 dark:text-stone-200 shadow-lg flex items-center justify-center hover:bg-stone-100 dark:hover:bg-zinc-800 hover:scale-105 active:scale-95 transition-all"
+        >
+          <ArrowUp className="w-5 h-5" />
+        </button>
+      )}
+
+      {/* Deck Settings Modal */}
+      {showLimitModal && (
+        <div
+          onClick={() => setShowLimitModal(false)}
+          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full sm:max-w-lg max-h-[90vh] overflow-y-auto rounded-t-3xl sm:rounded-2xl bg-white dark:bg-[#18181B] border border-stone-200 dark:border-stone-800 shadow-2xl p-5 sm:p-6 space-y-4"
+          >
+            <div className="flex items-start justify-between gap-3 pb-3 border-b border-stone-100 dark:border-stone-800">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
+                  <Settings className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-base font-bold text-stone-900 dark:text-stone-100">
+                    Pengaturan Deck
+                  </h3>
+                  <p className="text-xs text-stone-500 dark:text-stone-400">
+                    Atur informasi dan batas review harian untuk{" "}
+                    <strong>{deck.name}</strong>
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowLimitModal(false)}
+                aria-label="Tutup pengaturan deck"
+                className="w-8 h-8 rounded-xl border border-stone-200 dark:border-stone-700 flex items-center justify-center text-stone-500 hover:bg-stone-100 dark:hover:bg-zinc-800 transition-colors"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {limitError && (
+              <div className="rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 px-3.5 py-2.5 text-xs text-rose-700 dark:text-rose-300">
+                {limitError}
+              </div>
+            )}
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const trimmed = limitInput.trim();
+                if (!trimmed) {
+                  void saveDeckSettings(null);
+                  return;
+                }
+                const num = Math.max(
+                  1,
+                  Math.min(5000, Math.round(Number(trimmed)))
+                );
+                void saveDeckSettings(Number.isNaN(num) ? null : num);
+              }}
+              className="space-y-4"
+            >
+              <div className="space-y-3">
+                <div>
+                  <label className="block text-xs font-medium text-stone-600 dark:text-stone-300 mb-1">
+                    Nama Deck
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={deckNameInput}
+                    onChange={(e) => setDeckNameInput(e.target.value)}
+                    className="w-full px-3.5 py-2 rounded-xl bg-white dark:bg-zinc-900 border border-stone-200 dark:border-stone-700 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-stone-600 dark:text-stone-300 mb-1">
+                    Deskripsi
+                  </label>
+                  <input
+                    type="text"
+                    value={deckDescInput}
+                    onChange={(e) => setDeckDescInput(e.target.value)}
+                    placeholder="Opsional..."
+                    className="w-full px-3.5 py-2 rounded-xl bg-white dark:bg-zinc-900 border border-stone-200 dark:border-stone-700 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-stone-600 dark:text-stone-300 mb-1">
+                    Kategori
+                  </label>
+                  <ModernSelect
+                    hideEmptyOption
+                    value={deckCategoryInput}
+                    onChange={setDeckCategoryInput}
+                    options={[
+                      { value: "mixed", label: "Campuran (Mixed)" },
+                      { value: "kotoba", label: "Kotoba (Kosakata)" },
+                      { value: "bunpou", label: "Bunpou (Tata Bahasa)" },
+                    ]}
+                  />
+                </div>
+              </div>
+
+              <div className="pt-3 border-t border-stone-100 dark:border-stone-800 space-y-3">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-bold text-stone-900 dark:text-stone-100">
+                    Batas Maksimal Review / Hari
+                  </span>
+                  <span className="text-stone-500 dark:text-stone-400 tabular-nums">
+                    Hari ini: {reviewedTodayCount} / {effectiveDailyLimit}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-5 gap-1.5">
+                  {[10, 20, 30, 50, 100].map((preset) => {
+                    const active = limitInput === String(preset);
+                    return (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => setLimitInput(String(preset))}
+                        className={`py-2 rounded-xl border text-xs font-semibold tabular-nums transition-colors ${
+                          active
+                            ? "bg-indigo-600 border-indigo-600 text-white"
+                            : "border-stone-200 dark:border-stone-700 text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-zinc-800"
+                        }`}
+                      >
+                        {preset}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-stone-600 dark:text-stone-300 mb-1">
+                    Custom Batas Review (kosongkan = ikuti batas global)
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="number"
+                      min={1}
+                      max={5000}
+                      value={limitInput}
+                      onChange={(e) => setLimitInput(e.target.value)}
+                      placeholder={`Global (${effectiveDailyLimit})`}
+                      className="flex-1 px-3.5 py-2 rounded-xl bg-white dark:bg-zinc-900 border border-stone-200 dark:border-stone-700 text-sm tabular-nums focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                    {limitInput && (
+                      <button
+                        type="button"
+                        onClick={() => setLimitInput("")}
+                        className="px-3 py-2 rounded-xl border border-stone-200 dark:border-stone-700 text-xs font-medium text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-zinc-800 shrink-0"
+                      >
+                        Reset ke Global
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-stone-100 dark:border-stone-800">
+                <button
+                  type="button"
+                  onClick={() => setShowLimitModal(false)}
+                  className="px-3.5 py-2 rounded-xl border border-stone-200 dark:border-stone-700 text-xs font-medium text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-zinc-800"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingLimit}
+                  className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold disabled:opacity-50 transition-colors"
+                >
+                  {savingLimit ? "Menyimpan..." : "Simpan Pengaturan"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

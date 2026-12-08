@@ -1,0 +1,966 @@
+"use client";
+
+import React, { useCallback, useEffect, useState } from "react";
+import {
+  ArrowRightCircle,
+  Bookmark,
+  Camera,
+  CheckCircle2,
+  CheckSquare,
+  ChevronDown,
+  ExternalLink,
+  Pencil,
+  Plus,
+  Search,
+  Square,
+  Trash2,
+  Volume2,
+  X,
+} from "lucide-react";
+import { useConfirm } from "@/components/ConfirmDialogProvider";
+import { DeckSelect, type DeckSelectItem } from "@/components/DeckSelect";
+import { FuriganaText } from "@/components/FuriganaText";
+import { ModernSelect } from "@/components/ModernSelect";
+import { ScreenshotScanPanel } from "@/components/ScreenshotScanPanel";
+import { useTts } from "@/components/TtsProvider";
+
+interface InboxItemRecord {
+  id: string;
+  kind: "kotoba" | "bunpou";
+  term: string;
+  reading: string;
+  subLabel: string;
+  meaning: string;
+  example: string;
+  notes: string;
+  sourceUrl: string;
+  tags: string;
+  status: "pending" | "promoted";
+  promotedNoteId: string | null;
+  createdAt: string;
+}
+
+interface InboxCounts {
+  pendingTotal: number;
+  pendingKotoba: number;
+  pendingBunpou: number;
+  promotedTotal: number;
+}
+
+const KOTOBA_POS = ["N", "V1", "V5", "V3", "いA", "なA", "Adv", "Exp"];
+const BUNPOU_JLPT = ["N5", "N4", "N3", "N2", "N1", "Lainnya"];
+
+export default function BookmarksPage() {
+  const confirmDialog = useConfirm();
+  const [items, setItems] = useState<InboxItemRecord[]>([]);
+  const [counts, setCounts] = useState<InboxCounts>({
+    pendingTotal: 0,
+    pendingKotoba: 0,
+    pendingBunpou: 0,
+    promotedTotal: 0,
+  });
+  const [decks, setDecks] = useState<DeckSelectItem[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  const [kindFilter, setKindFilter] = useState<"all" | "kotoba" | "bunpou">(
+    "all"
+  );
+  const [statusFilter, setStatusFilter] = useState<"pending" | "promoted">(
+    "pending"
+  );
+  const [query, setQuery] = useState("");
+
+  // Add & Scan form state
+  const [showAdd, setShowAdd] = useState(false);
+  const [showScan, setShowScan] = useState(false);
+  const [addKind, setAddKind] = useState<"kotoba" | "bunpou">("kotoba");
+  const [addTerm, setAddTerm] = useState("");
+  const [addReading, setAddReading] = useState("");
+  const [addSubLabel, setAddSubLabel] = useState("");
+  const [addMeaning, setAddMeaning] = useState("");
+  const [addExample, setAddExample] = useState("");
+  const [addNotes, setAddNotes] = useState("");
+  const [addSourceUrl, setAddSourceUrl] = useState("");
+  const [addTags, setAddTags] = useState("");
+  const [showAddDetails, setShowAddDetails] = useState(false);
+  const [savingAdd, setSavingAdd] = useState(false);
+
+  // Edit state
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editDraft, setEditDraft] = useState<Partial<InboxItemRecord>>({});
+  const [savingEdit, setSavingEdit] = useState(false);
+
+  // Selection & Promote state
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [targetDeckId, setTargetDeckId] = useState("");
+  const [createReverse, setCreateReverse] = useState(false);
+  const [promoting, setPromoting] = useState(false);
+  const [banner, setBanner] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const loadData = useCallback(async () => {
+    try {
+      const params = new URLSearchParams({
+        kind: kindFilter,
+        status: statusFilter,
+        ...(query.trim() ? { q: query.trim() } : {}),
+      });
+      const [inboxRes, decksRes] = await Promise.all([
+        fetch(`/api/inbox?${params.toString()}`),
+        fetch("/api/decks"),
+      ]);
+      if (inboxRes.ok) {
+        const data = await inboxRes.json();
+        setItems(data.items ?? []);
+        if (data.counts) setCounts(data.counts);
+      }
+      if (decksRes.ok) {
+        const dData = await decksRes.json();
+        const list: DeckSelectItem[] = dData.decks ?? [];
+        setDecks(list);
+        setTargetDeckId((prev) => prev || list[0]?.id || "");
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, [kindFilter, query, statusFilter]);
+
+  useEffect(() => {
+    loadData();
+    const onAdded = () => loadData();
+    window.addEventListener("ngapal:bookmark-added", onAdded);
+    return () => window.removeEventListener("ngapal:bookmark-added", onAdded);
+  }, [loadData]);
+
+  const { toggleSpeak, isSpeakingText } = useTts();
+
+  function speakJapanese(text: string) {
+    toggleSpeak(text);
+  }
+
+  async function handleAddSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!addTerm.trim()) return;
+    setSavingAdd(true);
+    setErrorMsg(null);
+    setBanner(null);
+    try {
+      const res = await fetch("/api/inbox", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          kind: addKind,
+          term: addTerm,
+          reading: addReading,
+          subLabel: addSubLabel,
+          meaning: addMeaning,
+          example: addExample,
+          notes: addNotes,
+          sourceUrl: addSourceUrl,
+          tags: addTags,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Gagal menyimpan item");
+
+      setAddTerm("");
+      setAddReading("");
+      setAddSubLabel("");
+      setAddMeaning("");
+      setAddExample("");
+      setAddNotes("");
+      setAddSourceUrl("");
+      setAddTags("");
+      setShowAdd(false);
+      setStatusFilter("pending");
+      setBanner(`Disimpan ke Bookmark: "${data.item.term}"`);
+      window.dispatchEvent(new CustomEvent("ngapal:bookmark-added"));
+      await loadData();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Gagal menyimpan");
+    } finally {
+      setSavingAdd(false);
+    }
+  }
+
+  async function handleSaveEdit(id: string) {
+    setSavingEdit(true);
+    setErrorMsg(null);
+    try {
+      const res = await fetch(`/api/inbox/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(editDraft),
+      });
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        throw new Error(d.error || "Gagal memperbarui");
+      }
+      setEditingId(null);
+      await loadData();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Gagal memperbarui");
+    } finally {
+      setSavingEdit(false);
+    }
+  }
+
+  async function handleDelete(id: string) {
+    if (
+      !(await confirmDialog({
+        title: "Hapus Bookmark",
+        message: "Hapus item ini dari Bookmark?",
+        confirmLabel: "Hapus",
+        variant: "danger",
+      }))
+    ) {
+      return;
+    }
+    await fetch(`/api/inbox/${id}`, { method: "DELETE" });
+    setSelectedIds((prev) => prev.filter((x) => x !== id));
+    window.dispatchEvent(new CustomEvent("ngapal:bookmark-added"));
+    await loadData();
+  }
+
+  async function handlePromote(idsToPromote: string[]) {
+    if (idsToPromote.length === 0 || !targetDeckId) return;
+    setPromoting(true);
+    setErrorMsg(null);
+    setBanner(null);
+    try {
+      const res = await fetch("/api/inbox/promote", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          itemIds: idsToPromote,
+          deckId: targetDeckId,
+          createReverse,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Gagal memindahkan ke deck");
+
+      const targetDeckName =
+        decks.find((d) => d.id === targetDeckId)?.name ?? "deck";
+      setBanner(
+        `Berhasil memindahkan ${data.promotedCount} item ke "${targetDeckName}"!`
+      );
+      setSelectedIds((prev) => prev.filter((id) => !idsToPromote.includes(id)));
+      window.dispatchEvent(new CustomEvent("ngapal:note-added"));
+      await loadData();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Gagal memindahkan");
+    } finally {
+      setPromoting(false);
+    }
+  }
+
+  function toggleSelect(id: string) {
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  }
+
+  const pendingVisibleIds = items
+    .filter((i) => i.status === "pending")
+    .map((i) => i.id);
+  const allVisibleSelected =
+    pendingVisibleIds.length > 0 &&
+    pendingVisibleIds.every((id) => selectedIds.includes(id));
+
+  return (
+    <div className="max-w-4xl mx-auto space-y-5">
+      {/* Header */}
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <div className="flex items-center gap-2">
+            <Bookmark className="w-5 h-5 text-amber-500" />
+            <h1 className="text-xl sm:text-2xl font-bold tracking-tight">
+              Bookmark Kotoba &amp; Bunpou
+            </h1>
+          </div>
+          <p className="text-sm text-stone-500 dark:text-stone-400 mt-0.5">
+            Simpan Kotoba &amp; Bunpou yang ditemukan online di sini terlebih
+            dahulu sebelum dimasukkan ke deck belajar FSRS.
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setShowAdd(false);
+              setShowScan((v) => !v);
+            }}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#18181B] hover:bg-stone-100 dark:hover:bg-stone-800 text-stone-800 dark:text-stone-100 text-xs font-semibold shadow-xs transition-colors"
+          >
+            {showScan ? <X className="w-4 h-4" /> : <Camera className="w-4 h-4 text-indigo-500" />}
+            {showScan ? "Tutup Scan" : "Scan Screenshot"}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setShowScan(false);
+              setShowAdd((v) => !v);
+            }}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 dark:bg-indigo-500 dark:hover:bg-indigo-400 text-white text-xs font-semibold shadow-xs transition-colors"
+          >
+            {showAdd ? <X className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
+            {showAdd ? "Tutup Form" : "Simpan Baru"}
+          </button>
+        </div>
+      </div>
+
+      {banner && (
+        <div className="flex items-center gap-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-900 px-4 py-2.5 text-xs text-emerald-800 dark:text-emerald-200">
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
+          <span>{banner}</span>
+        </div>
+      )}
+
+      {errorMsg && (
+        <div className="rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-900 px-4 py-2.5 text-xs text-rose-700 dark:text-rose-200">
+          {errorMsg}
+        </div>
+      )}
+
+      {/* Screenshot OCR Scanner */}
+      {showScan && (
+        <div className="rounded-2xl bg-white dark:bg-[#18181B] border border-stone-200/80 dark:border-stone-800 p-5 space-y-3 shadow-xs">
+          <div className="flex items-center justify-between pb-2 border-b border-stone-100 dark:border-stone-800">
+            <div>
+              <h2 className="text-sm font-semibold text-stone-900 dark:text-stone-100">
+                Scan Kotoba dari Screenshot ke Bookmark
+              </h2>
+              <p className="text-xs text-stone-500 dark:text-stone-400">
+                Paste (Ctrl+V) atau unggah gambar untuk mengekstrak Kanji, Katakana, dan Hiragana
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowScan(false)}
+              aria-label="Tutup scanner"
+              className="text-stone-400 hover:text-stone-700 dark:hover:text-stone-200"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <ScreenshotScanPanel
+            saveTarget="bookmark"
+            onBookmarksSaved={(count) => {
+              setShowScan(false);
+              setStatusFilter("pending");
+              setBanner(`Berhasil menambahkan ${count} kotoba dari screenshot ke Bookmark!`);
+              void loadData();
+            }}
+          />
+        </div>
+      )}
+
+      {/* Quick Add Form */}
+      {showAdd && (
+        <form
+          onSubmit={handleAddSubmit}
+          className="rounded-2xl bg-white dark:bg-[#18181B] border border-stone-200/80 dark:border-stone-800 p-5 space-y-4 shadow-xs"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-stone-100 dark:border-stone-800">
+            <span className="text-sm font-semibold">
+              Tambah ke Bookmark
+            </span>
+            <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-stone-100 dark:bg-stone-900/70 border border-stone-200/80 dark:border-stone-800">
+              {(["kotoba", "bunpou"] as const).map((k) => (
+                <button
+                  key={k}
+                  type="button"
+                  onClick={() => {
+                    setAddKind(k);
+                    setAddSubLabel("");
+                  }}
+                  className={`px-3 py-1 rounded-lg text-xs font-semibold transition-colors ${
+                    addKind === k
+                      ? "bg-indigo-600 text-white shadow-xs"
+                      : "text-stone-500 hover:text-stone-900 dark:text-stone-400 dark:hover:text-stone-100"
+                  }`}
+                >
+                  {k === "kotoba" ? "Kotoba (Kosakata)" : "Bunpou (Tata Bahasa)"}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="grid sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-[11px] font-semibold uppercase tracking-wider text-stone-500 mb-1">
+                {addKind === "kotoba" ? "Kata (Kanji / Kana) *" : "Pola Kalimat *"}
+              </label>
+              <input
+                type="text"
+                required
+                value={addTerm}
+                onChange={(e) => setAddTerm(e.target.value)}
+                placeholder={
+                  addKind === "kotoba" ? "contoh: 覚える" : "contoh: ～てばかりいる"
+                }
+                className="w-full rounded-xl border border-stone-200 dark:border-stone-700/80 bg-stone-50/70 dark:bg-[#18181B] px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-amber-400"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-semibold uppercase tracking-wider text-stone-500 mb-1">
+                {addKind === "kotoba" ? "Cara Baca (Opsional)" : "Koneksi (Opsional)"}
+              </label>
+              <input
+                type="text"
+                value={addReading}
+                onChange={(e) => setAddReading(e.target.value)}
+                placeholder={
+                  addKind === "kotoba"
+                    ? "contoh: おぼえる"
+                    : "contoh: Vて + ばかりいる"
+                }
+                className="w-full rounded-xl border border-stone-200 dark:border-stone-700/80 bg-stone-50/70 dark:bg-[#18181B] px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-amber-400"
+              />
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setShowAddDetails((v) => !v)}
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-stone-500 hover:text-stone-800 dark:text-stone-400 dark:hover:text-stone-200 transition-colors"
+          >
+            <ChevronDown
+              className={`w-3.5 h-3.5 transition-transform ${
+                showAddDetails ? "rotate-180" : ""
+              }`}
+            />
+            {showAddDetails
+              ? "Sembunyikan detail tambahan"
+              : "Tambah detail opsional (arti, contoh, tag...)"}
+          </button>
+
+          {showAddDetails && (
+            <div className="space-y-3 pt-1">
+              <div className="grid sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-stone-500 mb-1">
+                    Arti
+                  </label>
+                  <input
+                    type="text"
+                    value={addMeaning}
+                    onChange={(e) => setAddMeaning(e.target.value)}
+                    placeholder="Arti dalam bahasa Indonesia / Inggris..."
+                    className="w-full rounded-xl border border-stone-200 dark:border-stone-700/80 bg-stone-50/70 dark:bg-[#18181B] px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-amber-400"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-stone-500 mb-1">
+                    {addKind === "kotoba" ? "Jenis Kata" : "Level JLPT"}
+                  </label>
+                  <ModernSelect
+                    options={addKind === "kotoba" ? KOTOBA_POS : BUNPOU_JLPT}
+                    value={addSubLabel}
+                    onChange={setAddSubLabel}
+                    placeholder="Pilih..."
+                    emptyLabel="Tidak dipilih"
+                  />
+                </div>
+              </div>
+
+              <div className="grid sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-stone-500 mb-1">
+                    Contoh Kalimat (+ Furigana)
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={addExample}
+                    onChange={(e) => setAddExample(e.target.value)}
+                    placeholder="毎日[まいにち]単語[たんご]を覚[おぼ]えます。"
+                    className="w-full rounded-xl border border-stone-200 dark:border-stone-700/80 bg-stone-50/70 dark:bg-[#18181B] px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-amber-400"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-stone-500 mb-1">
+                    Catatan / Nuansa
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={addNotes}
+                    onChange={(e) => setAddNotes(e.target.value)}
+                    placeholder="Catatan penggunaan, perbedaan, mnemonic..."
+                    className="w-full rounded-xl border border-stone-200 dark:border-stone-700/80 bg-stone-50/70 dark:bg-[#18181B] px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-amber-400"
+                  />
+                </div>
+              </div>
+
+              <div className="grid sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-stone-500 mb-1">
+                    Sumber URL (Opsional)
+                  </label>
+                  <input
+                    type="url"
+                    value={addSourceUrl}
+                    onChange={(e) => setAddSourceUrl(e.target.value)}
+                    placeholder="https://jisho.org/..."
+                    className="w-full rounded-xl border border-stone-200 dark:border-stone-700/80 bg-stone-50/70 dark:bg-[#18181B] px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-amber-400"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold uppercase tracking-wider text-stone-500 mb-1">
+                    Tag (pisah koma, opsional)
+                  </label>
+                  <input
+                    type="text"
+                    value={addTags}
+                    onChange={(e) => setAddTags(e.target.value)}
+                    placeholder="mis. online, N3, anime"
+                    className="w-full rounded-xl border border-stone-200 dark:border-stone-700/80 bg-stone-50/70 dark:bg-[#18181B] px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-amber-400"
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+
+          <div className="flex justify-end gap-2 pt-2 border-t border-stone-100 dark:border-stone-800">
+            <button
+              type="button"
+              onClick={() => setShowAdd(false)}
+              className="px-4 py-2 rounded-xl text-xs font-medium text-stone-500 hover:bg-stone-100 dark:hover:bg-stone-800"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              disabled={savingAdd}
+              className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-stone-950 text-xs font-semibold disabled:opacity-50"
+            >
+              <Plus className="w-4 h-4" />
+              {savingAdd ? "Menyimpan..." : "Simpan ke Bookmark"}
+            </button>
+          </div>
+        </form>
+      )}
+
+      {/* Filters & Search */}
+      <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-stone-100 dark:bg-stone-900/70 border border-stone-200/80 dark:border-stone-800 text-xs">
+            {(
+              [
+                { id: "all", label: `Semua (${counts.pendingTotal})` },
+                { id: "kotoba", label: `Kotoba (${counts.pendingKotoba})` },
+                { id: "bunpou", label: `Bunpou (${counts.pendingBunpou})` },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setKindFilter(tab.id)}
+                className={`px-3 py-1.5 rounded-lg font-medium transition-colors ${
+                  kindFilter === tab.id
+                    ? "bg-white dark:bg-[#232329] text-stone-900 dark:text-stone-100 shadow-xs"
+                    : "text-stone-500 hover:text-stone-900 dark:text-stone-400 dark:hover:text-stone-100"
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-stone-100 dark:bg-stone-900/70 border border-stone-200/80 dark:border-stone-800 text-xs">
+            <button
+              type="button"
+              onClick={() => setStatusFilter("pending")}
+              className={`px-2.5 py-1.5 rounded-lg font-medium transition-colors ${
+                statusFilter === "pending"
+                  ? "bg-white dark:bg-[#232329] text-stone-900 dark:text-stone-100 shadow-xs"
+                  : "text-stone-500 hover:text-stone-900 dark:text-stone-400 dark:hover:text-stone-100"
+              }`}
+            >
+              Menunggu
+            </button>
+            <button
+              type="button"
+              onClick={() => setStatusFilter("promoted")}
+              className={`px-2.5 py-1.5 rounded-lg font-medium transition-colors ${
+                statusFilter === "promoted"
+                  ? "bg-white dark:bg-[#232329] text-stone-900 dark:text-stone-100 shadow-xs"
+                  : "text-stone-500 hover:text-stone-900 dark:text-stone-400 dark:hover:text-stone-100"
+              }`}
+            >
+              Sudah Dipindah ({counts.promotedTotal})
+            </button>
+          </div>
+        </div>
+
+        <div className="relative sm:w-64">
+          <Search className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
+          <input
+            type="text"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Cari di Bookmark..."
+            className="w-full pl-9 pr-3 py-2 rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#18181B] text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
+          />
+        </div>
+      </div>
+
+      {/* Target Deck Bar for Promoting */}
+      {statusFilter === "pending" && items.length > 0 && (
+        <div className="rounded-2xl bg-white dark:bg-[#18181B] border border-stone-200/80 dark:border-stone-800 p-3.5 flex flex-col sm:flex-row sm:items-center gap-3 justify-between">
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() =>
+                setSelectedIds(allVisibleSelected ? [] : pendingVisibleIds)
+              }
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-stone-200 dark:border-stone-700 text-xs font-medium hover:bg-stone-50 dark:hover:bg-stone-800"
+            >
+              {allVisibleSelected ? (
+                <CheckSquare className="w-3.5 h-3.5 text-amber-500" />
+              ) : (
+                <Square className="w-3.5 h-3.5 text-stone-400" />
+              )}
+              {selectedIds.length > 0
+                ? `${selectedIds.length} dipilih`
+                : "Pilih Semua"}
+            </button>
+
+            <label className="inline-flex items-center gap-1.5 text-xs text-stone-600 dark:text-stone-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={createReverse}
+                onChange={(e) => setCreateReverse(e.target.checked)}
+                className="rounded border-stone-300 text-amber-500 focus:ring-amber-400"
+              />
+              Bolak-balik
+            </label>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 sm:flex-1 sm:justify-end">
+            <div className="w-full sm:w-64">
+              <DeckSelect
+                decks={decks}
+                value={targetDeckId}
+                onChange={setTargetDeckId}
+                placeholder="Pilih deck tujuan..."
+                allowCreate
+                onDeckCreated={(newDeck) => {
+                  setDecks((prev) =>
+                    prev.some((d) => d.id === newDeck.id)
+                      ? prev
+                      : [...prev, newDeck]
+                  );
+                  setTargetDeckId(newDeck.id);
+                }}
+              />
+            </div>
+            <button
+              type="button"
+              disabled={promoting || selectedIds.length === 0 || !targetDeckId}
+              onClick={() => handlePromote(selectedIds)}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 dark:bg-indigo-500 dark:hover:bg-indigo-400 text-white text-xs font-semibold disabled:opacity-40 transition-colors shrink-0"
+            >
+              <ArrowRightCircle className="w-4 h-4" />
+              {promoting
+                ? "Memindahkan..."
+                : `Pindahkan (${selectedIds.length}) ke Deck`}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* List */}
+      {loading ? (
+        <div className="space-y-3">
+          {[1, 2, 3].map((i) => (
+            <div
+              key={i}
+              className="h-24 rounded-2xl bg-stone-200/60 dark:bg-stone-800/50 animate-pulse"
+            />
+          ))}
+        </div>
+      ) : items.length === 0 ? (
+        <div className="rounded-2xl border border-dashed border-stone-300 dark:border-stone-800 p-10 text-center space-y-2">
+          <Bookmark className="w-8 h-8 text-stone-300 dark:text-stone-700 mx-auto" />
+          <p className="text-sm font-medium text-stone-600 dark:text-stone-300">
+            {statusFilter === "pending"
+              ? "Bookmark masih kosong."
+              : "Belum ada item yang dipindahkan ke deck."}
+          </p>
+          <p className="text-xs text-stone-400">
+            Klik &ldquo;Simpan Baru&rdquo; atau minta AI via MCP untuk menyimpan
+            Kotoba/Bunpou yang ditemukan online.
+          </p>
+        </div>
+      ) : (
+        <div className="space-y-3">
+          {items.map((item) => {
+            const isSelected = selectedIds.includes(item.id);
+            const isEditing = editingId === item.id;
+            const isBunpou = item.kind === "bunpou";
+
+            return (
+              <div
+                key={item.id}
+                className={`rounded-2xl bg-white dark:bg-[#18181B] border p-4 transition-colors ${
+                  isSelected
+                    ? "border-indigo-500 ring-1 ring-indigo-500/40"
+                    : "border-stone-200/80 dark:border-stone-800"
+                }`}
+              >
+                {isEditing ? (
+                  <div className="space-y-3">
+                    <div className="grid sm:grid-cols-3 gap-2.5">
+                      <input
+                        type="text"
+                        value={editDraft.term ?? ""}
+                        onChange={(e) =>
+                          setEditDraft((d) => ({ ...d, term: e.target.value }))
+                        }
+                        placeholder="Kata / Pola"
+                        className="rounded-xl border border-stone-200 dark:border-stone-700 bg-transparent px-3 py-1.5 text-sm"
+                      />
+                      <input
+                        type="text"
+                        value={editDraft.reading ?? ""}
+                        onChange={(e) =>
+                          setEditDraft((d) => ({
+                            ...d,
+                            reading: e.target.value,
+                          }))
+                        }
+                        placeholder="Cara Baca / Koneksi"
+                        className="rounded-xl border border-stone-200 dark:border-stone-700 bg-transparent px-3 py-1.5 text-sm"
+                      />
+                      <ModernSelect
+                        options={isBunpou ? BUNPOU_JLPT : KOTOBA_POS}
+                        value={editDraft.subLabel ?? ""}
+                        onChange={(val) =>
+                          setEditDraft((d) => ({ ...d, subLabel: val }))
+                        }
+                        placeholder="Pilih..."
+                      />
+                    </div>
+                    <input
+                      type="text"
+                      value={editDraft.meaning ?? ""}
+                      onChange={(e) =>
+                        setEditDraft((d) => ({ ...d, meaning: e.target.value }))
+                      }
+                      placeholder="Arti"
+                      className="w-full rounded-xl border border-stone-200 dark:border-stone-700 bg-transparent px-3 py-1.5 text-sm"
+                    />
+                    <div className="grid sm:grid-cols-2 gap-2.5">
+                      <textarea
+                        rows={2}
+                        value={editDraft.example ?? ""}
+                        onChange={(e) =>
+                          setEditDraft((d) => ({
+                            ...d,
+                            example: e.target.value,
+                          }))
+                        }
+                        placeholder="Contoh kalimat"
+                        className="rounded-xl border border-stone-200 dark:border-stone-700 bg-transparent px-3 py-1.5 text-xs"
+                      />
+                      <textarea
+                        rows={2}
+                        value={editDraft.notes ?? ""}
+                        onChange={(e) =>
+                          setEditDraft((d) => ({ ...d, notes: e.target.value }))
+                        }
+                        placeholder="Catatan"
+                        className="rounded-xl border border-stone-200 dark:border-stone-700 bg-transparent px-3 py-1.5 text-xs"
+                      />
+                    </div>
+                    <div className="flex justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setEditingId(null)}
+                        className="px-3 py-1.5 rounded-lg text-xs text-stone-500 hover:bg-stone-100 dark:hover:bg-stone-800"
+                      >
+                        Batal
+                      </button>
+                      <button
+                        type="button"
+                        disabled={savingEdit}
+                        onClick={() => handleSaveEdit(item.id)}
+                        className="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold disabled:opacity-50 transition-colors"
+                      >
+                        {savingEdit ? "Menyimpan..." : "Simpan"}
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex items-start gap-3">
+                    {item.status === "pending" && (
+                      <button
+                        type="button"
+                        onClick={() => toggleSelect(item.id)}
+                        className="mt-1 text-stone-400 hover:text-amber-500 shrink-0"
+                        aria-label="Pilih item"
+                      >
+                        {isSelected ? (
+                          <CheckSquare className="w-4 h-4 text-amber-500" />
+                        ) : (
+                          <Square className="w-4 h-4" />
+                        )}
+                      </button>
+                    )}
+
+                    <div className="flex-1 min-w-0 space-y-1.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span
+                          className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
+                            isBunpou
+                              ? "bg-rose-100 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300"
+                              : "bg-teal-100 text-teal-700 dark:bg-teal-500/20 dark:text-teal-300"
+                          }`}
+                        >
+                          {isBunpou ? "Bunpou" : "Kotoba"}
+                        </span>
+                        {item.subLabel && (
+                          <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-300">
+                            {item.subLabel}
+                          </span>
+                        )}
+                        {item.status === "promoted" && (
+                          <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300">
+                            Sudah di Deck
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-baseline gap-2">
+                        <span className="text-base font-bold text-stone-900 dark:text-stone-100">
+                          {item.term}
+                        </span>
+                        {item.reading && (
+                          <span className="text-xs text-stone-500 dark:text-stone-400">
+                            ({item.reading})
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => speakJapanese(item.term)}
+                          className={`p-1 rounded-md transition-colors ${
+                            isSpeakingText(item.term)
+                              ? "text-rose-500 bg-rose-50 dark:bg-rose-950/40"
+                              : "text-stone-400 hover:text-amber-500 hover:bg-stone-100 dark:hover:bg-stone-800"
+                          }`}
+                          title={
+                            isSpeakingText(item.term)
+                              ? "Hentikan suara"
+                              : "Dengarkan pengucapan"
+                          }
+                        >
+                          {isSpeakingText(item.term) ? (
+                            <Square className="w-3 h-3 fill-current" />
+                          ) : (
+                            <Volume2 className="w-3.5 h-3.5" />
+                          )}
+                        </button>
+                      </div>
+
+                      {item.meaning && (
+                        <p className="text-sm text-stone-700 dark:text-stone-200">
+                          {item.meaning}
+                        </p>
+                      )}
+
+                      {item.example && (
+                        <div className="rounded-xl bg-stone-50 dark:bg-stone-900/60 px-3.5 py-2.5 text-base text-stone-900 dark:text-stone-100 leading-relaxed">
+                          <FuriganaText text={item.example} />
+                        </div>
+                      )}
+
+                      {item.notes && (
+                        <p className="text-xs text-stone-500 dark:text-stone-400 whitespace-pre-line">
+                          {item.notes}
+                        </p>
+                      )}
+
+                      <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                        {item.sourceUrl && (
+                          <a
+                            href={item.sourceUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 text-[11px] text-amber-600 dark:text-amber-400 hover:underline"
+                          >
+                            <ExternalLink className="w-3 h-3" />
+                            Sumber
+                          </a>
+                        )}
+                        {item.tags &&
+                          item.tags
+                            .split(",")
+                            .map((t) => t.trim())
+                            .filter(Boolean)
+                            .map((tag) => (
+                              <span
+                                key={tag}
+                                className="text-[10px] px-2 py-0.5 rounded-md bg-stone-100 dark:bg-stone-800 text-stone-500 dark:text-stone-400"
+                              >
+                                #{tag}
+                              </span>
+                            ))}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1 shrink-0">
+                      {item.status === "pending" && (
+                        <button
+                          type="button"
+                          disabled={promoting || !targetDeckId}
+                          onClick={() => handlePromote([item.id])}
+                          title="Pindahkan ke deck terpilih"
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-400/15 hover:bg-amber-400/25 text-amber-700 dark:text-amber-300 text-xs font-semibold disabled:opacity-40 transition-colors"
+                        >
+                          <ArrowRightCircle className="w-3.5 h-3.5" />
+                          <span className="hidden sm:inline">Ke Deck</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingId(item.id);
+                          setEditDraft({
+                            term: item.term,
+                            reading: item.reading,
+                            subLabel: item.subLabel,
+                            meaning: item.meaning,
+                            example: item.example,
+                            notes: item.notes,
+                          });
+                        }}
+                        title="Edit"
+                        className="p-1.5 rounded-lg text-stone-400 hover:text-stone-700 dark:hover:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDelete(item.id)}
+                        title="Hapus"
+                        className="p-1.5 rounded-lg text-stone-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}

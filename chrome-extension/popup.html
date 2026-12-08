@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Ngapal Jepang Clipper</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <div class="container">
+      <header class="header">
+        <div class="brand">
+          <span class="badge-icon">覚</span>
+          <span>Ngapal Jepang</span>
+        </div>
+        <button id="open-app-btn" type="button" class="link-btn">Buka App ↗</button>
+      </header>
+
+      <div class="tabs">
+        <button type="button" class="tab active" data-tab="bookmark">Bookmark</button>
+        <button type="button" class="tab" data-tab="immersion">Immersion</button>
+      </div>
+
+      <div id="status-banner" class="banner hidden"></div>
+
+      <!-- Bookmark Tab -->
+      <form id="bookmark-form" class="form">
+        <div class="segmented">
+          <button type="button" class="seg-btn active" data-bkind="kotoba">Kotoba</button>
+          <button type="button" class="seg-btn" data-bkind="bunpou">Bunpou</button>
+        </div>
+
+        <label class="field">
+          <span id="bm-term-label">Kata (Kanji / Kana) *</span>
+          <input id="bm-term" type="text" required placeholder="contoh: 覚える" />
+        </label>
+
+        <label class="field">
+          <span id="bm-reading-label">Cara Baca (Opsional)</span>
+          <input id="bm-reading" type="text" placeholder="contoh: おぼえる" />
+        </label>
+
+        <label class="field">
+          <span>URL Sumber (Opsional)</span>
+          <input id="bm-url" type="url" placeholder="https://..." />
+        </label>
+
+        <button type="submit" id="bm-submit" class="primary-btn">
+          Simpan ke Bookmark
+        </button>
+      </form>
+
+      <!-- Immersion Tab -->
+      <form id="immersion-form" class="form hidden">
+        <div class="segmented">
+          <button type="button" class="seg-btn active" data-ikind="dokkai">Dokkai (Bacaan)</button>
+          <button type="button" class="seg-btn" data-ikind="douga">Douga (Video)</button>
+        </div>
+
+        <label class="field">
+          <span>Judul Materi *</span>
+          <input id="im-title" type="text" required placeholder="Judul artikel / video..." />
+        </label>
+
+        <div class="row-2">
+          <label class="field">
+            <span>Level JLPT</span>
+            <select id="im-jlpt">
+              <option value="">Opsional</option>
+              <option value="N5">N5</option>
+              <option value="N4">N4</option>
+              <option value="N3">N3</option>
+              <option value="N2">N2</option>
+              <option value="N1">N1</option>
+              <option value="Umum">Umum</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Jadwal</span>
+            <input id="im-date" type="date" />
+          </label>
+        </div>
+
+        <label class="field">
+          <span>URL Artikel / YouTube</span>
+          <input id="im-url" type="url" placeholder="https://..." />
+        </label>
+
+        <label class="field">
+          <span>Teks / Transkrip (Opsional)</span>
+          <textarea id="im-content" rows="3" placeholder="Tempel teks artikel atau transkrip..."></textarea>
+        </label>
+
+        <button type="submit" id="im-submit" class="primary-btn">
+          Simpan ke Immersion
+        </button>
+      </form>
+
+      <footer class="footer">
+        <button type="button" id="toggle-settings" class="link-btn">⚙ Server URL</button>
+        <div id="settings-box" class="settings-box hidden">
+          <input id="server-url" type="url" placeholder="http://localhost:3000" />
+          <button type="button" id="save-server" class="small-btn">Simpan</button>
+        </div>
+      </footer>
+    </div>
+    <script src="popup.js"></script>
+  </body>
+</html>
