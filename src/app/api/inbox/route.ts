@@ -39,42 +39,48 @@ export async function GET(req: NextRequest) {
     const q = req.nextUrl ? req.nextUrl.searchParams.get("q")?.trim().toLowerCase() ?? "" : "";
     const qVariants = getSearchVariants(q);
 
-    const [items, pendingKotoba, pendingBunpou, promotedTotal] =
-      await Promise.all([
-        countsOnly
-          ? Promise.resolve([])
-          : prisma.inboxItem.findMany({
-              where: {
-                ...(kind === "kotoba" || kind === "bunpou" ? { kind } : {}),
-                ...(status === "pending" || status === "promoted"
-                  ? { status }
-                  : {}),
-                ...(qVariants.length > 0
-                  ? {
-                      OR: qVariants.flatMap((variant) => [
-                        { term: { contains: variant } },
-                        { reading: { contains: variant } },
-                        { meaning: { contains: variant } },
-                        { example: { contains: variant } },
-                        { notes: { contains: variant } },
-                        { tags: { contains: variant } },
-                      ]),
-                    }
-                  : {}),
-              },
-              orderBy: { createdAt: "desc" },
-              take: 500,
-            }),
-        prisma.inboxItem.count({
-          where: { kind: "kotoba", status: "pending" },
-        }),
-        prisma.inboxItem.count({
-          where: { kind: "bunpou", status: "pending" },
-        }),
-        prisma.inboxItem.count({
-          where: { status: "promoted" },
-        }),
-      ]);
+    const [items, groupedCounts] = await Promise.all([
+      countsOnly
+        ? Promise.resolve([])
+        : prisma.inboxItem.findMany({
+            where: {
+              ...(kind === "kotoba" || kind === "bunpou" ? { kind } : {}),
+              ...(status === "pending" || status === "promoted"
+                ? { status }
+                : {}),
+              ...(qVariants.length > 0
+                ? {
+                    OR: qVariants.flatMap((variant) => [
+                      { term: { contains: variant } },
+                      { reading: { contains: variant } },
+                      { meaning: { contains: variant } },
+                      { example: { contains: variant } },
+                      { notes: { contains: variant } },
+                      { tags: { contains: variant } },
+                    ]),
+                  }
+                : {}),
+            },
+            orderBy: { createdAt: "desc" },
+            take: 500,
+          }),
+      prisma.inboxItem.groupBy({
+        by: ["kind", "status"],
+        _count: { _all: true },
+      }),
+    ]);
+
+    let pendingKotoba = 0;
+    let pendingBunpou = 0;
+    let promotedTotal = 0;
+    for (const row of groupedCounts) {
+      if (row.status === "pending") {
+        if (row.kind === "kotoba") pendingKotoba += row._count._all;
+        else if (row.kind === "bunpou") pendingBunpou += row._count._all;
+      } else if (row.status === "promoted") {
+        promotedTotal += row._count._all;
+      }
+    }
 
     return NextResponse.json({
       items,

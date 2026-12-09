@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import {
@@ -150,6 +150,17 @@ interface DeckDetail {
     reviewedTodayCount?: number;
   };
   notes: NoteItem[];
+  totalFilteredNotes?: number;
+  noteCounts?: {
+    total: number;
+    newC: number;
+    learnC: number;
+    revC: number;
+    dueC: number;
+    weakC: number;
+    leechC: number;
+    starredC: number;
+  };
 }
 
 const STATE_BADGE: Record<number, { label: string; style: string }> = {
@@ -181,6 +192,7 @@ export default function DeckDetailPage() {
   const router = useRouter();
   const [deck, setDeck] = useState<DeckDetail | null>(null);
   const [query, setQuery] = useState("");
+  const [debouncedQuery, setDebouncedQuery] = useState("");
   const [stateFilter, setStateFilter] = useState<
     "all" | "starred" | "due" | "weak" | "leech" | "0" | "1" | "2"
   >("all");
@@ -190,10 +202,18 @@ export default function DeckDetailPage() {
   const [termsPerPage, setTermsPerPage] = useState<25 | 50 | 100>(50);
   const [compactView, setCompactView] = useState(false);
   const [loading, setLoading] = useState(true);
+  const hasDeckRef = useRef(false);
+
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setDebouncedQuery(query.trim());
+    }, 420);
+    return () => clearTimeout(t);
+  }, [query]);
 
   useEffect(() => {
     setTermPage(0);
-  }, [query, stateFilter, sortBy, termsPerPage]);
+  }, [debouncedQuery, stateFilter, sortBy, termsPerPage]);
 
   useEffect(() => {
     setPageInput(String(termPage + 1));
@@ -454,17 +474,55 @@ export default function DeckDetailPage() {
     };
   }, [contextMenu]);
 
+  const loadAllDecks = useCallback(async () => {
+    try {
+      const listRes = await fetch("/api/decks?minimal=1");
+      if (!listRes.ok) return;
+      const listData = await listRes.json();
+      const decksList: DeckSelectItem[] = listData.decks ?? [];
+      setAllDecks(decksList);
+      if (!bulkTargetDeckId) {
+        const other = decksList.find((d) => d.id !== params.id);
+        if (other) setBulkTargetDeckId(other.id);
+      }
+    } catch {}
+  }, [bulkTargetDeckId, params.id]);
+
+  useEffect(() => {
+    loadAllDecks();
+  }, [loadAllDecks]);
+
   const loadDeck = useCallback(async () => {
     try {
-      const [deckRes, listRes] = await Promise.all([
-        fetch(`/api/decks/${params.id}`),
-        fetch("/api/decks?minimal=1"),
-      ]);
+      const qs = new URLSearchParams({
+        page: String(termPage + 1),
+        pageSize: String(termsPerPage),
+        state: stateFilter,
+        sort: sortBy,
+      });
+      if (debouncedQuery) qs.set("q", debouncedQuery);
+      if (termPage > 0 && hasDeckRef.current) qs.set("includeMeta", "0");
+
+      const deckRes = await fetch(`/api/decks/${params.id}?${qs.toString()}`);
       if (!deckRes.ok) {
+        hasDeckRef.current = false;
         setDeck(null);
         return;
       }
       const deckData = await deckRes.json();
+      if (deckData.notesOnly) {
+        setDeck((prev) =>
+          prev
+            ? {
+                ...prev,
+                notes: deckData.notes ?? [],
+                totalFilteredNotes: deckData.totalFilteredNotes,
+              }
+            : prev
+        );
+        return;
+      }
+      hasDeckRef.current = true;
       setDeck(deckData.deck);
       if (deckData.deck?.cardTemplateJson) {
         const parsedTpl = parseDeckCardTemplate(deckData.deck.cardTemplateJson);
@@ -475,27 +533,23 @@ export default function DeckDetailPage() {
           setDeckStudyRoles(parsedTpl.roles);
         }
       }
-
-      if (listRes.ok) {
-        const listData = await listRes.json();
-        const decksList: DeckSelectItem[] = listData.decks ?? [];
-        setAllDecks(decksList);
-        if (!bulkTargetDeckId) {
-          const other = decksList.find((d) => d.id !== params.id);
-          if (other) setBulkTargetDeckId(other.id);
-        }
-      }
     } finally {
       setLoading(false);
     }
-  }, [bulkTargetDeckId, params.id]);
+  }, [debouncedQuery, params.id, sortBy, stateFilter, termPage, termsPerPage]);
 
   useEffect(() => {
     loadDeck();
-    const onAdded = () => loadDeck();
+  }, [loadDeck]);
+
+  useEffect(() => {
+    const onAdded = () => {
+      loadAllDecks();
+      loadDeck();
+    };
     window.addEventListener("ngapal:note-added", onAdded);
     return () => window.removeEventListener("ngapal:note-added", onAdded);
-  }, [loadDeck]);
+  }, [loadAllDecks, loadDeck]);
 
   useEffect(() => {
     if (!exportMenuOpen) return;
@@ -684,6 +738,9 @@ export default function DeckDetailPage() {
   }
 
   const stateCounts = useMemo(() => {
+    if (deck?.noteCounts) {
+      return deck.noteCounts;
+    }
     const notes = deck?.notes ?? [];
     const now = new Date();
     let newC = 0;
@@ -705,32 +762,10 @@ export default function DeckDetailPage() {
       if (card && (card.lapses ?? 0) >= 4) leechC++;
     }
     return { total: notes.length, newC, learnC, revC, dueC, weakC, leechC, starredC };
-  }, [deck?.notes]);
+  }, [deck?.noteCounts, deck?.notes]);
 
-  const filteredNotes = useMemo(() => {
-    const notes = deck?.notes ?? [];
-    const now = new Date();
-    const filtered = notes.filter((n) => {
-      const card = n.cards[0];
-      const st = card?.state ?? 0;
-      if (stateFilter === "starred" && !n.starred) return false;
-      if (stateFilter === "due" && !isCardDueNow(card, now)) return false;
-      if (stateFilter === "weak" && !isCardWeak(card)) return false;
-      if (stateFilter === "leech" && !(card && (card.lapses ?? 0) >= 4)) return false;
-      if (stateFilter === "0" && st !== 0) return false;
-      if (stateFilter === "1" && st !== 1 && st !== 3) return false;
-      if (stateFilter === "2" && st !== 2) return false;
-
-      if (!query.trim()) return true;
-      return matchesSearchQuery(query, n.fieldsJson, n.tags);
-    });
-
-    return sortNoteItems(
-      filtered,
-      sortBy,
-      (n) => parseFieldsJson(n.fieldsJson)[n.noteType.frontField] ?? ""
-    );
-  }, [deck?.notes, query, sortBy, stateFilter]);
+  const filteredNotes = deck?.notes ?? [];
+  const totalFilteredCount = deck?.totalFilteredNotes ?? filteredNotes.length;
 
   const { deckAvailableFieldDefs, primaryFrontKey, primaryBackKey } = useMemo(() => {
     const notes = deck?.notes ?? [];
@@ -2003,14 +2038,11 @@ export default function DeckDetailPage() {
         ) : (() => {
           const totalTermPages = Math.max(
             1,
-            Math.ceil(filteredNotes.length / termsPerPage)
+            Math.ceil(totalFilteredCount / termsPerPage)
           );
           const safeTermPage = Math.min(termPage, totalTermPages - 1);
           const termPageStart = safeTermPage * termsPerPage;
-          const paginatedNotes = filteredNotes.slice(
-            termPageStart,
-            termPageStart + termsPerPage
-          );
+          const paginatedNotes = filteredNotes;
           const selectedIdSet = new Set(selectedIds);
           const defsCache = new Map<
             string,
@@ -2692,10 +2724,10 @@ export default function DeckDetailPage() {
                       {(termPageStart + 1).toLocaleString("id-ID")}–
                       {Math.min(
                         termPageStart + termsPerPage,
-                        filteredNotes.length
+                        totalFilteredCount
                       ).toLocaleString("id-ID")}
                       {" / "}
-                      {filteredNotes.length.toLocaleString("id-ID")}
+                      {totalFilteredCount.toLocaleString("id-ID")}
                     </span>
                   </div>
 

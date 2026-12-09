@@ -1,15 +1,187 @@
 import { NextRequest, NextResponse } from "next/server";
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { getDescendantDeckIds } from "@/lib/deck-tree";
 import { getDeckTemplateMap } from "@/lib/deck-template-db";
+import { getSearchVariants } from "@/lib/search";
+import { sortNoteItems, type TermSortKey } from "@/lib/card-sort";
+import { parseFieldsJson } from "@/lib/types";
+
+function buildDeckStateCardFilter(
+  stateFilter: string,
+  now: Date
+): Prisma.CardWhereInput | null {
+  switch (stateFilter) {
+    case "due":
+      return { suspended: false, state: { not: 0 }, due: { lte: now } };
+    case "weak":
+      return {
+        state: { not: 0 },
+        OR: [{ masteryScore: { lt: 40 } }, { lapses: { gte: 1 } }],
+      };
+    case "leech":
+      return { lapses: { gte: 4 } };
+    case "0":
+      return { state: 0 };
+    case "1":
+      return { state: { in: [1, 3] } };
+    case "2":
+      return { state: 2 };
+    default:
+      return null;
+  }
+}
 
 export async function GET(
-  _req: NextRequest,
+  req: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
   try {
     const { id } = await context.params;
+    const { searchParams } = new URL(req.url);
+    const hasPageParam =
+      searchParams.has("page") || searchParams.has("pageSize");
+    const page = Math.max(1, Number(searchParams.get("page") || "1") || 1);
+    const pageSize = Math.min(
+      100,
+      Math.max(10, Number(searchParams.get("pageSize") || "50") || 50)
+    );
+    const stateFilter = searchParams.get("state") || "all";
+    const sortBy = (searchParams.get("sort") || "newest") as TermSortKey;
+    const q = searchParams.get("q")?.trim().toLowerCase() ?? "";
+    const qVariants = getSearchVariants(q);
+    const includeMeta = searchParams.get("includeMeta") !== "0";
     const now = new Date();
+
+    const noteSelect = {
+      id: true,
+      fieldsJson: true,
+      tags: true,
+      starred: true,
+      createdAt: true,
+      deck: { select: { id: true, name: true } },
+      noteType: {
+        select: {
+          id: true,
+          name: true,
+          kind: true,
+          fieldsJson: true,
+          frontField: true,
+          backField: true,
+        },
+      },
+      cards: {
+        select: {
+          id: true,
+          state: true,
+          reps: true,
+          lapses: true,
+          due: true,
+          suspended: true,
+          masteryScore: true,
+          masteryStage: true,
+          scheduledDays: true,
+        },
+      },
+    } satisfies Prisma.NoteSelect;
+
+    if (hasPageParam && !includeMeta) {
+      const subtreeIds = await getDescendantDeckIds(id);
+      const stateCardWhere = buildDeckStateCardFilter(stateFilter, now);
+      const fullWhere: Prisma.NoteWhereInput = {
+        deckId: { in: subtreeIds },
+        ...(stateFilter === "starred" ? { starred: true } : {}),
+        ...(stateCardWhere ? { cards: { some: stateCardWhere } } : {}),
+        ...(qVariants.length > 0
+          ? {
+              OR: qVariants.map((variant) => ({
+                searchText: { contains: variant },
+              })),
+            }
+          : {}),
+      };
+
+      const totalFilteredNotes = await prisma.note.count({ where: fullWhere });
+      let pagedNotes: Prisma.NoteGetPayload<{ select: typeof noteSelect }>[] =
+        [];
+
+      if (sortBy === "newest" || sortBy === "oldest") {
+        pagedNotes = await prisma.note.findMany({
+          where: fullWhere,
+          orderBy: { createdAt: sortBy === "oldest" ? "asc" : "desc" },
+          skip: (page - 1) * pageSize,
+          take: pageSize,
+          select: noteSelect,
+        });
+      } else {
+        const lightRows = await prisma.note.findMany({
+          where: fullWhere,
+          select: {
+            id: true,
+            createdAt: true,
+            ...(sortBy === "alpha_asc"
+              ? {
+                  fieldsJson: true,
+                  noteType: { select: { frontField: true } },
+                }
+              : {}),
+            cards: {
+              select: {
+                state: true,
+                due: true,
+                lapses: true,
+                masteryScore: true,
+                suspended: true,
+              },
+              take: 1,
+            },
+          },
+        });
+        const sortable = lightRows.map((r) => ({
+          id: r.id,
+          createdAt: r.createdAt.toISOString(),
+          frontLabel:
+            "fieldsJson" in r && r.noteType
+              ? (parseFieldsJson(String(r.fieldsJson))[
+                  r.noteType.frontField
+                ] ?? "")
+              : "",
+          cards: r.cards.map((c) => ({
+            state: c.state,
+            due: c.due.toISOString(),
+            lapses: c.lapses,
+            masteryScore: c.masteryScore,
+            suspended: c.suspended,
+          })),
+        }));
+        const sorted = sortNoteItems(
+          sortable,
+          sortBy,
+          (item) => item.frontLabel
+        );
+        const pageIds = sorted
+          .slice((page - 1) * pageSize, page * pageSize)
+          .map((item) => item.id);
+        if (pageIds.length > 0) {
+          const fetched = await prisma.note.findMany({
+            where: { id: { in: pageIds } },
+            select: noteSelect,
+          });
+          const byId = new Map(fetched.map((n) => [n.id, n]));
+          pagedNotes = pageIds
+            .map((pid) => byId.get(pid))
+            .filter((n): n is NonNullable<typeof n> => Boolean(n));
+        }
+      }
+
+      return NextResponse.json({
+        notesOnly: true,
+        notes: pagedNotes,
+        totalFilteredNotes,
+        page,
+        pageSize,
+      });
+    }
 
     const deck = await prisma.deck.findUnique({
       where: { id },
@@ -34,41 +206,102 @@ export async function GET(
     }
 
     const subtreeIds = await getDescendantDeckIds(id);
-    const notes = await prisma.note.findMany({
-      where: { deckId: { in: subtreeIds } },
-      orderBy: { createdAt: "desc" },
-      select: {
-        id: true,
-        fieldsJson: true,
-        tags: true,
-        starred: true,
-        createdAt: true,
-        deck: { select: { id: true, name: true } },
-        noteType: {
+
+    let notes: Prisma.NoteGetPayload<{ select: typeof noteSelect }>[] = [];
+    let totalFilteredNotes = 0;
+
+    if (!hasPageParam) {
+      notes = await prisma.note.findMany({
+        where: { deckId: { in: subtreeIds } },
+        orderBy: { createdAt: "desc" },
+        select: noteSelect,
+      });
+      totalFilteredNotes = notes.length;
+    } else {
+      const stateCardWhere = buildDeckStateCardFilter(stateFilter, now);
+      const fullWhere: Prisma.NoteWhereInput = {
+        deckId: { in: subtreeIds },
+        ...(stateFilter === "starred" ? { starred: true } : {}),
+        ...(stateCardWhere ? { cards: { some: stateCardWhere } } : {}),
+        ...(qVariants.length > 0
+          ? {
+              OR: qVariants.map((variant) => ({
+                searchText: { contains: variant },
+              })),
+            }
+          : {}),
+      };
+
+      totalFilteredNotes = await prisma.note.count({ where: fullWhere });
+      if (sortBy === "newest" || sortBy === "oldest") {
+        notes = await prisma.note.findMany({
+          where: fullWhere,
+          orderBy: { createdAt: sortBy === "oldest" ? "asc" : "desc" },
+          skip: (page - 1) * pageSize,
+          take: pageSize,
+          select: noteSelect,
+        });
+      } else {
+        const lightRows = await prisma.note.findMany({
+          where: fullWhere,
           select: {
             id: true,
-            name: true,
-            kind: true,
-            fieldsJson: true,
-            frontField: true,
-            backField: true,
+            createdAt: true,
+            ...(sortBy === "alpha_asc"
+              ? {
+                  fieldsJson: true,
+                  noteType: { select: { frontField: true } },
+                }
+              : {}),
+            cards: {
+              select: {
+                state: true,
+                due: true,
+                lapses: true,
+                masteryScore: true,
+                suspended: true,
+              },
+              take: 1,
+            },
           },
-        },
-        cards: {
-          select: {
-            id: true,
-            state: true,
-            reps: true,
-            lapses: true,
-            due: true,
-            suspended: true,
-            masteryScore: true,
-            masteryStage: true,
-            scheduledDays: true,
-          },
-        },
-      },
-    });
+        });
+        const sortable = lightRows.map((r) => ({
+          id: r.id,
+          createdAt: r.createdAt.toISOString(),
+          frontLabel:
+            "fieldsJson" in r && r.noteType
+              ? (parseFieldsJson(String(r.fieldsJson))[
+                  r.noteType.frontField
+                ] ?? "")
+              : "",
+          cards: r.cards.map((c) => ({
+            state: c.state,
+            due: c.due.toISOString(),
+            lapses: c.lapses,
+            masteryScore: c.masteryScore,
+            suspended: c.suspended,
+          })),
+        }));
+        const sorted = sortNoteItems(
+          sortable,
+          sortBy,
+          (item) => item.frontLabel
+        );
+        const pageIds = sorted
+          .slice((page - 1) * pageSize, page * pageSize)
+          .map((item) => item.id);
+        if (pageIds.length > 0) {
+          const fetched = await prisma.note.findMany({
+            where: { id: { in: pageIds } },
+            select: noteSelect,
+          });
+          const byId = new Map(fetched.map((n) => [n.id, n]));
+          notes = pageIds
+            .map((pid) => byId.get(pid))
+            .filter((n): n is NonNullable<typeof n> => Boolean(n));
+        }
+      }
+    }
 
     // Build ancestor breadcrumbs
     const breadcrumbs: { id: string; name: string }[] = [];
@@ -90,23 +323,59 @@ export async function GET(
       now.getDate()
     );
     const learnAheadCutoff = new Date(now.getTime() + 30 * 60 * 1000);
-    const subtreeCards = notes.flatMap((n) =>
-      n.cards.filter((c) => !c.suspended)
-    );
-    const [settings, todayLogs] = await Promise.all([
-      prisma.appSettings.findUnique({
-        where: { id: "default" },
-        select: { dailyReviewLimit: true },
-      }),
-      prisma.reviewLog.findMany({
-        where: {
-          fsrsApplied: true,
-          reviewedAt: { gte: startOfToday },
-          card: { deckId: { in: subtreeIds } },
-        },
-        select: { card: { select: { deckId: true } } },
-      }),
-    ]);
+    const [subtreeCards, starredCount, totalNoteCount, settings, todayLogs] =
+      await Promise.all([
+        hasPageParam
+          ? prisma.card.findMany({
+              where: { deckId: { in: subtreeIds }, suspended: false },
+              select: {
+                state: true,
+                due: true,
+                reps: true,
+                lapses: true,
+                scheduledDays: true,
+                masteryScore: true,
+              },
+            })
+          : Promise.resolve(
+              notes.flatMap((n) => n.cards.filter((c) => !c.suspended))
+            ),
+        hasPageParam
+          ? prisma.note.count({
+              where: { deckId: { in: subtreeIds }, starred: true },
+            })
+          : Promise.resolve(notes.filter((n) => n.starred).length),
+        hasPageParam
+          ? prisma.note.count({
+              where: { deckId: { in: subtreeIds } },
+            })
+          : Promise.resolve(notes.length),
+        prisma.appSettings.findUnique({
+          where: { id: "default" },
+          select: { dailyReviewLimit: true },
+        }),
+        prisma.reviewLog.findMany({
+          where: {
+            fsrsApplied: true,
+            reviewedAt: { gte: startOfToday },
+            card: { deckId: { in: subtreeIds } },
+          },
+          select: { card: { select: { deckId: true } } },
+        }),
+      ]);
+
+    const noteCounts = {
+      total: totalNoteCount,
+      newC: subtreeCards.filter((c) => c.state === 0).length,
+      learnC: subtreeCards.filter((c) => c.state === 1 || c.state === 3).length,
+      revC: subtreeCards.filter((c) => c.state === 2).length,
+      dueC: subtreeCards.filter((c) => c.state !== 0 && c.due <= now).length,
+      weakC: subtreeCards.filter(
+        (c) => c.state !== 0 && (c.masteryScore < 40 || c.lapses >= 1)
+      ).length,
+      leechC: subtreeCards.filter((c) => c.lapses >= 4).length,
+      starredC: starredCount,
+    };
 
     const reviewedTodayCount = todayLogs.length;
     const reviewedTodayByDeck = new Map<string, number>();
@@ -213,6 +482,8 @@ export async function GET(
         ...deck,
         cardTemplateJson: deckCardTemplateJson,
         notes,
+        totalFilteredNotes,
+        noteCounts,
         breadcrumbs,
         subdecks,
         stats,

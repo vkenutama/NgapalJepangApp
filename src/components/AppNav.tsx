@@ -82,23 +82,38 @@ export function AppNav() {
         .catch(() => {});
     }
 
+    let channel: BroadcastChannel | null = null;
+    try {
+      if (typeof BroadcastChannel !== "undefined") {
+        channel = new BroadcastChannel("ngapal:inbox-sync");
+        channel.onmessage = () => refreshCount();
+      }
+    } catch {}
+
     refreshCount();
-    const interval = setInterval(refreshCount, 3000);
     const onFocusOrVis = () => {
       if (!document.hidden) refreshCount();
     };
+    const onLocalSync = () => {
+      refreshCount();
+      try {
+        channel?.postMessage({ type: "inbox-updated" });
+      } catch {}
+    };
     window.addEventListener("focus", onFocusOrVis);
     document.addEventListener("visibilitychange", onFocusOrVis);
-    window.addEventListener("ngapal:bookmark-added", refreshCount);
-    window.addEventListener("ngapal:note-added", refreshCount);
+    window.addEventListener("ngapal:bookmark-added", onLocalSync);
+    window.addEventListener("ngapal:note-added", onLocalSync);
     return () => {
       active = false;
-      clearInterval(interval);
+      try {
+        channel?.close();
+      } catch {}
       if (pulseTimerRef.current) clearTimeout(pulseTimerRef.current);
       window.removeEventListener("focus", onFocusOrVis);
       document.removeEventListener("visibilitychange", onFocusOrVis);
-      window.removeEventListener("ngapal:bookmark-added", refreshCount);
-      window.removeEventListener("ngapal:note-added", refreshCount);
+      window.removeEventListener("ngapal:bookmark-added", onLocalSync);
+      window.removeEventListener("ngapal:note-added", onLocalSync);
     };
   }, [isLoginRoute]);
 

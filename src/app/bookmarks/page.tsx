@@ -163,10 +163,17 @@ export default function BookmarksPage() {
       }
     }
 
-    const interval = setInterval(checkInboxChanges, 3000);
+    let channel: BroadcastChannel | null = null;
+    try {
+      if (typeof BroadcastChannel !== "undefined") {
+        channel = new BroadcastChannel("ngapal:inbox-sync");
+        channel.onmessage = () => void checkInboxChanges();
+      }
+    } catch {}
+
     const onFocusOrVis = () => {
       if (!document.hidden) {
-        checkInboxChanges();
+        void checkInboxChanges();
         setTimeout(() => {
           if (active && !document.hidden) {
             setNewDelta(0);
@@ -179,7 +186,9 @@ export default function BookmarksPage() {
 
     return () => {
       active = false;
-      clearInterval(interval);
+      try {
+        channel?.close();
+      } catch {}
       window.removeEventListener("focus", onFocusOrVis);
       document.removeEventListener("visibilitychange", onFocusOrVis);
     };

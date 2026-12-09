@@ -59,6 +59,8 @@ model Note {
 
   @@index([deckId])
   @@index([noteTypeId])
+  @@index([createdAt])
+  @@index([deckId, createdAt])
 }
 
 model Card {
@@ -88,6 +90,7 @@ model Card {
   deck       Deck        @relation(fields: [deckId], references: [id], onDelete: Cascade)
   reviewLogs ReviewLog[]
 
+  @@index([noteId])
   @@index([deckId, due])
   @@index([suspended, deckId, state, due])
   @@index([state])

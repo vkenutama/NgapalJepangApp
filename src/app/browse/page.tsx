@@ -205,6 +205,7 @@ function BrowsePageInner() {
       if (debouncedQuery) qs.set("q", debouncedQuery);
       qs.set("page", String(browsePage + 1));
       qs.set("pageSize", String(browsePerPage));
+      if (browsePage > 0) qs.set("includeCounts", "0");
 
       const notesRes = await fetch(`/api/notes?${qs.toString()}`);
       const notesData = await notesRes.json();
@@ -214,10 +215,12 @@ function BrowsePageInner() {
           ? notesData.total
           : (notesData.notes?.length ?? 0)
       );
-      setBrowseCounts({
-        dueC: notesData.counts?.due ?? 0,
-        weakC: notesData.counts?.weak ?? 0,
-      });
+      if (notesData.counts) {
+        setBrowseCounts({
+          dueC: notesData.counts.due ?? 0,
+          weakC: notesData.counts.weak ?? 0,
+        });
+      }
     } finally {
       setLoading(false);
     }

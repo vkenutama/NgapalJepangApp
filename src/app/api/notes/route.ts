@@ -91,27 +91,33 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ notes });
     }
 
+    const includeCounts = searchParams.get("includeCounts") !== "0";
+
     const [total, dueCount, weakCount] = await Promise.all([
       prisma.note.count({ where: fullWhere }),
-      prisma.note.count({
-        where: {
-          ...baseWhere,
-          cards: {
-            some: { suspended: false, state: { not: 0 }, due: { lte: now } },
-          },
-        },
-      }),
-      prisma.note.count({
-        where: {
-          ...baseWhere,
-          cards: {
-            some: {
-              state: { not: 0 },
-              OR: [{ masteryScore: { lt: 40 } }, { lapses: { gte: 1 } }],
+      includeCounts
+        ? prisma.note.count({
+            where: {
+              ...baseWhere,
+              cards: {
+                some: { suspended: false, state: { not: 0 }, due: { lte: now } },
+              },
             },
-          },
-        },
-      }),
+          })
+        : Promise.resolve(null),
+      includeCounts
+        ? prisma.note.count({
+            where: {
+              ...baseWhere,
+              cards: {
+                some: {
+                  state: { not: 0 },
+                  OR: [{ masteryScore: { lt: 40 } }, { lapses: { gte: 1 } }],
+                },
+              },
+            },
+          })
+        : Promise.resolve(null),
     ]);
 
     let notes: Prisma.NoteGetPayload<{ include: typeof noteInclude }>[] = [];
@@ -188,10 +194,14 @@ export async function GET(req: NextRequest) {
       total,
       page,
       pageSize,
-      counts: {
-        due: dueCount,
-        weak: weakCount,
-      },
+      ...(dueCount !== null && weakCount !== null
+        ? {
+            counts: {
+              due: dueCount,
+              weak: weakCount,
+            },
+          }
+        : {}),
     });
   } catch (err) {
     console.error("GET /api/notes error:", err);
