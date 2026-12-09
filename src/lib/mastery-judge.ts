@@ -8,7 +8,8 @@ export type ChallengeType =
   | "quiz_setsuzoku"
   | "type_meaning"
   | "cloze_context"
-  | "produce_japanese";
+  | "produce_japanese"
+  | "speak_japanese";
 
 export interface SystemJudgmentInput {
   accuracyScore: number; // 0..1
@@ -232,12 +233,18 @@ export function gradeJapaneseProduction(
   return readingRes.score >= wordAsKanaRes.score ? readingRes : wordAsKanaRes;
 }
 
+export interface SelectChallengeOptions {
+  enableSpeech?: boolean;
+  reps?: number;
+}
+
 export function selectNextChallenge(
   masteryStage: number,
   noteTypeKind: string,
   fields: NoteFields,
   frontText?: string,
-  roles?: Partial<StudyFieldRoles>
+  roles?: Partial<StudyFieldRoles>,
+  options?: SelectChallengeOptions
 ): ChallengeType {
   if (masteryStage <= 0) {
     return "quiz_meaning";
@@ -261,6 +268,15 @@ export function selectNextChallenge(
         ? (fields[roles.setsuzokuField] ?? "")
         : ""
       : (fields.setsuzoku ?? "");
+
+  if (
+    options?.enableSpeech &&
+    masteryStage >= 1 &&
+    (options.reps ?? 0) % 4 === 1 &&
+    (wordVal.trim() || readingVal.trim())
+  ) {
+    return "speak_japanese";
+  }
 
   if (masteryStage === 1) {
     const hasKanji = /[\u4E00-\u9FFF]/.test(wordVal);
@@ -316,7 +332,8 @@ export function computeSystemJudgment(
   const isRecallChallenge =
     challengeType === "type_meaning" ||
     challengeType === "cloze_context" ||
-    challengeType === "produce_japanese";
+    challengeType === "produce_japanese" ||
+    challengeType === "speak_japanese";
 
   if (accuracyScore < 0.52) {
     rating = 1;

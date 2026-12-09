@@ -20,7 +20,7 @@ Aplikasi mendukung tiga sintaks furigana, dan **format `[kanji|furigana]` paling
 
 ### B. Format Arti & Nuansa (`src/components/MeaningText.tsx`)
 Field `meaning` mendukung multi-baris (`\n`):
-- Baris biasa ditampilkan tebal sebagai arti utama.
+- Baris biasa ditampilkan sebagai arti utama (`font-semibold` secara default, atau `font-normal` pada opsi pilihan ganda di mode review).
 - Baris yang diawali **`(Nuansa:`** atau **`Nuansa:`** otomatis dirender dengan gaya sekunder yang lebih ringkas sebagai penjelasan nuansa.
 
 ```text
@@ -189,7 +189,8 @@ Halaman Immersion mendukung materi bacaan (**`dokkai`**) dan materi video/audio 
 1. **Halaman `/import`**: Mendukung unggah/paste **TSV**, **CSV**, dan **`.apkg`** (direktif `#separator:tab` + `#html:true` didukung penuh).
 2. **API Batch `POST /api/import`** (`Content-Type: application/json`): Kirim `{ deckId, noteTypeId, items }` langsung dalam satu transaksi.
 3. **API Immersion `POST /api/immersion`**: Kirim payload JSON materi `dokkai` / `douga` beserta `quizJson`.
-4. **MCP Server (`ngapal-jepang`)**: Gunakan `list_decks`, `create_deck`, `list_note_types`, `add_note`, dan `add_notes_batch` jika AI terhubung langsung via MCP.
+4. **Chrome Extension (`chrome-extension/`)**: Floating bubble lookup dan simpan cepat ke Bookmark / Immersion melalui `/api/extension/*`.
+5. **MCP Server (`ngapal-jepang`)**: Gunakan `list_decks`, `create_deck`, `list_note_types`, `add_note`, dan `add_notes_batch` jika AI terhubung langsung via MCP.
 
 ---
 

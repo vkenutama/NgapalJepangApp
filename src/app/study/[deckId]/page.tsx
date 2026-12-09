@@ -7,6 +7,7 @@ import {
   ArrowLeft,
   ArrowLeftRight,
   Brain,
+  Check,
   CheckCircle2,
   Clock,
   Eye,
@@ -15,6 +16,7 @@ import {
   History,
   Keyboard,
   Layers,
+  Mic,
   Pencil,
   Redo2,
   Rocket,
@@ -32,12 +34,15 @@ import {
 import { FuriganaText } from "@/components/FuriganaText";
 import { MeaningText } from "@/components/MeaningText";
 import { ModernSelect } from "@/components/ModernSelect";
+import { SpeechInputPad } from "@/components/SpeechInputPad";
 import { useFurigana, type FuriganaMode } from "@/components/FuriganaProvider";
 import { useTts } from "@/components/TtsProvider";
 import {
-  gradeTypedAnswer,
   type AnswerGradeResult,
+  type AnswerMatchMethod,
 } from "@/lib/answer-grader";
+import { gradeMeaningHybrid } from "@/lib/semantic-grade-client";
+import { gradeJapaneseSpeech } from "@/lib/speech-judge";
 import {
   mergeNoteFieldDefs,
   parseDeckCardTemplate,
@@ -103,6 +108,7 @@ interface StudyCard {
 
 interface DeckInfo {
   name: string;
+  parentName?: string | null;
   description: string | null;
   category: string;
   cardTemplateJson?: string | null;
@@ -175,6 +181,7 @@ function StudyPageInner() {
   const [aheadDays, setAheadDays] = useState(3);
   const [applyFsrsInFree, setApplyFsrsInFree] = useState(false);
   const [autoPlayTts, setAutoPlayTts] = useState(false);
+  const [speechEnabled, setSpeechEnabled] = useState(false);
   const { furiganaMode: globalFuriganaMode } = useFurigana();
   const [furiganaOverride, setFuriganaOverride] =
     useState<FuriganaMode | null>(null);
@@ -183,8 +190,19 @@ function StudyPageInner() {
   useEffect(() => {
     try {
       setAutoPlayTts(localStorage.getItem("ngapal:study-autoplay-tts") === "true");
+      setSpeechEnabled(localStorage.getItem("ngapal:study-smart-speech") === "true");
     } catch {}
   }, []);
+
+  function toggleSpeechEnabled() {
+    setSpeechEnabled((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem("ngapal:study-smart-speech", String(next));
+      } catch {}
+      return next;
+    });
+  }
 
   function toggleAutoPlayTts() {
     setAutoPlayTts((prev) => {
@@ -231,7 +249,14 @@ function StudyPageInner() {
   const [writeResult, setWriteResult] = useState<AnswerGradeResult | null>(
     null
   );
+  const [gradingSemantic, setGradingSemantic] = useState(false);
+  const [systemMatchInfo, setSystemMatchInfo] = useState<{
+    method?: AnswerMatchMethod;
+    reason?: string;
+  } | null>(null);
   const [sprintMode, setSprintMode] = useState(false);
+  const [skippedSpeechCardId, setSkippedSpeechCardId] = useState<string | null>(null);
+  const [spokenTranscript, setSpokenTranscript] = useState<string | null>(null);
   const [peekedFurigana, setPeekedFurigana] = useState(false);
   const [systemJudgment, setSystemJudgment] =
     useState<SystemJudgmentResult | null>(null);
@@ -273,8 +298,12 @@ function StudyPageInner() {
     setSelectedChoice(null);
     setTypedAnswer("");
     setWriteResult(null);
+    setGradingSemantic(false);
     setPeekedFurigana(false);
     setSystemJudgment(null);
+    setSystemMatchInfo(null);
+    setSpokenTranscript(null);
+    setSkippedSpeechCardId(null);
     setSessionMissCounts({});
     setRelearnedCardIds(new Set());
     setLastRequeueLag(null);
@@ -425,14 +454,20 @@ function StudyPageInner() {
   const activeChallenge: ChallengeType | null = useMemo(() => {
     if (!currentCard || cardStyle !== "system") return null;
     const { fields, front, roles } = getFrontBack(currentCard);
+    const allowSpeechForCard =
+      speechEnabled && skippedSpeechCardId !== currentCard.id;
     return selectNextChallenge(
       currentCard.masteryStage ?? 0,
       currentCard.note.noteType.kind,
       fields,
       front,
-      roles
+      roles,
+      {
+        enableSpeech: allowSpeechForCard,
+        reps: currentCard.reps,
+      }
     );
-  }, [cardStyle, currentCard, getFrontBack]);
+  }, [cardStyle, currentCard, getFrontBack, skippedSpeechCardId, speechEnabled]);
 
   const clozePrompt = useMemo(() => {
     if (!currentCard || cardStyle !== "system" || activeChallenge !== "cloze_context") {
@@ -588,14 +623,17 @@ function StudyPageInner() {
   );
 
   const submitSystemAttempt = useCallback(
-    async (accuracyScore: number, challengeType: ChallengeType) => {
+    async (
+      accuracyScore: number,
+      challengeType: ChallengeType,
+      responseTimeMsOverride?: number
+    ) => {
       if (!currentCard || systemSubmitting || systemJudgment) return;
       setSystemSubmitting(true);
       setActionError(null);
-      const responseTimeMs = Math.max(
-        100,
-        Date.now() - questionStartMsRef.current
-      );
+      const responseTimeMs =
+        responseTimeMsOverride ??
+        Math.max(100, Date.now() - questionStartMsRef.current);
       const isSessionRetry = Boolean(currentCard.sessionRetryNum);
       const shouldApplyFsrs =
         !isSessionRetry &&
@@ -752,8 +790,12 @@ function StudyPageInner() {
     setSelectedChoice(null);
     setTypedAnswer("");
     setWriteResult(null);
+    setGradingSemantic(false);
     setPeekedFurigana(false);
     setSystemJudgment(null);
+    setSystemMatchInfo(null);
+    setSpokenTranscript(null);
+    setSkippedSpeechCardId(null);
     setLastRequeueLag(null);
     questionStartMsRef.current = Date.now();
   }, []);
@@ -1031,6 +1073,11 @@ function StudyPageInner() {
           <div className="min-w-0">
             <div className="flex items-center gap-2">
               <h1 className="text-sm sm:text-base font-bold tracking-tight truncate">
+                {deckInfo?.parentName && (
+                  <span className="text-stone-400 dark:text-stone-500 font-medium">
+                    {deckInfo.parentName} /{" "}
+                  </span>
+                )}
                 {deckInfo?.name ?? "Memuat..."}
               </h1>
               {cardIdsParam && (
@@ -1150,24 +1197,10 @@ function StudyPageInner() {
           })}
         </div>
 
-        {/* Right: Stopwatch + Sprint + Tools */}
-        <div className="flex items-center gap-1">
-          {cardStyle === "system" && (
-            <button
-              type="button"
-              onClick={() => setSprintMode((v) => !v)}
-              title="Sprint Mode: jawaban >10 detik dinilai Hard"
-              className={`inline-flex items-center gap-1 px-2 h-7 rounded-lg border text-[11px] font-semibold transition-colors ${
-                sprintMode
-                  ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
-                  : "border-stone-200 dark:border-stone-700 text-stone-500 hover:bg-stone-50 dark:hover:bg-stone-800"
-              }`}
-            >
-              <Timer className="w-3 h-3" />
-              <span className="hidden sm:inline">Sprint</span>
-            </button>
-          )}
-          <div
+        {/* Right: Stopwatch + Tools (left) & Bicara + Sprint (far right) */}
+        <div className="flex flex-wrap items-center justify-between gap-2 flex-1 min-w-[260px]">
+          <div className="flex items-center gap-1">
+            <div
             className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-stone-100 dark:bg-stone-800/80 text-[11px] font-mono tabular-nums text-stone-700 dark:text-stone-300"
             title="Waktu kartu saat ini / Total waktu sesi"
           >
@@ -1288,6 +1321,43 @@ function StudyPageInner() {
               <Eye className="w-3.5 h-3.5 text-indigo-500" />
             )}
           </button>
+          </div>
+
+          {cardStyle === "system" && (
+            <div className="flex items-center gap-1 ml-auto">
+              <button
+                type="button"
+                onClick={toggleSpeechEnabled}
+                title={
+                  speechEnabled
+                    ? "Mode Bicara (STT) aktif — klik untuk mematikan"
+                    : "Aktifkan tantangan berbicara (seperti Duolingo)"
+                }
+                aria-label="Toggle tantangan berbicara"
+                className={`inline-flex items-center gap-1 px-2 h-7 rounded-lg border text-[11px] font-semibold transition-colors ${
+                  speechEnabled
+                    ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
+                    : "border-stone-200 dark:border-stone-700 text-stone-500 dark:text-stone-400 hover:bg-stone-50 dark:hover:bg-stone-800 hover:text-stone-800 dark:hover:text-stone-200"
+                }`}
+              >
+                <Mic className="w-3 h-3" />
+                <span className="hidden sm:inline">Bicara</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setSprintMode((v) => !v)}
+                title="Sprint Mode: jawaban >10 detik dinilai Hard"
+                className={`inline-flex items-center gap-1 px-2 h-7 rounded-lg border text-[11px] font-semibold transition-colors ${
+                  sprintMode
+                    ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
+                    : "border-stone-200 dark:border-stone-700 text-stone-500 dark:text-stone-400 hover:bg-stone-50 dark:hover:bg-stone-800 hover:text-stone-800 dark:hover:text-stone-200"
+                }`}
+              >
+                <Timer className="w-3 h-3" />
+                <span className="hidden sm:inline">Sprint</span>
+              </button>
+            </div>
+          )}
         </div>
       </div>
 
@@ -1494,18 +1564,26 @@ function StudyPageInner() {
                       </div>
                     </div>
                   </div>
-                  <div className="flex flex-wrap items-center justify-center gap-1.5 text-[11px] font-semibold tabular-nums pt-2 border-t border-stone-200/70 dark:border-stone-800">
-                    <span className="px-2.5 py-0.5 rounded-full bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300">
-                      Again {againCnt}
+                  <div className="flex flex-wrap items-center justify-center gap-2 text-[11px] font-medium tabular-nums pt-2.5 border-t border-stone-200/70 dark:border-stone-800">
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white dark:bg-[#18181B] border border-stone-200/80 dark:border-stone-800 text-stone-600 dark:text-stone-300">
+                      <RotateCcw className="w-3.5 h-3.5 text-rose-500 dark:text-rose-400" />
+                      Again
+                      <span className="font-bold text-stone-900 dark:text-stone-100">{againCnt}</span>
                     </span>
-                    <span className="px-2.5 py-0.5 rounded-full bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300">
-                      Hard {hardCnt}
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white dark:bg-[#18181B] border border-stone-200/80 dark:border-stone-800 text-stone-600 dark:text-stone-300">
+                      <Clock className="w-3.5 h-3.5 text-amber-500 dark:text-amber-400" />
+                      Hard
+                      <span className="font-bold text-stone-900 dark:text-stone-100">{hardCnt}</span>
                     </span>
-                    <span className="px-2.5 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300">
-                      Good {goodCnt}
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white dark:bg-[#18181B] border border-stone-200/80 dark:border-stone-800 text-stone-600 dark:text-stone-300">
+                      <Check className="w-3.5 h-3.5 text-emerald-500 dark:text-emerald-400" />
+                      Good
+                      <span className="font-bold text-stone-900 dark:text-stone-100">{goodCnt}</span>
                     </span>
-                    <span className="px-2.5 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300">
-                      Easy {easyCnt}
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white dark:bg-[#18181B] border border-stone-200/80 dark:border-stone-800 text-stone-600 dark:text-stone-300">
+                      <Zap className="w-3.5 h-3.5 text-sky-500 dark:text-sky-400" />
+                      Easy
+                      <span className="font-bold text-stone-900 dark:text-stone-100">{easyCnt}</span>
                     </span>
                   </div>
                 </div>
@@ -1579,49 +1657,50 @@ function StudyPageInner() {
                   <button
                     type="button"
                     onClick={loadQueue}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-xs font-semibold transition-colors"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-xs font-semibold transition-colors"
                   >
                     <RotateCcw className="w-4 h-4" />
-                    Lanjut Sesi Berikutnya
+                    Sesi Berikutnya
                   </button>
                 )}
                 {mode === "fsrs" && (
                   <button
                     type="button"
                     onClick={() => setMode("extra_ahead")}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-xs font-semibold transition-colors"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-xs font-semibold transition-colors"
                   >
                     <Zap className="w-4 h-4" />
-                    Lanjut Extra Review / Ahead
+                    Extra Review
                   </button>
                 )}
                 <button
                   type="button"
                   onClick={() => setMode("free")}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 dark:hover:bg-teal-500 text-white text-xs font-semibold transition-colors"
                 >
                   <Sparkles className="w-4 h-4" />
-                  Latihan Bebas (Knowt Mode)
+                  Latihan Bebas
                 </button>
                 <Link
                   href={reviewLogHref}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#18181B] hover:bg-stone-100 dark:hover:bg-zinc-800 text-stone-700 dark:text-stone-200 text-xs font-semibold transition-colors"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#18181B] hover:bg-stone-100 dark:hover:bg-zinc-800 text-stone-700 dark:text-stone-200 text-xs font-semibold transition-colors"
                 >
                   <History className="w-4 h-4" />
-                  Lihat Log Review Hari Ini
+                  Log Hari Ini
                 </Link>
                 {params.deckId !== "all" && (
                   <Link
                     href={`/learn/${params.deckId}`}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#18181B] hover:bg-stone-100 dark:hover:bg-zinc-800 text-stone-700 dark:text-stone-200 text-xs font-semibold transition-colors"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#18181B] hover:bg-stone-100 dark:hover:bg-zinc-800 text-stone-700 dark:text-stone-200 text-xs font-semibold transition-colors"
                   >
-                    Mode Belajar
+                    <Brain className="w-4 h-4" />
+                    Belajar
                   </Link>
                 )}
                 <button
                   type="button"
                   onClick={loadQueue}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-stone-200 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-zinc-800 text-xs font-semibold transition-colors"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#18181B] hover:bg-stone-100 dark:hover:bg-zinc-800 text-stone-700 dark:text-stone-200 text-xs font-semibold transition-colors"
                 >
                   <RotateCcw className="w-4 h-4" />
                   Muat Ulang
@@ -1672,7 +1751,9 @@ function StudyPageInner() {
                       ? "Tahap 3 (Konteks Cloze) • Lengkapi kata/pola Jepang yang hilang"
                       : activeChallenge === "produce_japanese"
                         ? "Tahap 3 (Produksi L1 → L2) • Ketik kata/bacaan Jepang"
-                        : "Tahap 2 (Recall Aktif) • Ketik arti dengan tepat";
+                        : activeChallenge === "speak_japanese"
+                          ? "Tahap Bicara (Speech) • Ucapkan kata Jepang dengan lantang"
+                          : "Tahap 2 (Recall Aktif) • Ketik arti dengan tepat";
 
             const isJapaneseInputChallenge =
               activeChallenge === "type_reading" ||
@@ -1793,6 +1874,7 @@ function StudyPageInner() {
                         !systemJudgment &&
                         activeChallenge !== "type_reading" &&
                         activeChallenge !== "cloze_context" &&
+                        activeChallenge !== "speak_japanese" &&
                         (Boolean(readingVal.trim()) || frontHasRuby);
                       return (
                         <>
@@ -1844,7 +1926,36 @@ function StudyPageInner() {
                     {challengePrompt}
                   </div>
 
-                  {isSystemQuiz ? (
+                  {activeChallenge === "speak_japanese" && !systemJudgment ? (
+                    <SpeechInputPad
+                      disabled={systemSubmitting}
+                      onTranscriptSubmit={(spoken) => {
+                        const capturedResponseTimeMs = Math.max(
+                          100,
+                          Date.now() - questionStartMsRef.current
+                        );
+                        setSpokenTranscript(spoken);
+                        setSystemMatchInfo(null);
+                        const res = gradeJapaneseSpeech(
+                          spoken,
+                          front,
+                          readingVal
+                        );
+                        submitSystemAttempt(
+                          res.score,
+                          "speak_japanese",
+                          capturedResponseTimeMs
+                        );
+                      }}
+                      onSkipUnavailable={() => {
+                        setSkippedSpeechCardId(currentCard.id);
+                        setSpokenTranscript(null);
+                      }}
+                      onDontKnow={() =>
+                        submitSystemAttempt(0, "speak_japanese")
+                      }
+                    />
+                  ) : isSystemQuiz ? (
                     <div className="grid sm:grid-cols-2 gap-3">
                       {quizOptions.map((opt, idx) => {
                         const isCorrect = opt === expectedQuizAnswer;
@@ -1892,6 +2003,7 @@ function StudyPageInner() {
                                 text={opt}
                                 furiganaMode={activeFuriganaMode}
                                 compact
+                                weight="normal"
                               />
                             </div>
                           </button>
@@ -1900,32 +2012,52 @@ function StudyPageInner() {
                     </div>
                   ) : (
                     <form
-                      onSubmit={(e) => {
+                      onSubmit={async (e) => {
                         e.preventDefault();
-                        if (!typedAnswer.trim() || systemJudgment) return;
+                        if (!typedAnswer.trim() || systemJudgment || gradingSemantic || systemSubmitting) return;
+                        const capturedResponseTimeMs = Math.max(
+                          100,
+                          Date.now() - questionStartMsRef.current
+                        );
                         if (activeChallenge === "type_reading") {
                           const res = gradeReadingAnswer(
                             typedAnswer,
                             readingVal
                           );
-                          submitSystemAttempt(res.score, "type_reading");
+                          setSystemMatchInfo(null);
+                          submitSystemAttempt(res.score, "type_reading", capturedResponseTimeMs);
                         } else if (activeChallenge === "cloze_context") {
                           const res = gradeJapaneseProduction(
                             typedAnswer,
                             clozePrompt?.targetWord || front,
                             readingVal
                           );
-                          submitSystemAttempt(res.score, "cloze_context");
+                          setSystemMatchInfo(null);
+                          submitSystemAttempt(res.score, "cloze_context", capturedResponseTimeMs);
                         } else if (activeChallenge === "produce_japanese") {
                           const res = gradeJapaneseProduction(
                             typedAnswer,
                             front,
                             readingVal
                           );
-                          submitSystemAttempt(res.score, "produce_japanese");
+                          setSystemMatchInfo(null);
+                          submitSystemAttempt(res.score, "produce_japanese", capturedResponseTimeMs);
                         } else {
-                          const res = gradeTypedAnswer(typedAnswer, back);
-                          submitSystemAttempt(res.score, "type_meaning");
+                          setGradingSemantic(true);
+                          try {
+                            const res = await gradeMeaningHybrid(typedAnswer, back);
+                            setSystemMatchInfo({
+                              method: res.matchMethod,
+                              reason: res.reason,
+                            });
+                            await submitSystemAttempt(
+                              res.score,
+                              "type_meaning",
+                              capturedResponseTimeMs
+                            );
+                          } finally {
+                            setGradingSemantic(false);
+                          }
                         }
                       }}
                       className="space-y-2.5"
@@ -1934,7 +2066,7 @@ function StudyPageInner() {
                         type="text"
                         value={typedAnswer}
                         onChange={(e) => setTypedAnswer(e.target.value)}
-                        disabled={Boolean(systemJudgment) || systemSubmitting}
+                        disabled={Boolean(systemJudgment) || systemSubmitting || gradingSemantic}
                         placeholder={
                           activeChallenge === "type_reading"
                             ? "Ketik bacaan hiragana atau romaji (mis. tekisei)..."
@@ -1960,16 +2092,18 @@ function StudyPageInner() {
                         <div className="flex items-center gap-2">
                           <button
                             type="submit"
-                            disabled={!typedAnswer.trim() || systemSubmitting}
+                            disabled={!typedAnswer.trim() || systemSubmitting || gradingSemantic}
                             className="flex-1 py-2.5 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-sm font-semibold disabled:opacity-40 transition-colors"
                           >
-                            {systemSubmitting
-                              ? "Sistem Menilai..."
-                              : "Nilai Jawaban"}
+                            {gradingSemantic
+                              ? "Memahami makna..."
+                              : systemSubmitting
+                                ? "Sistem Menilai..."
+                                : "Nilai Jawaban"}
                           </button>
                           <button
                             type="button"
-                            disabled={systemSubmitting}
+                            disabled={systemSubmitting || gradingSemantic}
                             onClick={() =>
                               submitSystemAttempt(0, activeChallenge)
                             }
@@ -2001,8 +2135,18 @@ function StudyPageInner() {
                           {systemJudgment.nextScore}%
                         </span>
                       </div>
-                      <div className="text-xs opacity-90">
-                        {systemJudgment.reason}
+                      <div className="text-xs opacity-90 flex flex-wrap items-center gap-1.5">
+                        <span>{systemJudgment.reason}</span>
+                        {spokenTranscript && (
+                          <span className="inline-flex items-center px-1.5 py-0.5 rounded-md bg-black/10 dark:bg-white/10 text-[10px] font-semibold">
+                            Terdengar: &ldquo;{spokenTranscript}&rdquo;
+                          </span>
+                        )}
+                        {systemMatchInfo?.method === "semantic" && (
+                          <span className="inline-flex items-center px-1.5 py-0.5 rounded-md bg-black/10 dark:bg-white/10 text-[10px] font-semibold">
+                            AI Semantik
+                          </span>
+                        )}
                       </div>
                       {systemJudgment.shouldRequeue && lastRequeueLag !== null && (
                         <div className="text-[11px] font-semibold pt-0.5">
@@ -2162,6 +2306,7 @@ function StudyPageInner() {
                               text={opt}
                               furiganaMode={activeFuriganaMode}
                               compact
+                              weight="normal"
                             />
                           </div>
                         </button>
@@ -2265,10 +2410,16 @@ function StudyPageInner() {
                 </div>
 
                 <form
-                  onSubmit={(e) => {
+                  onSubmit={async (e) => {
                     e.preventDefault();
-                    if (!typedAnswer.trim()) return;
-                    setWriteResult(gradeTypedAnswer(typedAnswer, back));
+                    if (!typedAnswer.trim() || writeResult || gradingSemantic) return;
+                    setGradingSemantic(true);
+                    try {
+                      const res = await gradeMeaningHybrid(typedAnswer, back);
+                      setWriteResult(res);
+                    } finally {
+                      setGradingSemantic(false);
+                    }
                   }}
                   className="space-y-3"
                 >
@@ -2276,7 +2427,7 @@ function StudyPageInner() {
                     type="text"
                     value={typedAnswer}
                     onChange={(e) => setTypedAnswer(e.target.value)}
-                    disabled={Boolean(writeResult)}
+                    disabled={Boolean(writeResult) || gradingSemantic}
                     placeholder="Ketik arti atau jawaban..."
                     autoFocus
                     className="w-full rounded-xl border border-stone-200 dark:border-stone-700 bg-transparent px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--accent)] disabled:opacity-70"
@@ -2284,10 +2435,10 @@ function StudyPageInner() {
                   {!writeResult && (
                     <button
                       type="submit"
-                      disabled={!typedAnswer.trim()}
+                      disabled={!typedAnswer.trim() || gradingSemantic}
                       className="w-full py-2.5 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-sm font-semibold disabled:opacity-40 transition-colors"
                     >
-                      Periksa Jawaban
+                      {gradingSemantic ? "Memahami makna..." : "Periksa Jawaban"}
                     </button>
                   )}
                 </form>
@@ -2299,7 +2450,14 @@ function StudyPageInner() {
                       className={`rounded-xl border px-4 py-3 flex items-center justify-between gap-2 ${verdictBannerStyle}`}
                     >
                       <div>
-                        <div className="text-sm font-bold">{verdictTitle}</div>
+                        <div className="flex flex-wrap items-center gap-2 text-sm font-bold">
+                          <span>{verdictTitle}</span>
+                          {writeResult.matchMethod === "semantic" && (
+                            <span className="inline-flex items-center px-1.5 py-0.5 rounded-md bg-black/10 dark:bg-white/10 text-[10px] font-semibold">
+                              AI Semantik
+                            </span>
+                          )}
+                        </div>
                         <div className="text-xs opacity-80 mt-0.5">
                           Kecocokan: {Math.round(writeResult.score * 100)}% •
                           Judgement:{" "}
@@ -2309,6 +2467,7 @@ function StudyPageInner() {
                           {showInterval && suggestedPreview
                             ? ` (${suggestedPreview.interval})`
                             : ""}
+                          {writeResult.reason ? ` • ${writeResult.reason}` : ""}
                         </div>
                       </div>
                     </div>

@@ -46,6 +46,17 @@ export async function PATCH(req: NextRequest) {
       ["hover", "show", "hide"].includes(String(body.furiganaMode))
         ? String(body.furiganaMode)
         : undefined;
+    const ttsEngine =
+      body.ttsEngine !== undefined &&
+      ["edge", "voicevox", "browser"].includes(String(body.ttsEngine))
+        ? String(body.ttsEngine)
+        : undefined;
+    const ttsSpeakerId =
+      body.ttsSpeakerId !== undefined &&
+      Number.isInteger(Number(body.ttsSpeakerId)) &&
+      Number(body.ttsSpeakerId) >= 0
+        ? Number(body.ttsSpeakerId)
+        : undefined;
 
     const settings = await prisma.appSettings.update({
       where: { id: "default" },
@@ -56,6 +67,8 @@ export async function PATCH(req: NextRequest) {
         ...(dailyReviewLimit !== undefined ? { dailyReviewLimit } : {}),
         ...(enableFuzz !== undefined ? { enableFuzz } : {}),
         ...(furiganaMode !== undefined ? { furiganaMode } : {}),
+        ...(ttsEngine !== undefined ? { ttsEngine } : {}),
+        ...(ttsSpeakerId !== undefined ? { ttsSpeakerId } : {}),
       },
     });
 

@@ -1,13 +1,28 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { CheckCircle2, Cloud, Download, Eye, EyeOff, FileText, Flower2, Gauge, Moon, Package, Palette, Settings as SettingsIcon, Sliders, Snowflake, Sparkles, Sun } from "lucide-react";
+import { Brain, CheckCircle2, Cloud, Download, Eye, EyeOff, FileText, Flower2, Gauge, Moon, Package, Palette, RefreshCw, Settings as SettingsIcon, Sliders, Snowflake, Sparkles, Sun, Trash2, Volume2 } from "lucide-react";
+import { useConfirm } from "@/components/ConfirmDialogProvider";
 import { DeckSelect, type DeckSelectItem } from "@/components/DeckSelect";
 import { useFurigana, type FuriganaMode } from "@/components/FuriganaProvider";
+import { ModernSelect } from "@/components/ModernSelect";
 import { ACCENT_PRESETS, useTheme, type SeasonalTheme } from "@/components/ThemeProvider";
+import { useTts } from "@/components/TtsProvider";
 
 export default function SettingsPage() {
   const { setFuriganaMode: setGlobalFuriganaMode } = useFurigana();
+  const confirmDialog = useConfirm();
+  const {
+    speak,
+    engine: ttsEngine,
+    setEngine: setTtsEngine,
+    speakerId: ttsSpeakerId,
+    setSpeakerId: setTtsSpeakerId,
+    speakers: ttsSpeakers,
+    voicevoxAvailable,
+    voicevoxVersion,
+    refreshTtsStatus,
+  } = useTts();
   const {
     theme,
     setTheme,
@@ -35,13 +50,27 @@ export default function SettingsPage() {
   const [includeSubdecks, setIncludeSubdecks] = useState(true);
   const [exportingFormat, setExportingFormat] = useState<"apkg" | "txt" | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
+  const [semanticStatus, setSemanticStatus] = useState<
+    "idle" | "loading" | "ready" | "error"
+  >("idle");
+  const [semanticError, setSemanticError] = useState<string | null>(null);
+  const [ttsCacheCount, setTtsCacheCount] = useState(0);
+  const [ttsCacheSizeBytes, setTtsCacheSizeBytes] = useState(0);
+  const [checkingTts, setCheckingTts] = useState(false);
+  const [clearingTtsCache, setClearingTtsCache] = useState(false);
 
   useEffect(() => {
     Promise.all([
       fetch("/api/settings").then((r) => r.json()),
       fetch("/api/decks").then((r) => r.json()),
+      fetch("/api/study/grade-meaning")
+        .then((r) => r.json())
+        .catch(() => null),
+      fetch("/api/tts/status")
+        .then((r) => r.json())
+        .catch(() => null),
     ])
-      .then(([data, dData]) => {
+      .then(([data, dData, semData, ttsData]) => {
         if (data.settings) {
           setRequestRetention(data.settings.requestRetention);
           setDailyNewLimit(data.settings.dailyNewLimit);
@@ -57,9 +86,88 @@ export default function SettingsPage() {
           }
         }
         setDecks(dData.decks ?? []);
+        if (semData?.status) {
+          setSemanticStatus(semData.status);
+          setSemanticError(semData.errorMessage ?? null);
+        }
+        if (ttsData) {
+          setTtsCacheCount(ttsData.cacheCount ?? 0);
+          setTtsCacheSizeBytes(ttsData.cacheSizeBytes ?? 0);
+        }
       })
       .finally(() => setLoading(false));
   }, []);
+
+  useEffect(() => {
+    if (semanticStatus !== "loading") return;
+    const id = setInterval(() => {
+      fetch("/api/study/grade-meaning")
+        .then((r) => r.json())
+        .then((d) => {
+          if (d?.status) {
+            setSemanticStatus(d.status);
+            setSemanticError(d.errorMessage ?? null);
+          }
+        })
+        .catch(() => {});
+    }, 2000);
+    return () => clearInterval(id);
+  }, [semanticStatus]);
+
+  function handleWarmupSemantic() {
+    setSemanticStatus("loading");
+    setSemanticError(null);
+    fetch("/api/study/grade-meaning?warmup=1")
+      .then((r) => r.json())
+      .then((d) => {
+        if (d?.status) {
+          setSemanticStatus(d.status);
+          setSemanticError(d.errorMessage ?? null);
+        }
+      })
+      .catch(() => {
+        setSemanticStatus("error");
+        setSemanticError("Gagal menghubungi server untuk memuat model.");
+      });
+  }
+
+  async function handleCheckTtsConnection() {
+    setCheckingTts(true);
+    try {
+      await refreshTtsStatus();
+      const res = await fetch("/api/tts/status");
+      if (res.ok) {
+        const data = await res.json();
+        setTtsCacheCount(data.cacheCount ?? 0);
+        setTtsCacheSizeBytes(data.cacheSizeBytes ?? 0);
+      }
+    } finally {
+      setCheckingTts(false);
+    }
+  }
+
+  async function handleClearTtsCache() {
+    const ok = await confirmDialog({
+      title: "Bersihkan Cache Audio TTS?",
+      message: `Hapus ${ttsCacheCount} file audio (.wav) dari data/tts-cache? Audio dapat dibuat ulang otomatis saat VOICEVOX aktif.`,
+      confirmLabel: "Bersihkan Cache",
+      cancelLabel: "Batal",
+      variant: "danger",
+    });
+    if (!ok) return;
+
+    setClearingTtsCache(true);
+    try {
+      const res = await fetch("/api/tts/status", { method: "DELETE" });
+      if (res.ok) {
+        const data = await res.json();
+        setTtsCacheCount(data.cacheCount ?? 0);
+        setTtsCacheSizeBytes(data.cacheSizeBytes ?? 0);
+      }
+    } finally {
+      setClearingTtsCache(false);
+    }
+  }
 
   async function handleExport(format: "apkg" | "txt") {
     setExportingFormat(format);
@@ -578,6 +686,196 @@ export default function SettingsPage() {
               : "Export .txt (Anki Text)"}
           </button>
         </div>
+      </div>
+
+      {/* Neural TTS Card */}
+      <div className="rounded-2xl bg-[var(--surface)] border border-[var(--border)] p-5 sm:p-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-sm font-semibold text-[var(--foreground)]">
+            <Volume2 className="w-4 h-4 text-[var(--accent)]" />
+            Suara &amp; TTS Neural
+          </div>
+          <span
+            className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full ${
+              ttsEngine === "edge"
+                ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300"
+                : ttsEngine === "voicevox"
+                  ? voicevoxAvailable
+                    ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300"
+                    : "bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300"
+                  : "bg-stone-100 text-stone-600 dark:bg-stone-800 dark:text-stone-300"
+            }`}
+          >
+            {ttsEngine === "edge"
+              ? "Edge Neural Aktif"
+              : ttsEngine === "voicevox"
+                ? voicevoxAvailable
+                  ? `VOICEVOX Terhubung (v${voicevoxVersion ?? "lokal"})`
+                  : "VOICEVOX Offline (Fallback Browser)"
+                : "Browser Default"}
+          </span>
+        </div>
+
+        <p className="text-xs text-[var(--muted)] leading-relaxed">
+          Menggunakan suara neural Microsoft (<code>Nanami</code>, <code>Keita</code>, dll.) yang natural dan konsisten di semua browser &amp; HP tanpa install aplikasi tambahan. Audio otomatis di-cache ke <code>data/tts-cache</code> agar review ulang instan &amp; bisa offline; jika offline untuk kata baru, otomatis fallback ke suara browser.
+        </p>
+
+        <div className="space-y-3">
+          <div>
+            <div className="text-xs font-medium text-[var(--foreground)] mb-1.5">
+              Engine Suara
+            </div>
+            <div className="inline-flex flex-wrap rounded-xl bg-[var(--surface-muted)] p-1 gap-1">
+              <button
+                type="button"
+                onClick={() => void setTtsEngine("edge")}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                  ttsEngine === "edge"
+                    ? "bg-[var(--surface)] text-[var(--foreground)] shadow-xs"
+                    : "text-[var(--muted)] hover:text-[var(--foreground)]"
+                }`}
+              >
+                Edge Neural (Default)
+              </button>
+              <button
+                type="button"
+                onClick={() => void setTtsEngine("voicevox")}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                  ttsEngine === "voicevox"
+                    ? "bg-[var(--surface)] text-[var(--foreground)] shadow-xs"
+                    : "text-[var(--muted)] hover:text-[var(--foreground)]"
+                }`}
+              >
+                VOICEVOX (Lokal Eksternal)
+              </button>
+              <button
+                type="button"
+                onClick={() => void setTtsEngine("browser")}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                  ttsEngine === "browser"
+                    ? "bg-[var(--surface)] text-[var(--foreground)] shadow-xs"
+                    : "text-[var(--muted)] hover:text-[var(--foreground)]"
+                }`}
+              >
+                Browser Default
+              </button>
+            </div>
+          </div>
+
+          {ttsEngine !== "browser" && (
+            <div className="grid sm:grid-cols-[1fr_auto] gap-2.5 items-end">
+              <div>
+                <div className="text-xs font-medium text-[var(--foreground)] mb-1.5">
+                  Pilih Karakter / Voice
+                </div>
+                <ModernSelect
+                  options={ttsSpeakers.map((s) => ({
+                    value: String(s.id),
+                    label: s.name,
+                  }))}
+                  value={String(ttsSpeakerId)}
+                  onChange={(val) => {
+                    const id = Number(val);
+                    if (Number.isInteger(id) && id >= 0) {
+                      void setTtsSpeakerId(id);
+                    }
+                  }}
+                  hideEmptyOption
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  speak("こんにちは、日本語の勉強を頑張りましょう！", "Tes Suara TTS")
+                }
+                className="inline-flex items-center justify-center gap-2 py-2 px-4 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-xs font-semibold transition-colors shadow-xs"
+              >
+                <Volume2 className="w-3.5 h-3.5" />
+                Tes Suara
+              </button>
+            </div>
+          )}
+        </div>
+
+        <div className="rounded-xl bg-[var(--surface-muted)]/50 border border-[var(--border)] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="text-[var(--muted)]">
+            Cache lokal:{" "}
+            <span className="font-semibold text-[var(--foreground)]">
+              {ttsCacheCount} file
+            </span>{" "}
+            ({(ttsCacheSizeBytes / (1024 * 1024)).toFixed(2)} MB)
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={checkingTts}
+              onClick={() => void handleCheckTtsConnection()}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-muted)] text-[var(--foreground)] text-xs font-medium transition-colors disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${checkingTts ? "animate-spin" : ""}`} />
+              Cek Ulang Status
+            </button>
+            <button
+              type="button"
+              disabled={clearingTtsCache || ttsCacheCount === 0}
+              onClick={() => void handleClearTtsCache()}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-rose-200 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-900/50 text-rose-700 dark:text-rose-300 text-xs font-medium transition-colors disabled:opacity-40"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              Bersihkan Cache
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Offline Semantic AI Card */}
+      <div className="rounded-2xl bg-[var(--surface)] border border-[var(--border)] p-5 sm:p-6 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-sm font-semibold text-[var(--foreground)]">
+            <Brain className="w-4 h-4 text-[var(--accent)]" />
+            AI Semantik Offline (Write &amp; Smart Review)
+          </div>
+          <span
+            className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full ${
+              semanticStatus === "ready"
+                ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300"
+                : semanticStatus === "loading"
+                  ? "bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300"
+                  : semanticStatus === "error"
+                    ? "bg-rose-100 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300"
+                    : "bg-stone-100 text-stone-600 dark:bg-stone-800 dark:text-stone-300"
+            }`}
+          >
+            {semanticStatus === "ready"
+              ? "Siap Offline"
+              : semanticStatus === "loading"
+                ? "Menyiapkan Model..."
+                : semanticStatus === "error"
+                  ? "Gagal Memuat"
+                  : "Belum Aktif"}
+          </span>
+        </div>
+        <p className="text-xs text-[var(--muted)] leading-relaxed">
+          Menilai jawaban arti berdasarkan kemiripan makna dan sinonim (<code>paraphrase-multilingual-MiniLM-L12-v2</code>). Model (~120 MB) cukup diunduh satu kali dan disimpan lokal di <code>.cache/huggingface</code> agar bisa dipakai 100% offline.
+        </p>
+        {semanticError && (
+          <div className="rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-900 px-3.5 py-2 text-xs text-rose-700 dark:text-rose-200">
+            {semanticError}
+          </div>
+        )}
+        <button
+          type="button"
+          disabled={semanticStatus === "loading" || semanticStatus === "ready"}
+          onClick={handleWarmupSemantic}
+          className="inline-flex items-center gap-2 py-2 px-4 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-xs font-semibold transition-colors disabled:opacity-50"
+        >
+          <Download className="w-3.5 h-3.5" />
+          {semanticStatus === "ready"
+            ? "Model Offline Sudah Siap"
+            : semanticStatus === "loading"
+              ? "Mengunduh & Memuat Model..."
+              : "Siapkan Model Offline"}
+        </button>
       </div>
 
       {/* Sync Info Card */}

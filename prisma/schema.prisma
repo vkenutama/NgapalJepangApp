@@ -123,6 +123,8 @@ model AppSettings {
   dailyNewLimit    Int      @default(20)
   dailyReviewLimit Int      @default(200)
   furiganaMode     String   @default("hover") // "hover" | "show" | "hide"
+  ttsEngine        String   @default("edge") // "edge" | "voicevox" | "browser"
+  ttsSpeakerId     Int      @default(1) // Default: Edge ja-JP-NanamiNeural (1)
   updatedAt        DateTime @updatedAt
 }
 

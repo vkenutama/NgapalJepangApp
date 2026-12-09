@@ -32,6 +32,9 @@ export function AppNav() {
   const router = useRouter();
   const { theme, toggleTheme, seasonalTheme, performanceMode } = useTheme();
   const [pendingBookmarks, setPendingBookmarks] = useState(0);
+  const [bookmarkPulse, setBookmarkPulse] = useState(false);
+  const prevPendingRef = useRef<number | null>(null);
+  const pulseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [authEnabled, setAuthEnabled] = useState(false);
   const isLoginRoute = pathname.startsWith("/login");
   const sheenRectRef = useRef<DOMRect | null>(null);
@@ -61,17 +64,39 @@ export function AppNav() {
         .then((r) => (r.ok ? r.json() : null))
         .then((data) => {
           if (active && data?.counts) {
-            setPendingBookmarks(Number(data.counts.pendingTotal ?? 0));
+            const nextCount = Number(data.counts.pendingTotal ?? 0);
+            if (
+              prevPendingRef.current !== null &&
+              nextCount > prevPendingRef.current
+            ) {
+              setBookmarkPulse(true);
+              if (pulseTimerRef.current) clearTimeout(pulseTimerRef.current);
+              pulseTimerRef.current = setTimeout(() => {
+                if (active) setBookmarkPulse(false);
+              }, 6000);
+            }
+            prevPendingRef.current = nextCount;
+            setPendingBookmarks(nextCount);
           }
         })
         .catch(() => {});
     }
 
     refreshCount();
+    const interval = setInterval(refreshCount, 3000);
+    const onFocusOrVis = () => {
+      if (!document.hidden) refreshCount();
+    };
+    window.addEventListener("focus", onFocusOrVis);
+    document.addEventListener("visibilitychange", onFocusOrVis);
     window.addEventListener("ngapal:bookmark-added", refreshCount);
     window.addEventListener("ngapal:note-added", refreshCount);
     return () => {
       active = false;
+      clearInterval(interval);
+      if (pulseTimerRef.current) clearTimeout(pulseTimerRef.current);
+      window.removeEventListener("focus", onFocusOrVis);
+      document.removeEventListener("visibilitychange", onFocusOrVis);
       window.removeEventListener("ngapal:bookmark-added", refreshCount);
       window.removeEventListener("ngapal:note-added", refreshCount);
     };
@@ -170,8 +195,22 @@ export function AppNav() {
                   />
                   <span>{item.label}</span>
                   {item.href === "/bookmarks" && pendingBookmarks > 0 && (
-                    <span className="ml-0.5 inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-[var(--accent)] text-[var(--accent-fg)] text-[10px] font-bold tabular-nums leading-none shadow-xs">
-                      {pendingBookmarks > 99 ? "99+" : pendingBookmarks}
+                    <span
+                      className={`relative ml-0.5 inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-bold tabular-nums leading-none shadow-xs transition-colors ${
+                        bookmarkPulse
+                          ? "bg-emerald-500 text-white animate-bounce"
+                          : "bg-[var(--accent)] text-[var(--accent-fg)]"
+                      }`}
+                    >
+                      {bookmarkPulse && (
+                        <span
+                          aria-hidden="true"
+                          className="absolute inset-0 rounded-full bg-emerald-400 animate-ping opacity-75"
+                        />
+                      )}
+                      <span className="relative">
+                        {pendingBookmarks > 99 ? "99+" : pendingBookmarks}
+                      </span>
                     </span>
                   )}
                 </Link>
@@ -265,7 +304,13 @@ export function AppNav() {
                 <span className="relative inline-flex">
                   <Icon className="w-[19px] h-[19px]" />
                   {item.href === "/bookmarks" && pendingBookmarks > 0 && (
-                    <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 rounded-full bg-[var(--accent)] text-[var(--accent-fg)] text-[9px] font-bold flex items-center justify-center tabular-nums leading-none shadow-xs">
+                    <span
+                      className={`absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 rounded-full text-[9px] font-bold flex items-center justify-center tabular-nums leading-none shadow-xs ${
+                        bookmarkPulse
+                          ? "bg-emerald-500 text-white animate-bounce"
+                          : "bg-[var(--accent)] text-[var(--accent-fg)]"
+                      }`}
+                    >
                       {pendingBookmarks > 99 ? "99+" : pendingBookmarks}
                     </span>
                   )}

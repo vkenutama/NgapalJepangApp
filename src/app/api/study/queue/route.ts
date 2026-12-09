@@ -67,6 +67,11 @@ export async function GET(req: NextRequest) {
               description: true,
               category: true,
               dailyReviewLimit: true,
+              parent: {
+                select: {
+                  name: true,
+                },
+              },
             },
           })
         : Promise.resolve(null);
@@ -291,6 +296,7 @@ export async function GET(req: NextRequest) {
     // Build deck info summary
     let deckInfo: {
       name: string;
+      parentName?: string | null;
       description: string | null;
       category: string;
       cardTemplateJson?: string | null;
@@ -311,6 +317,7 @@ export async function GET(req: NextRequest) {
     if (deckId && deckId !== "all") {
       deckInfo = {
         name: targetDeckInfo?.name ?? "Deck",
+        parentName: targetDeckInfo?.parent?.name ?? null,
         description: targetDeckInfo?.description ?? null,
         category: targetDeckInfo?.category ?? "mixed",
         cardTemplateJson: templateMap.get(deckId) ?? null,

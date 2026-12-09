@@ -210,6 +210,18 @@ export function QuickAddModal({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [open, requestClose, showExitConfirm]);
 
+  useEffect(() => {
+    if (!open) return;
+    const prevBodyOverflow = document.body.style.overflow;
+    const prevHtmlOverflow = document.documentElement.style.overflow;
+    document.body.style.overflow = "hidden";
+    document.documentElement.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = prevBodyOverflow;
+      document.documentElement.style.overflow = prevHtmlOverflow;
+    };
+  }, [open]);
+
   if (!open) return null;
 
   function openFieldsEditor() {
@@ -379,7 +391,7 @@ export function QuickAddModal({
   return (
     <div
       onClick={requestClose}
-      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs overscroll-contain flex items-end sm:items-center justify-center p-0 sm:p-4"
     >
       <div
         onClick={(e) => e.stopPropagation()}

@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Ngapal Jepang Clipper",
-  "description": "Simpan Kotoba, Bunpou, artikel Dokkai, dan video Douga langsung ke Ngapal Jepang.",
-  "version": "0.1.0",
+  "description": "Deteksi teks Jepang dengan floating bubble, cek status di Deck/Bookmark, dan simpan Kotoba, Bunpou, atau Immersion langsung ke Ngapal Jepang.",
+  "version": "0.2.0",
   "permissions": [
     "contextMenus",
     "storage",
@@ -20,6 +20,21 @@
   },
   "background": {
     "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "commands": {
+    "quick-save-kotoba": {
+      "suggested_key": {
+        "default": "Alt+S"
+      },
+      "description": "Simpan teks yang diblok ke Bookmark (Kotoba)"
+    }
   },
   "action": {
     "default_popup": "popup.html",

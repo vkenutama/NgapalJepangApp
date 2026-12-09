@@ -85,6 +85,7 @@ function formatChallengeLabel(mode: string, challengeType: string): string {
   if (challengeType === "type_meaning") return "Smart Review · Ketik Arti";
   if (challengeType === "cloze_context") return "Smart Review · Cloze Konteks";
   if (challengeType === "produce_japanese") return "Smart Review · Produksi JP";
+  if (challengeType === "speak_japanese") return "Smart Review · Bicara JP";
   if (mode.startsWith("free")) return "Knowt / Latihan Bebas";
   if (mode === "extra_ahead") return "Extra Ahead";
   return "FSRS Flashcard";

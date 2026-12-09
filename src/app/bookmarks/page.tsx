@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowRightCircle,
   Bookmark,
@@ -97,6 +97,8 @@ export default function BookmarksPage() {
   const [promoting, setPromoting] = useState(false);
   const [banner, setBanner] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [newDelta, setNewDelta] = useState(0);
+  const prevPendingRef = useRef<number | null>(null);
 
   const loadData = useCallback(async () => {
     try {
@@ -112,7 +114,10 @@ export default function BookmarksPage() {
       if (inboxRes.ok) {
         const data = await inboxRes.json();
         setItems(data.items ?? []);
-        if (data.counts) setCounts(data.counts);
+        if (data.counts) {
+          setCounts(data.counts);
+          prevPendingRef.current = Number(data.counts.pendingTotal ?? 0);
+        }
       }
       if (decksRes.ok) {
         const dData = await decksRes.json();
@@ -131,6 +136,76 @@ export default function BookmarksPage() {
     window.addEventListener("ngapal:bookmark-added", onAdded);
     return () => window.removeEventListener("ngapal:bookmark-added", onAdded);
   }, [loadData]);
+
+  // Poll for bookmarks added externally (e.g. from Chrome Extension floating bubble)
+  useEffect(() => {
+    let active = true;
+
+    async function checkInboxChanges() {
+      try {
+        const res = await fetch("/api/inbox?countsOnly=true");
+        if (!res.ok || !active) return;
+        const data = await res.json();
+        const nextTotal = Number(data?.counts?.pendingTotal ?? 0);
+        if (prevPendingRef.current !== null && nextTotal !== prevPendingRef.current) {
+          const diff = nextTotal - prevPendingRef.current;
+          prevPendingRef.current = nextTotal;
+          if (diff > 0) {
+            setNewDelta((prev) => prev + diff);
+            setBanner(
+              `+${diff} bookmark baru masuk! Total pending sekarang ${nextTotal}.`
+            );
+          }
+          await loadData();
+        }
+      } catch {
+        // Ignore transient network errors during background polling
+      }
+    }
+
+    const interval = setInterval(checkInboxChanges, 3000);
+    const onFocusOrVis = () => {
+      if (!document.hidden) {
+        checkInboxChanges();
+        setTimeout(() => {
+          if (active && !document.hidden) {
+            setNewDelta(0);
+          }
+        }, 2500);
+      }
+    };
+    window.addEventListener("focus", onFocusOrVis);
+    document.addEventListener("visibilitychange", onFocusOrVis);
+
+    return () => {
+      active = false;
+      clearInterval(interval);
+      window.removeEventListener("focus", onFocusOrVis);
+      document.removeEventListener("visibilitychange", onFocusOrVis);
+    };
+  }, [loadData]);
+
+  // Show live count in browser tab title bar and flash when new items arrive
+  useEffect(() => {
+    const baseTitle = `(${counts.pendingTotal}) Bookmark - Ngapal Jepang`;
+    if (newDelta <= 0) {
+      document.title = baseTitle;
+      return;
+    }
+
+    let showAlert = true;
+    document.title = `🔔 (+${newDelta}) ${baseTitle}`;
+    const flashTimer = setInterval(() => {
+      showAlert = !showAlert;
+      document.title = showAlert
+        ? `🔔 (+${newDelta}) ${baseTitle}`
+        : baseTitle;
+    }, 1100);
+
+    return () => {
+      clearInterval(flashTimer);
+    };
+  }, [counts.pendingTotal, newDelta]);
 
   const { toggleSpeak, isSpeakingText } = useTts();
 

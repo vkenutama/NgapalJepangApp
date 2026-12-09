@@ -47,3 +47,13 @@ next-env.d.ts
 *.db-journal
 *.db-wal
 *.db-shm
+
+# offline AI model cache
+/.cache
+
+# local TTS audio cache
+/data/tts-cache
+
+# enrichment backups & checkpoint
+/prisma/backups/
+/data/enrich-n2-n3-checkpoint.json

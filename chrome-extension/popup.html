@@ -16,6 +16,24 @@
         <button id="open-app-btn" type="button" class="link-btn">Buka App ↗</button>
       </header>
 
+      <div class="bubble-bar">
+        <label class="switch-row" for="toggle-bubble">
+          <div class="switch-meta">
+            <span class="switch-title">Floating Bubble</span>
+            <span class="switch-sub">Deteksi otomatis teks Jepang · Alt+S</span>
+          </div>
+          <input id="toggle-bubble" type="checkbox" class="switch-input" checked />
+        </label>
+        <label class="switch-row" for="toggle-auto-reading">
+          <div class="switch-meta">
+            <span class="switch-title">Auto Cara Baca Kanji</span>
+            <span class="switch-sub">Otomatis buat Hiragana jika teks berkanji</span>
+          </div>
+          <input id="toggle-auto-reading" type="checkbox" class="switch-input" checked />
+        </label>
+        <button id="toggle-site-bubble" type="button" class="site-pill hidden"></button>
+      </div>
+
       <div class="tabs">
         <button type="button" class="tab active" data-tab="bookmark">Bookmark</button>
         <button type="button" class="tab" data-tab="immersion">Immersion</button>
@@ -38,6 +56,11 @@
         <label class="field">
           <span id="bm-reading-label">Cara Baca (Opsional)</span>
           <input id="bm-reading" type="text" placeholder="contoh: おぼえる" />
+        </label>
+
+        <label class="field">
+          <span>Kalimat Konteks (Opsional)</span>
+          <input id="bm-example" type="text" placeholder="Kalimat sumber..." />
         </label>
 
         <label class="field">

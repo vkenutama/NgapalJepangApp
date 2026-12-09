@@ -62,7 +62,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
                 >
                   <AppNav />
                 </Suspense>
-                <main className="relative z-10 flex-1 w-full max-w-5xl mx-auto px-4 pt-6 pb-24 md:pb-12">
+                <main className="relative flex-1 w-full max-w-5xl mx-auto px-4 pt-6 pb-24 md:pb-12">
                   {children}
                 </main>
                 <Suspense fallback={null}>

@@ -14,6 +14,7 @@ import {
   Eye,
   EyeOff,
   HelpCircle,
+  Mic,
   Plus,
   Search,
   Square,
@@ -26,12 +27,18 @@ import { useConfirm } from "@/components/ConfirmDialogProvider";
 import { FuriganaText } from "@/components/FuriganaText";
 import { ModernSelect } from "@/components/ModernSelect";
 import { QuickBookmarkModal } from "@/components/QuickBookmarkModal";
+import { SpeechInputPad } from "@/components/SpeechInputPad";
 import {
   QuickImmersionModal,
   type QuizQuestion,
 } from "@/components/QuickImmersionModal";
 import { useTts } from "@/components/TtsProvider";
 import { stripFurigana } from "@/lib/furigana";
+import {
+  gradeJapaneseSpeech,
+  splitJapaneseSentences,
+  type SpeechGradeResult,
+} from "@/lib/speech-judge";
 
 interface ImmersionItemRecord {
   id: string;
@@ -163,6 +170,10 @@ export default function ImmersionPage() {
 
   // Reader / Player modal states
   const [hideTranscript, setHideTranscript] = useState(false);
+  const [shadowingMode, setShadowingMode] = useState(false);
+  const [shadowingResults, setShadowingResults] = useState<
+    Record<number, SpeechGradeResult>
+  >({});
   const [showTranslation, setShowTranslation] = useState(false);
   const [revealedQuiz, setRevealedQuiz] = useState<Record<number, boolean>>({});
   const [selectedText, setSelectedText] = useState("");
@@ -331,6 +342,23 @@ export default function ImmersionPage() {
       setSelectedText(sel);
     }
   }
+
+  useEffect(() => {
+    setShadowingMode(false);
+    setShadowingResults({});
+  }, [activeItem?.id]);
+
+  const shadowingSentences = useMemo(() => {
+    if (!activeItem?.content) return [];
+    return splitJapaneseSentences(activeItem.content);
+  }, [activeItem?.content]);
+
+  const avgShadowingScore = useMemo(() => {
+    const vals = Object.values(shadowingResults);
+    if (vals.length === 0) return null;
+    const sum = vals.reduce((acc, r) => acc + r.score, 0);
+    return Math.round((sum / vals.length) * 100);
+  }, [shadowingResults]);
 
   const { toggleSpeak, isSpeakingText } = useTts();
 
@@ -1021,6 +1049,20 @@ export default function ImmersionPage() {
                 {activeItem.content && (
                   <button
                     type="button"
+                    onClick={() => setShadowingMode((v) => !v)}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-medium transition-colors ${
+                      shadowingMode
+                        ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
+                        : "border-stone-200 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800"
+                    }`}
+                  >
+                    <Mic className="w-3.5 h-3.5" />
+                    Shadowing
+                  </button>
+                )}
+                {activeItem.content && (
+                  <button
+                    type="button"
                     onClick={() => speakJapanese(activeItem.content)}
                     className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-medium transition-colors ${
                       isSpeakingText(activeItem.content)
@@ -1086,9 +1128,99 @@ export default function ImmersionPage() {
               </div>
             )}
 
-            {/* Content / Transcript */}
+            {/* Content / Transcript or Shadowing Mode */}
             {activeItem.content &&
-              !(activeItem.kind === "douga" && hideTranscript) && (
+              !(activeItem.kind === "douga" && hideTranscript) &&
+              (shadowingMode ? (
+                <div className="rounded-2xl bg-stone-50 dark:bg-stone-900/60 border border-stone-200/80 dark:border-stone-800 p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-stone-200/70 dark:border-stone-800">
+                    <div className="text-xs font-semibold text-[var(--foreground)] flex items-center gap-1.5">
+                      <Mic className="w-3.5 h-3.5 text-[var(--accent)]" />
+                      Latihan Shadowing ({shadowingSentences.length} kalimat)
+                    </div>
+                    {avgShadowingScore !== null && (
+                      <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300">
+                        Rata-rata Skor: {avgShadowingScore}%
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="space-y-3">
+                    {shadowingSentences.map((sentence, idx) => {
+                      const res = shadowingResults[idx];
+                      const speakingThis = isSpeakingText(sentence);
+                      return (
+                        <div
+                          key={`${idx}-${sentence.slice(0, 12)}`}
+                          className="rounded-xl bg-white dark:bg-[#18181B] border border-stone-200/80 dark:border-stone-800 p-3.5 space-y-2.5"
+                        >
+                          <div className="text-base leading-relaxed text-stone-900 dark:text-stone-100">
+                            <FuriganaText text={sentence} />
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => speakJapanese(sentence)}
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-medium transition-colors ${
+                                speakingThis
+                                  ? "border-rose-300 dark:border-rose-800 bg-rose-50/80 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400"
+                                  : "border-stone-200 dark:border-stone-700 text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-zinc-800"
+                              }`}
+                            >
+                              {speakingThis ? (
+                                <>
+                                  <Square className="w-3 h-3 fill-current" />
+                                  Stop
+                                </>
+                              ) : (
+                                <>
+                                  <Volume2 className="w-3.5 h-3.5 text-[var(--accent)]" />
+                                  Dengar
+                                </>
+                              )}
+                            </button>
+
+                            <SpeechInputPad
+                              compact
+                              onTranscriptSubmit={(spoken) => {
+                                const grade = gradeJapaneseSpeech(
+                                  spoken,
+                                  sentence
+                                );
+                                setShadowingResults((prev) => ({
+                                  ...prev,
+                                  [idx]: grade,
+                                }));
+                              }}
+                            />
+                          </div>
+
+                          {res && (
+                            <div
+                              className={`rounded-lg border px-3 py-2 text-xs space-y-0.5 ${
+                                res.verdict === "correct"
+                                  ? "border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-200"
+                                  : res.verdict === "almost"
+                                    ? "border-amber-200 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/30 text-amber-800 dark:text-amber-200"
+                                    : "border-rose-200 dark:border-rose-800 bg-rose-50/70 dark:bg-rose-950/30 text-rose-800 dark:text-rose-200"
+                              }`}
+                            >
+                              <div className="font-semibold">
+                                Skor Pelafalan: {Math.round(res.score * 100)}% •{" "}
+                                {res.feedback}
+                              </div>
+                              <div className="opacity-85">
+                                Terdengar: &ldquo;{res.normalizedSpoken}&rdquo;
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : (
                 <div
                   onMouseUp={handleContentSelection}
                   className="rounded-2xl bg-stone-50 dark:bg-stone-900/60 border border-stone-200/80 dark:border-stone-800 p-4 text-base leading-loose whitespace-pre-wrap select-text"
@@ -1099,7 +1231,7 @@ export default function ImmersionPage() {
                     ke Bookmark.
                   </div>
                 </div>
-              )}
+              ))}
 
             {/* Translation Toggle */}
             {activeItem.translation && (

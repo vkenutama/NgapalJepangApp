@@ -15,7 +15,8 @@ import {
 import { FuriganaText } from "@/components/FuriganaText";
 import { MeaningText } from "@/components/MeaningText";
 import { useTts } from "@/components/TtsProvider";
-import { gradeTypedAnswer, type AnswerGradeResult } from "@/lib/answer-grader";
+import { type AnswerGradeResult } from "@/lib/answer-grader";
+import { gradeMeaningHybrid } from "@/lib/semantic-grade-client";
 import {
   formatPartOfSpeech,
   parseFieldDefsJson,
@@ -76,6 +77,7 @@ export function GuidedLearnSession({
   const [selectedChoice, setSelectedChoice] = useState<string | null>(null);
   const [typedAnswer, setTypedAnswer] = useState("");
   const [writeResult, setWriteResult] = useState<AnswerGradeResult | null>(null);
+  const [gradingTyped, setGradingTyped] = useState(false);
   const [quizAnsweredCorrect, setQuizAnsweredCorrect] = useState<boolean | null>(
     null
   );
@@ -194,24 +196,30 @@ export function GuidedLearnSession({
   const handleSubmitTyped = useCallback(
     async (e: React.FormEvent) => {
       e.preventDefault();
-      if (!currentQuizCard || writeResult !== null || submitting) return;
+      if (!currentQuizCard || writeResult !== null || submitting || gradingTyped) return;
       if (!typedAnswer.trim()) return;
 
       const { back } = getCardContent(currentQuizCard);
-      const result = gradeTypedAnswer(typedAnswer, back);
-      const passed = result.verdict === "correct" || result.verdict === "almost";
-      setWriteResult(result);
-      setQuizAnsweredCorrect(passed);
+      setGradingTyped(true);
+      try {
+        const result = await gradeMeaningHybrid(typedAnswer, back);
+        const passed = result.verdict === "correct" || result.verdict === "almost";
+        setWriteResult(result);
+        setQuizAnsweredCorrect(passed);
 
-      if (passed) {
-        await graduateCard(currentQuizCard.id);
-      } else {
-        setQuizQueue((prev) => [...prev, currentQuizCard]);
+        if (passed) {
+          await graduateCard(currentQuizCard.id);
+        } else {
+          setQuizQueue((prev) => [...prev, currentQuizCard]);
+        }
+      } finally {
+        setGradingTyped(false);
       }
     },
     [
       currentQuizCard,
       getCardContent,
+      gradingTyped,
       graduateCard,
       submitting,
       typedAnswer,
@@ -562,7 +570,7 @@ export function GuidedLearnSession({
                 <input
                   type="text"
                   autoFocus
-                  disabled={answered || submitting}
+                  disabled={answered || submitting || gradingTyped}
                   value={typedAnswer}
                   onChange={(e) => setTypedAnswer(e.target.value)}
                   placeholder="Ketik artinya lalu tekan Enter..."
@@ -571,10 +579,10 @@ export function GuidedLearnSession({
                 {!answered && (
                   <button
                     type="submit"
-                    disabled={!typedAnswer.trim() || submitting}
+                    disabled={!typedAnswer.trim() || submitting || gradingTyped}
                     className="px-4 py-2.5 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-sm font-semibold disabled:opacity-50 transition-colors"
                   >
-                    Cek
+                    {gradingTyped ? "Menilai..." : "Cek"}
                   </button>
                 )}
               </div>

@@ -32,9 +32,13 @@ Catat jadwal materi bacaan dan video/audio per tanggal, lengkapi dengan naskah b
 
 - **Penjadwalan FSRS (`ts-fsrs`)**: Mengatur interval ulangan otomatis dengan target retensi, batas review harian per deck/global, dan fitur Undo review.
 - **4 Gaya Belajar + Belajar Terpandu**:
-  - **Uji Sistem**: Menilai jawaban secara otomatis (Pilihan Ganda, Ketik Cara Baca Hiragana/Romaji, Setsuzoku, dan Recall Arti) serta mencatat skor penguasaan (`masteryStage` & `masteryScore`).
+  - **Uji Sistem (Smart Review)**: Menilai jawaban secara otomatis (Pilihan Ganda, Ketik Cara Baca Hiragana/Romaji, Setsuzoku, Recall Arti dengan **penilaian semantik offline**, Konteks Cloze, Produksi L1→L2, dan **Latihan Bicara / Speech**) serta mencatat skor penguasaan (`masteryStage` & `masteryScore`).
   - **Flashcard**, **Pilihan Ganda**, dan **Ketik Jawaban** dengan mode **FSRS**, **Latihan Bebas**, atau **Latihan Ekstra**.
   - **Belajar Terpandu (`/learn/[deckId]`)**: Tahap perkenalan kartu baru dilanjutkan uji aktif.
+- **Audio Pengucapan (TTS Neural & Lokal)**:
+  - Mendukung **Edge Neural TTS** (`msedge-tts`, mis. `ja-JP-NanamiNeural`), **VOICEVOX**, dan **Web Speech API** browser, dapat diatur di `/settings`.
+- **Ngapal Jepang Clipper (Chrome Extension)**:
+  - Ekstensi Chrome di folder [`chrome-extension/`](chrome-extension/README.md) dengan floating bubble deteksi kata Jepang otomatis, pemeriksaan status di Deck/Bookmark, shortcut `Alt+S`, serta klik kanan untuk menyimpan ke Bookmark atau Immersion.
 - **Import Fleksibel (`/import`)**:
   - Mendukung `.apkg`, `.csv`, `.tsv`, dan paste teks.
   - Pratinjau tabel sebelum disimpan, pemetaan kolom ke field, serta pembuatan tipe catatan custom + pengaturan field Depan/Belakang langsung di UI.
@@ -115,5 +119,6 @@ npm run mcp     # Jalankan MCP server lokal (mcp/server.ts)
 - **Styling**: Tailwind CSS v4, `lucide-react`
 - **Database**: Prisma ORM + SQLite
 - **Spaced Repetition**: `ts-fsrs`
+- **Audio & AI Offline**: `msedge-tts`, `@huggingface/transformers`, `@google/genai`
 - **Import & OCR**: `jszip`, `sql.js`, `tesseract.js`
 - **MCP Integration**: `@modelcontextprotocol/sdk`

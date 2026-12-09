@@ -24,6 +24,7 @@ import {
   parseDeckCardTemplate,
   resolveStudyFieldRoles,
 } from "@/lib/deck-field-layout";
+import { matchesSearchQuery } from "@/lib/search";
 import {
   formatPartOfSpeech,
   parseFieldDefsJson,
@@ -252,9 +253,8 @@ export default function DeckHeatmapPage() {
       if (tierFilter === "dim" && t.level > 1) return false;
       if (tierFilter === "mid" && t.level !== 2) return false;
       if (tierFilter === "bright" && t.level < 3) return false;
-      if (q) {
-        const hay = `${t.front} ${t.reading} ${t.meaning}`.toLowerCase();
-        if (!hay.includes(q)) return false;
+      if (q && !matchesSearchQuery(q, t.front, t.reading, t.meaning, t.deckName)) {
+        return false;
       }
       return true;
     });
@@ -370,7 +370,7 @@ export default function DeckHeatmapPage() {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 pb-36 md:pb-24">
       {/* Header */}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="space-y-1">
@@ -537,7 +537,7 @@ export default function DeckHeatmapPage() {
           <div
             className={
               selectedTile
-                ? "w-full lg:w-[270px] xl:w-[310px] shrink-0 flex flex-row lg:flex-col gap-3 overflow-x-auto lg:overflow-x-visible lg:overflow-y-auto lg:max-h-[calc(100vh-210px)] pb-2 lg:pb-0 lg:pr-1.5"
+                ? "w-full lg:w-[280px] xl:w-[320px] shrink-0 flex flex-row lg:flex-col gap-3 overflow-x-auto lg:overflow-y-auto lg:max-h-[calc(100vh-220px)] p-1.5 lg:p-2"
                 : "space-y-5"
             }
           >
@@ -637,7 +637,7 @@ export default function DeckHeatmapPage() {
             );
 
             return (
-              <div className="flex-1 min-w-0 w-full rounded-2xl bg-white dark:bg-[#18181B] border border-stone-200/90 dark:border-stone-800 p-5 sm:p-7 shadow-xs space-y-5">
+              <div className="flex-1 min-w-0 w-full lg:sticky lg:top-6 rounded-2xl bg-white dark:bg-[#18181B] border border-stone-200/90 dark:border-stone-800 p-5 sm:p-7 shadow-xs space-y-5">
                 {/* Top Metadata & Actions */}
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
@@ -832,9 +832,9 @@ export default function DeckHeatmapPage() {
         </div>
       )}
 
-      {/* Pagination Footer (Default 50/page with Prev/Next + Jump) */}
+      {/* Fixed Floating Pagination Footer (Default 50/page with Prev/Next + Jump) */}
       {filteredTiles.length > 0 && (
-        <div className="rounded-2xl bg-[var(--surface)] border border-[var(--border)] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+        <div className="fixed bottom-24 md:bottom-6 left-1/2 -translate-x-1/2 z-30 w-[calc(100%-1.5rem)] max-w-3xl rounded-2xl bg-white/95 dark:bg-[#18181B]/95 backdrop-blur-md border border-stone-200 dark:border-stone-700 shadow-2xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs tabular-nums">
           <div className="text-[var(--muted)] tabular-nums">
             Menampilkan{" "}
             <strong className="text-[var(--foreground)]">

@@ -31,6 +31,76 @@ function notify(title, message) {
   });
 }
 
+async function saveBookmarkToServer({
+  kind = "kotoba",
+  term,
+  reading = "",
+  meaning = "",
+  example = "",
+  sourceUrl = "",
+}) {
+  const serverUrl = await getServerUrl();
+  const res = await fetch(`${serverUrl}/api/inbox`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      kind,
+      term,
+      reading,
+      meaning,
+      example,
+      sourceUrl,
+    }),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.json();
+}
+
+async function lookupTermOnServer(term) {
+  const serverUrl = await getServerUrl();
+  const res = await fetch(
+    `${serverUrl}/api/extension/lookup?q=${encodeURIComponent(term)}`
+  );
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.json();
+}
+
+async function generateReadingOnServer(term, example = "") {
+  const serverUrl = await getServerUrl();
+  const res = await fetch(`${serverUrl}/api/extension/reading`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ term, example }),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.json();
+}
+
+async function isAutoReadingEnabled() {
+  const res = await chrome.storage.sync.get(["autoReading"]);
+  return res.autoReading !== false;
+}
+
+const KANJI_RE = /[\u4E00-\u9FFF\u3400-\u4DBF々ヶ]/;
+
+async function getSelectionFromTab(tabId) {
+  if (!tabId) return null;
+  try {
+    return await chrome.tabs.sendMessage(tabId, {
+      type: "GET_SELECTION_CONTEXT",
+    });
+  } catch {
+    return null;
+  }
+}
+
+function sendToastToTab(tabId, message, variant = "ok") {
+  if (!tabId) return;
+  chrome.tabs
+    .sendMessage(tabId, { type: "SHOW_BUBBLE_TOAST", message, variant })
+    .catch(() => {});
+}
+
 chrome.runtime.onInstalled.addListener(() => {
   chrome.contextMenus.removeAll(() => {
     chrome.contextMenus.create({
@@ -53,6 +123,125 @@ chrome.runtime.onInstalled.addListener(() => {
   });
 });
 
+chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  if (msg?.type === "LOOKUP_TERM") {
+    const term = String(msg.term || "").trim();
+    if (!term) {
+      sendResponse({ ok: false, error: "Teks kosong" });
+      return false;
+    }
+    lookupTermOnServer(term)
+      .then((data) => sendResponse({ ok: true, data }))
+      .catch((err) =>
+        sendResponse({ ok: false, error: err?.message || "Server offline" })
+      );
+    return true;
+  }
+
+  if (msg?.type === "GENERATE_READING") {
+    const term = String(msg.term || "").trim();
+    const example = String(msg.example || "").trim();
+    if (!term) {
+      sendResponse({ ok: false, error: "Teks kosong" });
+      return false;
+    }
+    generateReadingOnServer(term, example)
+      .then((data) => sendResponse({ ok: true, data }))
+      .catch((err) =>
+        sendResponse({ ok: false, error: err?.message || "Server offline" })
+      );
+    return true;
+  }
+
+  if (msg?.type === "SAVE_BOOKMARK") {
+    const payload = msg.payload || {};
+    const term = String(payload.term || "").trim();
+    if (!term) {
+      sendResponse({ ok: false, error: "Kata wajib diisi" });
+      return false;
+    }
+    saveBookmarkToServer(payload)
+      .then((data) => {
+        flashBadge("OK", "#10b981");
+        sendResponse({ ok: true, data });
+      })
+      .catch((err) => {
+        flashBadge("!", "#ef4444");
+        sendResponse({
+          ok: false,
+          error: err?.message || "Gagal terhubung ke server",
+        });
+      });
+    return true;
+  }
+
+  return false;
+});
+
+chrome.commands.onCommand.addListener(async (command) => {
+  if (command !== "quick-save-kotoba") return;
+
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (!tab?.id) return;
+
+  const ctx = await getSelectionFromTab(tab.id);
+  const term = (ctx?.term || "").trim();
+  if (!term) {
+    sendToastToTab(
+      tab.id,
+      "Blok teks terlebih dahulu lalu tekan Alt+S",
+      "info"
+    );
+    return;
+  }
+
+  const serverUrl = await getServerUrl();
+  try {
+    let reading = "";
+    if (KANJI_RE.test(term) && (await isAutoReadingEnabled())) {
+      try {
+        const r = await generateReadingOnServer(term, ctx?.example || "");
+        reading = r?.reading || "";
+      } catch {
+        reading = "";
+      }
+    }
+
+    await saveBookmarkToServer({
+      kind: "kotoba",
+      term,
+      reading,
+      example: ctx?.example || "",
+      sourceUrl: ctx?.sourceUrl || tab.url || "",
+    });
+    flashBadge("OK", "#10b981");
+    sendToastToTab(
+      tab.id,
+      reading
+        ? `✓ Tersimpan: "${term}"【${reading}】`
+        : `✓ Tersimpan ke Bookmark: "${term}"`,
+      "ok"
+    );
+    notify(
+      "Tersimpan ke Bookmark (Alt+S)",
+      reading
+        ? `[KOTOBA] "${term}" (${reading}) berhasil disimpan.`
+        : `[KOTOBA] "${term}" berhasil disimpan.`
+    );
+  } catch {
+    flashBadge("!", "#ef4444");
+    sendToastToTab(
+      tab.id,
+      `Gagal terhubung ke ${serverUrl}`,
+      "err"
+    );
+    notify(
+      "Gagal Terhubung ke Ngapal Jepang",
+      `Pastikan server berjalan di ${serverUrl}`
+    );
+  }
+});
+
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   const serverUrl = await getServerUrl();
   const pageUrl = info.linkUrl || info.pageUrl || tab?.url || "";
@@ -66,17 +255,27 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
     const kind =
       info.menuItemId === "ngapal-bookmark-bunpou" ? "bunpou" : "kotoba";
 
+    const ctx = await getSelectionFromTab(tab?.id);
+    const example = ctx?.term === term ? ctx.example || "" : "";
+
     try {
-      const res = await fetch(`${serverUrl}/api/inbox`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          kind,
-          term,
-          sourceUrl: pageUrl,
-        }),
+      let reading = "";
+      if (KANJI_RE.test(term) && (await isAutoReadingEnabled())) {
+        try {
+          const r = await generateReadingOnServer(term, example);
+          reading = r?.reading || "";
+        } catch {
+          reading = "";
+        }
+      }
+
+      await saveBookmarkToServer({
+        kind,
+        term,
+        reading,
+        example,
+        sourceUrl: pageUrl,
       });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       flashBadge("OK", "#10b981");
       notify(
         "Tersimpan ke Bookmark",

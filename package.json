@@ -7,13 +7,17 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "mcp": "tsx mcp/server.ts"
+    "mcp": "tsx mcp/server.ts",
+    "enrich:n2-n3": "tsx scripts/enrich-n2-n3.ts"
   },
   "dependencies": {
+    "@google/genai": "^3.8.0",
+    "@huggingface/transformers": "^4.3.2",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@prisma/client": "^6.19.3",
     "jszip": "^3.10.2",
     "lucide-react": "^1.88.0",
+    "msedge-tts": "^2.1.1",
     "next": "16.5.1",
     "prisma": "^6.19.3",
     "react": "19.3.1",

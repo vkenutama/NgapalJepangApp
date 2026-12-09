@@ -8,16 +8,25 @@ interface MeaningTextProps {
   text?: string | null;
   furiganaMode?: FuriganaMode;
   compact?: boolean;
+  weight?: "normal" | "medium" | "semibold";
 }
 
 export const MeaningText = React.memo(function MeaningText({
   text,
   furiganaMode,
   compact = false,
+  weight = "semibold",
 }: MeaningTextProps) {
   if (!text) return null;
 
   const lines = text.split("\n");
+
+  const weightClass =
+    weight === "normal"
+      ? "font-normal"
+      : weight === "medium"
+        ? "font-medium"
+        : "font-semibold";
 
   return (
     <div className={compact ? "space-y-1" : "space-y-1.5"}>
@@ -36,7 +45,7 @@ export const MeaningText = React.memo(function MeaningText({
             className={
               isNuance
                 ? `${compact ? "text-xs" : "text-sm"} font-normal text-stone-500 dark:text-stone-400 leading-relaxed`
-                : `${compact ? "text-sm" : "text-base sm:text-lg"} font-semibold leading-snug`
+                : `${compact ? "text-sm" : "text-base sm:text-lg"} ${weightClass} leading-snug`
             }
           >
             <FuriganaText text={line} mode={furiganaMode} />
