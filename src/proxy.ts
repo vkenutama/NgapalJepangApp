@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import {
   isAuthEnabled,
   SESSION_COOKIE_NAME,
+  verifyAppPassword,
   verifySessionToken,
 } from "@/lib/auth";
 
@@ -20,7 +21,19 @@ export async function proxy(request: NextRequest) {
   }
 
   const token = request.cookies.get(SESSION_COOKIE_NAME)?.value;
-  const isAuthenticated = await verifySessionToken(token);
+  let isAuthenticated = await verifySessionToken(token);
+
+  if (!isAuthenticated && pathname.startsWith("/api/")) {
+    const authHeader = request.headers.get("authorization") ?? "";
+    const bearer = authHeader.startsWith("Bearer ")
+      ? authHeader.slice(7).trim()
+      : "";
+    const headerPassword =
+      bearer || (request.headers.get("x-app-password") ?? "").trim();
+    if (headerPassword && verifyAppPassword(headerPassword)) {
+      isAuthenticated = true;
+    }
+  }
 
   if (PUBLIC_PATHS.has(pathname)) {
     if (isAuthenticated) {
