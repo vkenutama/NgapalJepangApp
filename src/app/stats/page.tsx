@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   ArrowLeft,
   Calendar,
@@ -83,6 +84,7 @@ function formatDateId(isoDate: string): string {
 }
 
 export default function StatsPage() {
+  const router = useRouter();
   const [stats, setStats] = useState<StatsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [hoveredDay, setHoveredDay] = useState<HeatmapDay | null>(null);
@@ -225,9 +227,17 @@ export default function StatsPage() {
               />
               Streak Saat Ini
             </div>
-            <div className="text-2xl font-bold mt-1 tabular-nums">
-              {stats.currentStreak}{" "}
-              <span className="text-xs font-normal text-stone-400">hari</span>
+            <div className="flex items-center justify-between gap-2 mt-1">
+              <div className="text-2xl font-bold tabular-nums">
+                {stats.currentStreak}{" "}
+                <span className="text-xs font-normal text-stone-400">hari</span>
+              </div>
+              <Link
+                href="/reviews/today"
+                className="text-[11px] font-semibold text-amber-700 dark:text-amber-300 hover:underline"
+              >
+                Lihat Log →
+              </Link>
             </div>
           </div>
         </div>
@@ -390,11 +400,20 @@ export default function StatsPage() {
                           type="button"
                           onMouseEnter={() => setHoveredDay(day)}
                           onFocus={() => setHoveredDay(day)}
-                          onClick={() => setHoveredDay(day)}
-                          title={`${formatDateId(day.date)}: ${day.count} review`}
-                          className={`w-full aspect-square rounded-[3px] transition-transform hover:scale-125 focus:outline-none ${getHeatColor(
-                            day.count
-                          )}`}
+                          onClick={() => {
+                            setHoveredDay(day);
+                            if (day.count > 0) {
+                              router.push(`/reviews/today?date=${day.date}`);
+                            }
+                          }}
+                          title={
+                            day.count > 0
+                              ? `${formatDateId(day.date)}: ${day.count} review — Klik untuk buka log`
+                              : `${formatDateId(day.date)}: 0 review`
+                          }
+                          className={`w-full aspect-square rounded-[3px] transition-transform hover:scale-125 focus:outline-none ${
+                            day.count > 0 ? "cursor-pointer" : ""
+                          } ${getHeatColor(day.count)}`}
                         />
                       ) : (
                         <div key={rowIdx} className="w-full aspect-square" />
@@ -541,9 +560,10 @@ export default function StatsPage() {
           ) : (
             <div className="space-y-1.5 max-h-60 overflow-y-auto pr-1">
               {stats.recentDays.map((d) => (
-                <div
+                <Link
                   key={d.date}
-                  className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-stone-50 dark:bg-stone-900/60 text-xs"
+                  href={`/reviews/today?date=${d.date}`}
+                  className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-stone-50 hover:bg-stone-100 dark:bg-stone-900/60 dark:hover:bg-zinc-800/80 text-xs transition-colors"
                 >
                   <div>
                     <div className="font-semibold">{formatDateId(d.date)}</div>
@@ -560,7 +580,7 @@ export default function StatsPage() {
                       {d.accuracy}% tepat
                     </div>
                   </div>
-                </div>
+                </Link>
               ))}
             </div>
           )}
