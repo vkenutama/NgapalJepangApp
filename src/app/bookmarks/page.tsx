@@ -109,7 +109,7 @@ export default function BookmarksPage() {
       });
       const [inboxRes, decksRes] = await Promise.all([
         fetch(`/api/inbox?${params.toString()}`),
-        fetch("/api/decks"),
+        fetch("/api/decks?minimal=1"),
       ]);
       if (inboxRes.ok) {
         const data = await inboxRes.json();

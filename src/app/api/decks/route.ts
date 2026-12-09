@@ -2,9 +2,27 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { ensureDefaults } from "@/lib/ensure-defaults";
 
-export async function GET() {
+export async function GET(req: NextRequest) {
   try {
     await ensureDefaults();
+    const { searchParams } = new URL(req.url);
+    if (searchParams.get("minimal") === "1") {
+      const decks = await prisma.deck.findMany({
+        orderBy: { createdAt: "asc" },
+        select: {
+          id: true,
+          name: true,
+          description: true,
+          category: true,
+          parentId: true,
+          pinned: true,
+          dailyReviewLimit: true,
+          createdAt: true,
+        },
+      });
+      return NextResponse.json({ decks });
+    }
+
     const now = new Date();
     const todayStart = new Date();
     todayStart.setHours(0, 0, 0, 0);

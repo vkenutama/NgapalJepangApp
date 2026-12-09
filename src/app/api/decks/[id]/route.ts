@@ -90,17 +90,10 @@ export async function GET(
       now.getDate()
     );
     const learnAheadCutoff = new Date(now.getTime() + 30 * 60 * 1000);
-    const [subtreeCards, settings, todayLogs] = await Promise.all([
-      prisma.card.findMany({
-        where: { deckId: { in: subtreeIds }, suspended: false },
-        select: {
-          state: true,
-          due: true,
-          reps: true,
-          scheduledDays: true,
-          masteryScore: true,
-        },
-      }),
+    const subtreeCards = notes.flatMap((n) =>
+      n.cards.filter((c) => !c.suspended)
+    );
+    const [settings, todayLogs] = await Promise.all([
       prisma.appSettings.findUnique({
         where: { id: "default" },
         select: { dailyReviewLimit: true },

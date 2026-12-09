@@ -50,7 +50,7 @@ function QuickAddForm() {
 
   const loadMeta = useCallback(async () => {
     const [dRes, ntRes] = await Promise.all([
-      fetch("/api/decks"),
+      fetch("/api/decks?minimal=1"),
       fetch("/api/note-types"),
     ]);
     const dData = await dRes.json();

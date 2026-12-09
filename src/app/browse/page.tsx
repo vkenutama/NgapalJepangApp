@@ -36,9 +36,6 @@ import { ModernSelect } from "@/components/ModernSelect";
 import { useTts } from "@/components/TtsProvider";
 import {
   formatDueStatus,
-  isCardDueNow,
-  isCardWeak,
-  sortNoteItems,
   TERM_SORT_OPTIONS,
   type TermSortKey,
 } from "@/lib/card-sort";
@@ -108,6 +105,8 @@ function BrowsePageInner() {
   const initialKind = searchParams.get("kind") || "all";
 
   const [notes, setNotes] = useState<BrowseNote[]>([]);
+  const [totalNotes, setTotalNotes] = useState(0);
+  const [browseCounts, setBrowseCounts] = useState({ dueC: 0, weakC: 0 });
   const [decks, setDecks] = useState<DeckTreeItem[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -118,6 +117,7 @@ function BrowsePageInner() {
   const [sortBy, setSortBy] = useState<TermSortKey>("newest");
   const [jlptFilter, setJlptFilter] = useState<string>("all");
   const [query, setQuery] = useState("");
+  const [debouncedQuery, setDebouncedQuery] = useState("");
 
   useEffect(() => {
     try {
@@ -169,41 +169,81 @@ function BrowsePageInner() {
     } catch {}
   }
 
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setDebouncedQuery(query.trim());
+    }, 420);
+    return () => clearTimeout(t);
+  }, [query]);
+
+  const loadDecks = useCallback(async () => {
+    try {
+      const decksRes = await fetch("/api/decks?minimal=1");
+      if (!decksRes.ok) return;
+      const decksData = await decksRes.json();
+      const deckList: DeckTreeItem[] = decksData.decks ?? [];
+      setDecks(deckList);
+      if (!bulkTargetDeckId && deckList[0]) {
+        setBulkTargetDeckId(deckList[0].id);
+      }
+    } catch {}
+  }, [bulkTargetDeckId]);
+
+  useEffect(() => {
+    loadDecks();
+  }, [loadDecks]);
+
   const loadCollection = useCallback(async () => {
     setLoading(true);
     try {
       const qs = new URLSearchParams();
       if (deckFilter && deckFilter !== "all") qs.set("deckId", deckFilter);
       if (kindFilter !== "all") qs.set("kind", kindFilter);
-      if (query.trim()) qs.set("q", query.trim());
+      if (stateFilter !== "all") qs.set("state", stateFilter);
+      if (jlptFilter !== "all") qs.set("jlpt", jlptFilter);
+      if (sortBy !== "newest") qs.set("sort", sortBy);
+      if (debouncedQuery) qs.set("q", debouncedQuery);
+      qs.set("page", String(browsePage + 1));
+      qs.set("pageSize", String(browsePerPage));
 
-      const [notesRes, decksRes] = await Promise.all([
-        fetch(`/api/notes?${qs.toString()}`),
-        fetch("/api/decks"),
-      ]);
+      const notesRes = await fetch(`/api/notes?${qs.toString()}`);
       const notesData = await notesRes.json();
-      const decksData = await decksRes.json();
       setNotes(notesData.notes ?? []);
-      const deckList: DeckTreeItem[] = decksData.decks ?? [];
-      setDecks(deckList);
-      if (!bulkTargetDeckId && deckList[0]) {
-        setBulkTargetDeckId(deckList[0].id);
-      }
+      setTotalNotes(
+        typeof notesData.total === "number"
+          ? notesData.total
+          : (notesData.notes?.length ?? 0)
+      );
+      setBrowseCounts({
+        dueC: notesData.counts?.due ?? 0,
+        weakC: notesData.counts?.weak ?? 0,
+      });
     } finally {
       setLoading(false);
     }
-  }, [bulkTargetDeckId, deckFilter, kindFilter, query]);
+  }, [
+    browsePage,
+    browsePerPage,
+    debouncedQuery,
+    deckFilter,
+    jlptFilter,
+    kindFilter,
+    sortBy,
+    stateFilter,
+  ]);
 
   useEffect(() => {
-    const t = setTimeout(loadCollection, 160);
-    return () => clearTimeout(t);
+    loadCollection();
   }, [loadCollection]);
 
   useEffect(() => {
-    const onAdded = () => loadCollection();
+    const onAdded = () => {
+      loadDecks();
+      loadCollection();
+    };
     window.addEventListener("ngapal:note-added", onAdded);
     return () => window.removeEventListener("ngapal:note-added", onAdded);
-  }, [loadCollection]);
+  }, [loadCollection, loadDecks]);
 
   const orderedDecks = useMemo(() => {
     const byParent = new Map<string | null, DeckTreeItem[]>();
@@ -227,61 +267,19 @@ function BrowsePageInner() {
     return res;
   }, [decks]);
 
-  const browseCounts = useMemo(() => {
-    const now = new Date();
-    let dueC = 0;
-    let weakC = 0;
-    for (const n of notes) {
-      const card = n.cards[0];
-      if (isCardDueNow(card, now)) dueC++;
-      if (isCardWeak(card)) weakC++;
-    }
-    return { dueC, weakC };
-  }, [notes]);
-
-  const filteredNotes = useMemo(() => {
-    const now = new Date();
-    const filtered = notes.filter((n) => {
-      const card = n.cards[0];
-      const st = card?.state ?? 0;
-      const suspended = Boolean(card?.suspended);
-
-      if (stateFilter === "due" && !isCardDueNow(card, now)) return false;
-      if (stateFilter === "weak" && !isCardWeak(card)) return false;
-      if (stateFilter === "suspended" && !suspended) return false;
-      if (stateFilter === "0" && (st !== 0 || suspended)) return false;
-      if (stateFilter === "1" && ((st !== 1 && st !== 3) || suspended))
-        return false;
-      if (stateFilter === "2" && (st !== 2 || suspended)) return false;
-
-      if (jlptFilter !== "all") {
-        const fields = parseFieldsJson(n.fieldsJson);
-        if (fields.jlptLevel !== jlptFilter) return false;
-      }
-      return true;
-    });
-
-    return sortNoteItems(
-      filtered,
-      sortBy,
-      (n) => parseFieldsJson(n.fieldsJson)[n.noteType.frontField] ?? ""
-    );
-  }, [jlptFilter, notes, sortBy, stateFilter]);
+  const filteredNotes = notes;
 
   useEffect(() => {
     setBrowsePage(0);
-  }, [kindFilter, deckFilter, stateFilter, jlptFilter, sortBy, query]);
+  }, [kindFilter, deckFilter, stateFilter, jlptFilter, sortBy, debouncedQuery]);
 
   const totalBrowsePages = Math.max(
     1,
-    Math.ceil(filteredNotes.length / browsePerPage)
+    Math.ceil(totalNotes / browsePerPage)
   );
   const safeBrowsePage = Math.min(browsePage, totalBrowsePages - 1);
   const browsePageStart = safeBrowsePage * browsePerPage;
-  const pagedNotes = filteredNotes.slice(
-    browsePageStart,
-    browsePageStart + browsePerPage
-  );
+  const pagedNotes = notes;
 
   useEffect(() => {
     setPageInput(String(safeBrowsePage + 1));
@@ -402,7 +400,7 @@ function BrowsePageInner() {
           </h1>
         </div>
         <span className="text-xs font-semibold px-3 py-1 rounded-full bg-[var(--surface-muted)] border border-[var(--border)] text-[var(--muted)] self-start sm:self-auto tabular-nums">
-          {filteredNotes.length} kartu
+          {totalNotes.toLocaleString("id-ID")} kartu
         </span>
       </div>
 
@@ -576,7 +574,7 @@ function BrowsePageInner() {
                       <CheckSquare className="w-3.5 h-3.5 text-[var(--accent)]" />
                       {filteredNotes.every((n) => selectedIds.includes(n.id))
                         ? "Batal Semua"
-                        : `Pilih Semua (${filteredNotes.length})`}
+                        : `Pilih Halaman (${filteredNotes.length})`}
                     </button>
                     <button
                       type="button"
@@ -971,10 +969,10 @@ function BrowsePageInner() {
                   {(browsePageStart + 1).toLocaleString("id-ID")}–
                   {Math.min(
                     browsePageStart + browsePerPage,
-                    filteredNotes.length
+                    totalNotes
                   ).toLocaleString("id-ID")}
                   {" / "}
-                  {filteredNotes.length.toLocaleString("id-ID")}
+                  {totalNotes.toLocaleString("id-ID")}
                 </span>
               </div>
 

@@ -20,7 +20,7 @@ export default function ImportPage() {
   const [lastDeckId, setLastDeckId] = useState("");
 
   useEffect(() => {
-    Promise.all([fetch("/api/decks"), fetch("/api/note-types")]).then(
+    Promise.all([fetch("/api/decks?minimal=1"), fetch("/api/note-types")]).then(
       async ([dRes, ntRes]) => {
         const dData = await dRes.json();
         const ntData = await ntRes.json();

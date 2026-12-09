@@ -62,7 +62,7 @@ export default function SettingsPage() {
   useEffect(() => {
     Promise.all([
       fetch("/api/settings").then((r) => r.json()),
-      fetch("/api/decks").then((r) => r.json()),
+      fetch("/api/decks?minimal=1").then((r) => r.json()),
       fetch("/api/study/grade-meaning")
         .then((r) => r.json())
         .catch(() => null),

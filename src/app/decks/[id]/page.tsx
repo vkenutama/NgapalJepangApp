@@ -458,7 +458,7 @@ export default function DeckDetailPage() {
     try {
       const [deckRes, listRes] = await Promise.all([
         fetch(`/api/decks/${params.id}`),
-        fetch("/api/decks"),
+        fetch("/api/decks?minimal=1"),
       ]);
       if (!deckRes.ok) {
         setDeck(null);
