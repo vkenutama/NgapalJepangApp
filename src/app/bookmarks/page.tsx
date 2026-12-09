@@ -269,20 +269,14 @@ export default function BookmarksPage() {
     pendingVisibleIds.every((id) => selectedIds.includes(id));
 
   return (
-    <div className="max-w-4xl mx-auto space-y-5">
+    <div className="max-w-5xl mx-auto space-y-5">
       {/* Header */}
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <div className="flex items-center gap-2">
-            <Bookmark className="w-5 h-5 text-amber-500" />
-            <h1 className="text-xl sm:text-2xl font-bold tracking-tight">
-              Bookmark Kotoba &amp; Bunpou
-            </h1>
-          </div>
-          <p className="text-sm text-stone-500 dark:text-stone-400 mt-0.5">
-            Simpan Kotoba &amp; Bunpou yang ditemukan online di sini terlebih
-            dahulu sebelum dimasukkan ke deck belajar FSRS.
-          </p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2">
+          <Bookmark className="w-5 h-5 text-[var(--accent)]" />
+          <h1 className="text-xl sm:text-2xl font-bold font-editorial tracking-tight text-[var(--foreground)]">
+            Bookmark Kotoba &amp; Bunpou
+          </h1>
         </div>
 
         <div className="flex items-center gap-2">
@@ -292,9 +286,9 @@ export default function BookmarksPage() {
               setShowAdd(false);
               setShowScan((v) => !v);
             }}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#18181B] hover:bg-stone-100 dark:hover:bg-stone-800 text-stone-800 dark:text-stone-100 text-xs font-semibold shadow-xs transition-colors"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-muted)] text-[var(--foreground)] text-xs font-semibold shadow-xs transition-colors"
           >
-            {showScan ? <X className="w-4 h-4" /> : <Camera className="w-4 h-4 text-indigo-500" />}
+            {showScan ? <X className="w-4 h-4" /> : <Camera className="w-4 h-4 text-[var(--accent)]" />}
             {showScan ? "Tutup Scan" : "Scan Screenshot"}
           </button>
 
@@ -304,7 +298,7 @@ export default function BookmarksPage() {
               setShowScan(false);
               setShowAdd((v) => !v);
             }}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 dark:bg-indigo-500 dark:hover:bg-indigo-400 text-white text-xs font-semibold shadow-xs transition-colors"
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-xs font-semibold shadow-xs transition-colors"
           >
             {showAdd ? <X className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
             {showAdd ? "Tutup Form" : "Simpan Baru"}
@@ -379,8 +373,8 @@ export default function BookmarksPage() {
                   }}
                   className={`px-3 py-1 rounded-lg text-xs font-semibold transition-colors ${
                     addKind === k
-                      ? "bg-indigo-600 text-white shadow-xs"
-                      : "text-stone-500 hover:text-stone-900 dark:text-stone-400 dark:hover:text-stone-100"
+                      ? "bg-[var(--accent)] text-[var(--accent-fg)] shadow-xs"
+                      : "text-[var(--muted)] hover:text-[var(--foreground)]"
                   }`}
                 >
                   {k === "kotoba" ? "Kotoba (Kosakata)" : "Bunpou (Tata Bahasa)"}
@@ -612,34 +606,46 @@ export default function BookmarksPage() {
 
       {/* Target Deck Bar for Promoting */}
       {statusFilter === "pending" && items.length > 0 && (
-        <div className="rounded-2xl bg-white dark:bg-[#18181B] border border-stone-200/80 dark:border-stone-800 p-3.5 flex flex-col sm:flex-row sm:items-center gap-3 justify-between">
-          <div className="flex items-center gap-2.5">
+        <div className="rounded-2xl bg-[var(--surface)] border border-[var(--border)] p-3.5 flex flex-col sm:flex-row sm:items-center gap-3 justify-between">
+          <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={() =>
                 setSelectedIds(allVisibleSelected ? [] : pendingVisibleIds)
               }
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-stone-200 dark:border-stone-700 text-xs font-medium hover:bg-stone-50 dark:hover:bg-stone-800"
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-medium transition-colors ${
+                allVisibleSelected
+                  ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)] font-semibold"
+                  : "border-[var(--border)] text-[var(--foreground)] hover:bg-[var(--surface-muted)]"
+              }`}
             >
               {allVisibleSelected ? (
-                <CheckSquare className="w-3.5 h-3.5 text-amber-500" />
+                <CheckSquare className="w-3.5 h-3.5" />
               ) : (
-                <Square className="w-3.5 h-3.5 text-stone-400" />
+                <Square className="w-3.5 h-3.5 text-[var(--muted)]" />
               )}
               {selectedIds.length > 0
                 ? `${selectedIds.length} dipilih`
                 : "Pilih Semua"}
             </button>
 
-            <label className="inline-flex items-center gap-1.5 text-xs text-stone-600 dark:text-stone-300 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={createReverse}
-                onChange={(e) => setCreateReverse(e.target.checked)}
-                className="rounded border-stone-300 text-amber-500 focus:ring-amber-400"
-              />
+            <button
+              type="button"
+              onClick={() => setCreateReverse((v) => !v)}
+              aria-pressed={createReverse}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-medium transition-colors ${
+                createReverse
+                  ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)] font-semibold"
+                  : "border-[var(--border)] text-[var(--muted)] hover:text-[var(--foreground)] hover:bg-[var(--surface-muted)]"
+              }`}
+            >
+              {createReverse ? (
+                <CheckSquare className="w-3.5 h-3.5" />
+              ) : (
+                <Square className="w-3.5 h-3.5" />
+              )}
               Bolak-balik
-            </label>
+            </button>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 sm:flex-1 sm:justify-end">
@@ -664,7 +670,7 @@ export default function BookmarksPage() {
               type="button"
               disabled={promoting || selectedIds.length === 0 || !targetDeckId}
               onClick={() => handlePromote(selectedIds)}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 dark:bg-indigo-500 dark:hover:bg-indigo-400 text-white text-xs font-semibold disabled:opacity-40 transition-colors shrink-0"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-xs font-semibold disabled:opacity-40 transition-colors shrink-0 shadow-xs"
             >
               <ArrowRightCircle className="w-4 h-4" />
               {promoting
@@ -803,7 +809,7 @@ export default function BookmarksPage() {
                       <button
                         type="button"
                         onClick={() => toggleSelect(item.id)}
-                        className="mt-1 text-stone-400 hover:text-amber-500 shrink-0"
+                        className="mt-1 text-stone-400 hover:text-amber-500 dark:hover:text-amber-400 shrink-0"
                         aria-label="Pilih item"
                       >
                         {isSelected ? (
@@ -852,7 +858,7 @@ export default function BookmarksPage() {
                           className={`p-1 rounded-md transition-colors ${
                             isSpeakingText(item.term)
                               ? "text-rose-500 bg-rose-50 dark:bg-rose-950/40"
-                              : "text-stone-400 hover:text-amber-500 hover:bg-stone-100 dark:hover:bg-stone-800"
+                              : "text-stone-400 hover:text-amber-500 dark:hover:text-amber-400 hover:bg-stone-100 dark:hover:bg-stone-800"
                           }`}
                           title={
                             isSpeakingText(item.term)
@@ -949,7 +955,7 @@ export default function BookmarksPage() {
                         type="button"
                         onClick={() => handleDelete(item.id)}
                         title="Hapus"
-                        className="p-1.5 rounded-lg text-stone-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                        className="p-1.5 rounded-lg text-stone-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>

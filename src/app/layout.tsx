@@ -27,7 +27,10 @@ const notoSerifJp = Noto_Serif_JP({
 });
 
 export const metadata: Metadata = {
-  title: "Ngapal Jepang — Hybrid FSRS & Free Practice",
+  title: {
+    default: "Deck - Ngapal Jepang",
+    template: "%s - Ngapal Jepang",
+  },
   description:
     "Aplikasi flashcard bahasa Jepang yang menggabungkan FSRS fleksibel ala Anki, mode belajar bebas ala Knowt, dan pustaka Bunpou terstruktur.",
 };
@@ -52,7 +55,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
               <ConfirmDialogProvider>
                 <Suspense
                   fallback={
-                    <div className="h-14 border-b border-[var(--border)]" />
+                    <div className="sticky top-3 z-30 px-3 sm:px-4">
+                      <div className="max-w-5xl mx-auto h-14 rounded-full liquid-glass" />
+                    </div>
                   }
                 >
                   <AppNav />

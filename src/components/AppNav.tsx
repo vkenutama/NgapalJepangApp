@@ -15,6 +15,8 @@ import {
   Sun,
 } from "lucide-react";
 import { useTheme } from "@/components/ThemeProvider";
+import { BrandLogo } from "@/components/BrandLogo";
+import { NavbarSeasonalAccent } from "@/components/NavbarSeasonalAccent";
 
 const NAV_ITEMS = [
   { href: "/", label: "Deck", icon: Home },
@@ -28,7 +30,7 @@ const NAV_ITEMS = [
 export function AppNav() {
   const pathname = usePathname();
   const router = useRouter();
-  const { theme, toggleTheme } = useTheme();
+  const { theme, toggleTheme, seasonalTheme } = useTheme();
   const [pendingBookmarks, setPendingBookmarks] = useState(0);
   const [authEnabled, setAuthEnabled] = useState(false);
 
@@ -75,21 +77,43 @@ export function AppNav() {
     router.refresh();
   }
 
+  function handlePointerMove(e: React.PointerEvent<HTMLElement>) {
+    const rect = e.currentTarget.getBoundingClientRect();
+    e.currentTarget.style.setProperty("--lg-x", `${e.clientX - rect.left}px`);
+    e.currentTarget.style.setProperty("--lg-y", `${e.clientY - rect.top}px`);
+    e.currentTarget.style.setProperty("--lg-active", "1");
+  }
+
+  function handlePointerLeave(e: React.PointerEvent<HTMLElement>) {
+    e.currentTarget.style.setProperty("--lg-active", "0");
+  }
+
   return (
     <>
-      {/* Desktop Top Header */}
-      <header className="sticky top-0 z-30 border-b border-[var(--border)] bg-[var(--background)]/90 backdrop-blur-md">
-        <div className="max-w-5xl mx-auto px-4 h-14 flex items-center justify-between md:grid md:grid-cols-[1fr_auto_1fr] gap-4">
-          <Link href="/" className="flex items-center gap-2.5 tracking-tight group md:justify-self-start">
-            <span className="inline-flex h-7 w-7 items-center justify-center rounded-md bg-[var(--accent)] text-[var(--accent-fg)] text-sm font-bold font-editorial shadow-xs">
-              覚
-            </span>
-            <span className="text-base font-bold font-editorial tracking-tight">
-              Ngapal Jepang
-            </span>
+      {/* Desktop Top Floating Liquid Glass Header */}
+      <header className="sticky top-3 z-30 px-3 sm:px-4 pointer-events-none">
+        <div className="relative max-w-5xl mx-auto pointer-events-auto">
+          <NavbarSeasonalAccent seasonalTheme={seasonalTheme} layer="back" />
+          <NavbarSeasonalAccent seasonalTheme={seasonalTheme} layer="front" />
+          <div
+            onPointerMove={handlePointerMove}
+            onPointerLeave={handlePointerLeave}
+            className="relative liquid-glass px-3 sm:px-4 h-14 rounded-full flex items-center justify-between gap-2 lg:gap-3 overflow-hidden"
+          >
+            <span aria-hidden="true" className="liquid-glass-sheen" />
+
+          <Link
+            href="/"
+            aria-label="Ngapal Jepang"
+            className="relative z-10 flex items-center pl-0.5 sm:pl-1 shrink-0 group liquid-glass-press"
+          >
+            <BrandLogo className="h-6 lg:h-7 w-auto transition-transform duration-200 group-hover:scale-[1.02]" />
           </Link>
 
-          <nav className="hidden md:flex items-center justify-center gap-1 md:justify-self-center">
+          <nav
+            aria-label="Navigasi utama"
+            className="relative z-10 hidden md:flex items-center justify-center gap-0.5 p-1 rounded-full bg-black/[0.04] dark:bg-white/[0.05] border border-black/[0.05] dark:border-white/[0.08] min-w-0"
+          >
             {NAV_ITEMS.map((item) => {
               const Icon = item.icon;
               const active =
@@ -104,16 +128,21 @@ export function AppNav() {
                 <Link
                   key={item.href}
                   href={item.href}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[13px] font-medium transition-colors ${
+                  aria-current={active ? "page" : undefined}
+                  className={`liquid-glass-pill flex items-center gap-1 lg:gap-1.5 px-2 lg:px-3 py-1.5 rounded-full text-[12px] lg:text-[13px] font-medium whitespace-nowrap ${
                     active
-                      ? "bg-[var(--surface-muted)] text-[var(--foreground)] font-semibold"
-                      : "text-[var(--muted)] hover:text-[var(--foreground)] hover:bg-[var(--surface-muted)]/60"
+                      ? "liquid-glass-pill-active text-[var(--foreground)] font-semibold"
+                      : "text-[var(--muted)] hover:text-[var(--foreground)] hover:bg-white/45 dark:hover:bg-white/10"
                   }`}
                 >
-                  <Icon className={`w-3.5 h-3.5 ${active ? "text-[var(--accent)]" : ""}`} />
+                  <Icon
+                    className={`w-3.5 h-3.5 transition-colors ${
+                      active ? "text-[var(--accent)]" : ""
+                    }`}
+                  />
                   <span>{item.label}</span>
                   {item.href === "/bookmarks" && pendingBookmarks > 0 && (
-                    <span className="ml-0.5 inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-[var(--accent)] text-[var(--accent-fg)] text-[10px] font-bold tabular-nums leading-none">
+                    <span className="ml-0.5 inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-[var(--accent)] text-[var(--accent-fg)] text-[10px] font-bold tabular-nums leading-none shadow-xs">
                       {pendingBookmarks > 99 ? "99+" : pendingBookmarks}
                     </span>
                   )}
@@ -122,14 +151,14 @@ export function AppNav() {
             })}
           </nav>
 
-          <div className="flex items-center gap-1.5 shrink-0 md:justify-self-end">
+          <div className="relative z-10 flex items-center gap-1.5 shrink-0">
             {authEnabled && (
               <button
                 type="button"
                 onClick={handleLogout}
                 title="Kunci / Keluar"
                 aria-label="Kunci / Keluar"
-                className="w-8 h-8 rounded-lg border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-muted)] flex items-center justify-center text-[var(--muted)] hover:text-rose-500 transition-colors"
+                className="liquid-glass-press w-8 h-8 rounded-full border border-black/[0.08] dark:border-white/[0.14] bg-white/75 dark:bg-white/[0.11] hover:bg-white/95 dark:hover:bg-white/[0.18] flex items-center justify-center text-[var(--muted)] hover:text-rose-500 dark:hover:text-rose-400"
               >
                 <LogOut className="w-4 h-4" />
               </button>
@@ -147,7 +176,7 @@ export function AppNav() {
                   ? "Ganti ke Light Mode"
                   : "Ganti ke Dark Mode"
               }
-              className="w-8 h-8 rounded-lg border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-muted)] flex items-center justify-center text-[var(--muted)] hover:text-[var(--foreground)] transition-colors"
+              className="liquid-glass-press w-8 h-8 rounded-full border border-black/[0.08] dark:border-white/[0.14] bg-white/75 dark:bg-white/[0.11] hover:bg-white/95 dark:hover:bg-white/[0.18] flex items-center justify-center text-[var(--muted)] hover:text-[var(--foreground)]"
             >
               {theme === "dark" ? (
                 <Sun className="w-4 h-4 text-amber-400" />
@@ -156,41 +185,60 @@ export function AppNav() {
               )}
             </button>
           </div>
+          </div>
         </div>
       </header>
 
-      {/* Mobile Bottom Tab Bar (Thumb-friendly) */}
-      <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 border-t border-[var(--border)] bg-[var(--surface)]/95 backdrop-blur-md">
-        <div className="grid grid-cols-6 h-16">
+      {/* Mobile Floating Liquid Glass Bottom Tab Bar */}
+      <nav
+        aria-label="Navigasi bawah"
+        className="md:hidden fixed bottom-[max(0.75rem,env(safe-area-inset-bottom))] inset-x-3 z-40"
+      >
+        <div className="relative">
+          <NavbarSeasonalAccent seasonalTheme={seasonalTheme} layer="back" />
+          <NavbarSeasonalAccent seasonalTheme={seasonalTheme} layer="front" />
+          <div
+            onPointerMove={handlePointerMove}
+            onPointerLeave={handlePointerLeave}
+            className="relative rounded-[28px] liquid-glass overflow-hidden"
+          >
+            <span aria-hidden="true" className="liquid-glass-sheen" />
+        <div className="relative z-10 grid grid-cols-6 h-16 px-1.5 py-1.5 gap-0.5">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const active =
               item.href === "/"
-                ? pathname === "/" || pathname.startsWith("/decks") || pathname.startsWith("/study")
+                ? pathname === "/" ||
+                  pathname.startsWith("/decks") ||
+                  pathname.startsWith("/study") ||
+                  pathname.startsWith("/learn")
                 : pathname.startsWith(item.href);
 
             return (
               <Link
                 key={item.href}
                 href={item.href}
-                className={`flex flex-col items-center justify-center gap-1 text-[11px] font-medium ${
+                aria-current={active ? "page" : undefined}
+                className={`liquid-glass-pill flex flex-col items-center justify-center gap-0.5 rounded-[22px] text-[9.5px] sm:text-[10.5px] tracking-tight font-medium ${
                   active
-                    ? "text-[var(--accent)] font-semibold"
-                    : "text-[var(--muted)]"
+                    ? "liquid-glass-pill-active text-[var(--accent)] font-semibold"
+                    : "text-[var(--muted)] hover:text-[var(--foreground)]"
                 }`}
               >
                 <span className="relative inline-flex">
-                  <Icon className="w-5 h-5" />
+                  <Icon className="w-[19px] h-[19px]" />
                   {item.href === "/bookmarks" && pendingBookmarks > 0 && (
-                    <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 rounded-full bg-[var(--accent)] text-[var(--accent-fg)] text-[9px] font-bold flex items-center justify-center tabular-nums leading-none">
+                    <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 rounded-full bg-[var(--accent)] text-[var(--accent-fg)] text-[9px] font-bold flex items-center justify-center tabular-nums leading-none shadow-xs">
                       {pendingBookmarks > 99 ? "99+" : pendingBookmarks}
                     </span>
                   )}
                 </span>
-                <span>{item.label}</span>
+                <span className="truncate max-w-full px-0.5">{item.label}</span>
               </Link>
             );
           })}
+          </div>
+          </div>
         </div>
       </nav>
     </>

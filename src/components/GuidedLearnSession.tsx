@@ -295,7 +295,7 @@ export function GuidedLearnSession({
 
   if (cards.length === 0 || sessionDone) {
     return (
-      <div className="rounded-2xl bg-white dark:bg-[#161922] border border-stone-200 dark:border-stone-800 p-8 text-center space-y-4 shadow-xs">
+      <div className="rounded-2xl bg-white dark:bg-[#18181B] border border-stone-200 dark:border-stone-800 p-8 text-center space-y-4 shadow-xs">
         <CheckCircle2 className="w-12 h-12 mx-auto text-emerald-500" />
         <div>
           <h2 className="text-lg font-bold">
@@ -360,7 +360,7 @@ export function GuidedLearnSession({
           </span>
         </div>
 
-        <div className="rounded-2xl bg-white dark:bg-[#161922] border border-stone-200 dark:border-stone-800 p-6 sm:p-8 shadow-xs space-y-5">
+        <div className="rounded-2xl bg-white dark:bg-[#18181B] border border-stone-200 dark:border-stone-800 p-6 sm:p-8 shadow-xs space-y-5">
           <div className="flex items-start justify-between gap-3">
             <div className="space-y-1">
               <span className="text-[11px] font-medium uppercase tracking-wider text-stone-400">
@@ -466,7 +466,7 @@ export function GuidedLearnSession({
               onClick={() => setQuizStyle("choice")}
               className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold transition-colors disabled:opacity-40 ${
                 quizStyle === "choice"
-                  ? "bg-white dark:bg-[#161922] text-stone-900 dark:text-stone-100 shadow-xs"
+                  ? "bg-white dark:bg-[#18181B] text-stone-900 dark:text-stone-100 shadow-xs"
                   : "text-stone-600 dark:text-stone-300 hover:text-stone-900 dark:hover:text-stone-100"
               }`}
             >
@@ -479,7 +479,7 @@ export function GuidedLearnSession({
               onClick={() => setQuizStyle("type")}
               className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold transition-colors disabled:opacity-40 ${
                 quizStyle === "type"
-                  ? "bg-white dark:bg-[#161922] text-stone-900 dark:text-stone-100 shadow-xs"
+                  ? "bg-white dark:bg-[#18181B] text-stone-900 dark:text-stone-100 shadow-xs"
                   : "text-stone-600 dark:text-stone-300 hover:text-stone-900 dark:hover:text-stone-100"
               }`}
             >
@@ -489,7 +489,7 @@ export function GuidedLearnSession({
           </div>
         </div>
 
-        <div className="rounded-2xl bg-white dark:bg-[#161922] border border-stone-200 dark:border-stone-800 p-6 sm:p-8 shadow-xs space-y-5">
+        <div className="rounded-2xl bg-white dark:bg-[#18181B] border border-stone-200 dark:border-stone-800 p-6 sm:p-8 shadow-xs space-y-5">
           {/* Active Recall Protection: hide reading/furigana before answer submission */}
           <div className="text-center space-y-1.5">
             <p className="text-[11px] font-medium uppercase tracking-wider text-stone-400">

@@ -86,15 +86,15 @@ function getTileStyle(level: 0 | 1 | 2 | 3 | 4, selected: boolean): string {
   const ring = selected ? "ring-2 ring-white dark:ring-white/90 scale-[1.03]" : "";
   switch (level) {
     case 4:
-      return `bg-emerald-400 text-stone-950 border-emerald-300 font-bold shadow-[0_0_16px_rgba(52,211,153,0.45)] ${ring}`;
+      return `bg-emerald-400/95 text-stone-950 border-emerald-300 font-bold shadow-[0_0_16px_rgba(52,211,153,0.45)] backdrop-blur-xs ${ring}`;
     case 3:
-      return `bg-emerald-400/45 dark:bg-emerald-500/45 text-emerald-950 dark:text-emerald-50 border-emerald-400/60 font-semibold shadow-[0_0_10px_rgba(52,211,153,0.2)] ${ring}`;
+      return `bg-emerald-400/70 dark:bg-emerald-500/72 text-emerald-950 dark:text-emerald-50 border-emerald-400/70 font-semibold shadow-[0_0_10px_rgba(52,211,153,0.2)] backdrop-blur-xs ${ring}`;
     case 2:
-      return `bg-emerald-500/20 dark:bg-emerald-800/45 text-emerald-900 dark:text-emerald-200 border-emerald-500/35 ${ring}`;
+      return `bg-emerald-500/45 dark:bg-emerald-800/75 text-emerald-900 dark:text-emerald-100 border-emerald-500/45 backdrop-blur-xs ${ring}`;
     case 1:
-      return `bg-emerald-950/15 dark:bg-emerald-950/55 text-stone-700 dark:text-emerald-400/75 border-emerald-900/25 dark:border-emerald-900/40 ${ring}`;
+      return `bg-emerald-950/28 dark:bg-emerald-950/82 text-stone-800 dark:text-emerald-300/90 border-emerald-900/35 dark:border-emerald-800/50 backdrop-blur-xs ${ring}`;
     default:
-      return `bg-stone-200/60 dark:bg-[#18181B] text-stone-400 dark:text-zinc-600 border-stone-200 dark:border-zinc-800 ${ring}`;
+      return `bg-stone-200/80 dark:bg-[#18181B]/85 text-stone-500 dark:text-zinc-500 border-stone-200 dark:border-zinc-800 backdrop-blur-xs ${ring}`;
   }
 }
 
@@ -219,7 +219,7 @@ export default function DeckHeatmapPage() {
         <div className="space-y-1">
           <Link
             href={`/decks/${deck.id}`}
-            className="inline-flex items-center gap-1 text-xs text-[var(--muted)] hover:text-[var(--foreground)] transition-colors"
+            className="inline-flex items-center gap-1 text-xs font-medium text-stone-700 hover:text-stone-950 dark:text-stone-200 dark:hover:text-white transition-colors"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             Kembali ke {deck.name}
@@ -434,7 +434,7 @@ export default function DeckHeatmapPage() {
             );
 
             return (
-              <div className="flex-1 min-w-0 w-full rounded-2xl bg-white dark:bg-[#161922] border border-stone-200/90 dark:border-stone-800 p-5 sm:p-7 shadow-xs space-y-5">
+              <div className="flex-1 min-w-0 w-full rounded-2xl bg-white dark:bg-[#18181B] border border-stone-200/90 dark:border-stone-800 p-5 sm:p-7 shadow-xs space-y-5">
                 {/* Top Metadata & Actions */}
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex flex-wrap items-center gap-1.5 text-[11px]">

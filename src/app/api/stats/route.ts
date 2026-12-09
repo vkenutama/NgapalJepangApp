@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { ensureDefaults } from "@/lib/ensure-defaults";
 
@@ -9,20 +9,40 @@ function toLocalDateKey(date: Date): string {
   return `${y}-${m}-${d}`;
 }
 
-export async function GET() {
+export async function GET(req: NextRequest) {
   try {
     await ensureDefaults();
 
     const now = new Date();
+    const currentYear = now.getFullYear();
+    const { searchParams } = new URL(req.url);
+    const requestedYear = Number(searchParams.get("year"));
+    const selectedYear =
+      Number.isInteger(requestedYear) &&
+      requestedYear >= 2000 &&
+      requestedYear <= currentYear
+        ? requestedYear
+        : currentYear;
+
     const todayStart = new Date(now);
     todayStart.setHours(0, 0, 0, 0);
 
-    const start365 = new Date(todayStart);
-    start365.setDate(start365.getDate() - 364);
+    const yearStart = new Date(selectedYear, 0, 1, 0, 0, 0, 0);
+    const yearEndInclusive =
+      selectedYear === currentYear
+        ? todayStart
+        : new Date(selectedYear, 11, 31, 0, 0, 0, 0);
+    const yearEndExclusive = new Date(yearEndInclusive);
+    yearEndExclusive.setDate(yearEndExclusive.getDate() + 1);
 
-    const [logs, allCards] = await Promise.all([
+    const [logs, allStreakLogs, allCards] = await Promise.all([
       prisma.reviewLog.findMany({
-        where: { reviewedAt: { gte: start365 } },
+        where: {
+          reviewedAt: {
+            gte: yearStart,
+            lt: yearEndExclusive,
+          },
+        },
         orderBy: { reviewedAt: "desc" },
         select: {
           reviewedAt: true,
@@ -31,6 +51,10 @@ export async function GET() {
           responseTimeMs: true,
           systemJudged: true,
         },
+      }),
+      prisma.reviewLog.findMany({
+        orderBy: { reviewedAt: "asc" },
+        select: { reviewedAt: true },
       }),
       prisma.card.findMany({
         where: { suspended: false },
@@ -86,39 +110,52 @@ export async function GET() {
       else if (log.rating === 4) ratingCounts.easy++;
     }
 
-    // Calculate current streak & longest streak
-    const activeDateKeys = new Set(dailyMap.keys());
+    // Calculate all-time current streak & longest streak
+    const allDateKeys = new Set<string>();
+    let minYear = currentYear;
+    for (const l of allStreakLogs) {
+      const d = new Date(l.reviewedAt);
+      if (d.getFullYear() < minYear) minYear = d.getFullYear();
+      allDateKeys.add(toLocalDateKey(d));
+    }
+
     let currentStreak = 0;
     const cursor = new Date(todayStart);
-    if (!activeDateKeys.has(toLocalDateKey(cursor))) {
+    if (!allDateKeys.has(toLocalDateKey(cursor))) {
       cursor.setDate(cursor.getDate() - 1);
     }
-    while (activeDateKeys.has(toLocalDateKey(cursor))) {
+    while (allDateKeys.has(toLocalDateKey(cursor))) {
       currentStreak++;
       cursor.setDate(cursor.getDate() - 1);
     }
 
     let longestStreak = 0;
-    let runningStreak = 0;
-    const walk = new Date(start365);
-    while (walk <= todayStart) {
-      if (activeDateKeys.has(toLocalDateKey(walk))) {
-        runningStreak++;
-        if (runningStreak > longestStreak) longestStreak = runningStreak;
-      } else {
-        runningStreak = 0;
+    if (allStreakLogs.length > 0) {
+      const firstDate = new Date(allStreakLogs[0].reviewedAt);
+      firstDate.setHours(0, 0, 0, 0);
+      let runningStreak = 0;
+      const walk = new Date(firstDate);
+      while (walk <= todayStart) {
+        if (allDateKeys.has(toLocalDateKey(walk))) {
+          runningStreak++;
+          if (runningStreak > longestStreak) longestStreak = runningStreak;
+        } else {
+          runningStreak = 0;
+        }
+        walk.setDate(walk.getDate() + 1);
       }
-      walk.setDate(walk.getDate() + 1);
     }
 
     const todayKey = toLocalDateKey(todayStart);
-    const todayReviews = dailyMap.get(todayKey)?.count ?? 0;
+    const todayReviews = allStreakLogs.filter(
+      (l) => toLocalDateKey(new Date(l.reviewedAt)) === todayKey
+    ).length;
     const activeDays = dailyMap.size;
     const totalReviews = logs.length;
     const avgPerActiveDay =
       activeDays > 0 ? Math.round(totalReviews / activeDays) : 0;
 
-    // Build ordered 365-day array for GitHub-style heatmap
+    // Build ordered per-year array for GitHub-style heatmap
     const heatmap: {
       date: string;
       count: number;
@@ -127,8 +164,8 @@ export async function GET() {
       accuracy: number;
     }[] = [];
 
-    const iter = new Date(start365);
-    while (iter <= todayStart) {
+    const iter = new Date(yearStart);
+    while (iter <= yearEndInclusive) {
       const k = toLocalDateKey(iter);
       const entry = dailyMap.get(k);
       heatmap.push({
@@ -170,6 +207,9 @@ export async function GET() {
     };
 
     return NextResponse.json({
+      selectedYear,
+      minYear,
+      maxYear: currentYear,
       currentStreak,
       longestStreak,
       todayReviews,

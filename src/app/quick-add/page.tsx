@@ -185,7 +185,7 @@ function QuickAddForm() {
       {showCustomType && (
         <form
           onSubmit={handleCreateCustomType}
-          className="rounded-2xl bg-white dark:bg-[#161922] border border-indigo-200 dark:border-indigo-900/60 p-4 space-y-3"
+          className="rounded-2xl bg-white dark:bg-[#18181B] border border-indigo-200 dark:border-indigo-900/60 p-4 space-y-3"
         >
           <div className="flex items-center gap-2 text-sm font-semibold">
             <Sparkles className="w-4 h-4 text-indigo-500" />
@@ -252,7 +252,7 @@ function QuickAddForm() {
 
       <form
         onSubmit={handleSubmit}
-        className="rounded-2xl bg-white dark:bg-[#161922] border border-stone-200/80 dark:border-stone-800 p-5 space-y-4 shadow-xs"
+        className="rounded-2xl bg-white dark:bg-[#18181B] border border-stone-200/80 dark:border-stone-800 p-5 space-y-4 shadow-xs"
       >
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>

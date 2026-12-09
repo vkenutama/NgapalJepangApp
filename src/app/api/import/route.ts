@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { ensureDefaults } from "@/lib/ensure-defaults";
@@ -12,6 +13,56 @@ import {
   parseApkgBuffer,
   parseDelimitedText,
 } from "@/lib/importer";
+
+async function bulkCreateNotesAndCards(
+  deckId: string,
+  noteTypeId: string,
+  items: { fields: NoteFields; tags: string }[]
+): Promise<number> {
+  const CHUNK_SIZE = 500;
+  const now = new Date();
+  const noteRows = items.map((item) => {
+    const id = randomUUID();
+    const fields = item.fields ?? {};
+    const tags = item.tags || "imported";
+    return {
+      id,
+      deckId,
+      noteTypeId,
+      fieldsJson: JSON.stringify(fields),
+      tags,
+      searchText: buildSearchText(fields, tags),
+      createdAt: now,
+      updatedAt: now,
+    };
+  });
+
+  const cardRows = noteRows.map((n) => ({
+    id: randomUUID(),
+    noteId: n.id,
+    deckId,
+    direction: "forward",
+    due: now,
+    createdAt: now,
+    updatedAt: now,
+  }));
+
+  await prisma.$transaction(
+    async (tx) => {
+      for (let i = 0; i < noteRows.length; i += CHUNK_SIZE) {
+        await tx.note.createMany({
+          data: noteRows.slice(i, i + CHUNK_SIZE),
+        });
+        await tx.card.createMany({
+          data: cardRows.slice(i, i + CHUNK_SIZE),
+        });
+      }
+    },
+    { timeout: 60000 }
+  );
+
+  return noteRows.length;
+}
 
 export async function POST(req: NextRequest) {
   try {
@@ -36,30 +87,14 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      const importedCount = await prisma.$transaction(async (tx) => {
-        let count = 0;
-        for (const item of items) {
-          const tags = String(item.tags ?? "imported").trim();
-          const note = await tx.note.create({
-            data: {
-              deckId,
-              noteTypeId,
-              fieldsJson: JSON.stringify(item.fields ?? {}),
-              tags,
-              searchText: buildSearchText(item.fields ?? {}, tags),
-            },
-          });
-          await tx.card.create({
-            data: {
-              noteId: note.id,
-              deckId,
-              direction: "forward",
-            },
-          });
-          count++;
-        }
-        return count;
-      });
+      const importedCount = await bulkCreateNotesAndCards(
+        deckId,
+        noteTypeId,
+        items.map((item) => ({
+          fields: item.fields ?? {},
+          tags: String(item.tags ?? "imported").trim(),
+        }))
+      );
 
       return NextResponse.json({ ok: true, importedCount });
     }
@@ -163,30 +198,12 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Batch insert in a transaction
-    const createdCount = await prisma.$transaction(async (tx) => {
-      let count = 0;
-      for (const item of itemsToCreate) {
-        const note = await tx.note.create({
-          data: {
-            deckId,
-            noteTypeId,
-            fieldsJson: JSON.stringify(item.fields),
-            tags: item.tags,
-            searchText: buildSearchText(item.fields, item.tags),
-          },
-        });
-        await tx.card.create({
-          data: {
-            noteId: note.id,
-            deckId,
-            direction: "forward",
-          },
-        });
-        count++;
-      }
-      return count;
-    });
+    // Batch insert in chunked createMany transaction (handles thousands of cards fast)
+    const createdCount = await bulkCreateNotesAndCards(
+      deckId,
+      noteTypeId,
+      itemsToCreate
+    );
 
     return NextResponse.json({
       ok: true,

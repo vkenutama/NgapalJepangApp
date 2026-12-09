@@ -9,6 +9,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Circle,
+  Clock,
   ExternalLink,
   Eye,
   EyeOff,
@@ -340,24 +341,18 @@ export default function ImmersionPage() {
   return (
     <div className="max-w-5xl mx-auto space-y-5">
       {/* Header */}
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <div className="flex items-center gap-2">
-            <CalendarIcon className="w-5 h-5 text-amber-500" />
-            <h1 className="text-xl sm:text-2xl font-bold tracking-tight">
-              Immersion: Dokkai &amp; Douga
-            </h1>
-          </div>
-          <p className="text-sm text-stone-500 dark:text-stone-400 mt-0.5">
-            Jadwalkan artikel bacaan (Dokkai) &amp; video/pendengaran (Douga),
-            centang yang sudah dipelajari, dan simpan kosakata baru ke Bookmark.
-          </p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2">
+          <CalendarIcon className="w-5 h-5 text-[var(--accent)]" />
+          <h1 className="text-xl sm:text-2xl font-bold font-editorial tracking-tight text-[var(--foreground)]">
+            Immersion: Dokkai &amp; Douga
+          </h1>
         </div>
 
         <button
           type="button"
           onClick={() => setAddModalOpen(true)}
-          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-stone-950 text-xs font-semibold shadow-xs transition-colors"
+          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-xs font-semibold shadow-xs transition-colors"
         >
           <Plus className="w-4 h-4" />
           Tambah Materi
@@ -365,7 +360,7 @@ export default function ImmersionPage() {
       </div>
 
       {/* Centered Large Calendar (Weekly Default, Switchable) */}
-      <div className="rounded-2xl bg-white dark:bg-[#161922] border border-stone-200/80 dark:border-stone-800 p-4 sm:p-5 space-y-4 shadow-xs">
+      <div className="rounded-2xl bg-[var(--surface)] border border-[var(--border)] p-4 sm:p-5 space-y-4 shadow-xs">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             {calView !== "agenda" && (
@@ -429,19 +424,29 @@ export default function ImmersionPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2 text-xs">
-            <span className="px-2.5 py-1 rounded-full bg-amber-400/15 text-amber-700 dark:text-amber-300 font-semibold tabular-nums">
-              {counts.pendingTotal} Belum
+            <span
+              title={`${counts.pendingTotal} Belum selesai`}
+              aria-label={`${counts.pendingTotal} Belum selesai`}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] font-semibold tabular-nums"
+            >
+              <Clock className="w-3.5 h-3.5" />
+              <span>{counts.pendingTotal}</span>
             </span>
-            <span className="px-2.5 py-1 rounded-full bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 font-semibold tabular-nums">
-              {counts.completedTotal} Selesai
+            <span
+              title={`${counts.completedTotal} Selesai`}
+              aria-label={`${counts.completedTotal} Selesai`}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 font-semibold tabular-nums"
+            >
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              <span>{counts.completedTotal}</span>
             </span>
             <button
               type="button"
               onClick={() => setSelectedDate("")}
               className={`px-3 py-1.5 rounded-xl font-medium border transition-colors ${
                 selectedDate === ""
-                  ? "border-amber-400 bg-amber-400/15 text-amber-800 dark:text-amber-300"
-                  : "border-stone-200 dark:border-stone-700 text-stone-500 hover:bg-stone-100 dark:hover:bg-stone-800"
+                  ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)] font-semibold"
+                  : "border-[var(--border)] text-[var(--muted)] hover:text-[var(--foreground)] hover:bg-[var(--surface-muted)]"
               }`}
             >
               Semua Tanggal
@@ -456,8 +461,8 @@ export default function ImmersionPage() {
               }}
               className={`px-3 py-1.5 rounded-xl font-medium border transition-colors ${
                 selectedDate === todayStr
-                  ? "border-amber-400 bg-amber-400/15 text-amber-800 dark:text-amber-300"
-                  : "border-stone-200 dark:border-stone-700 text-stone-500 hover:bg-stone-100 dark:hover:bg-stone-800"
+                  ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)] font-semibold"
+                  : "border-[var(--border)] text-[var(--muted)] hover:text-[var(--foreground)] hover:bg-[var(--surface-muted)]"
               }`}
             >
               Hari Ini
@@ -480,7 +485,7 @@ export default function ImmersionPage() {
         </div>
 
         {calView === "week" ? (
-          <div className="grid grid-cols-2 sm:grid-cols-7 gap-2">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-2">
             {weekCells.map((cell, idx) => {
               const dayItems = itemsByDate.get(cell.dateStr) ?? [];
               const previewItems = dayItems.slice(0, 5);
@@ -496,31 +501,31 @@ export default function ImmersionPage() {
                       prev === cell.dateStr ? "" : cell.dateStr
                     )
                   }
-                  className={`min-h-[140px] sm:min-h-[180px] rounded-xl border p-2 flex flex-col gap-1.5 cursor-pointer transition-colors ${
+                  className={`min-h-[104px] lg:min-h-[180px] rounded-xl border p-2.5 flex flex-col gap-1.5 cursor-pointer transition-colors ${
                     isSelected
-                      ? "border-amber-400 bg-amber-400/10 ring-1 ring-amber-400/50"
+                      ? "border-[var(--accent)] bg-[var(--accent-soft)] ring-1 ring-[var(--accent)]/40"
                       : isToday
-                        ? "border-amber-400/60 bg-amber-400/5 hover:bg-stone-50 dark:hover:bg-stone-800/60"
-                        : "border-stone-200/70 dark:border-stone-800 hover:bg-stone-50 dark:hover:bg-stone-800/50"
+                        ? "border-[var(--accent)]/60 bg-[var(--accent-soft)]/45 hover:bg-[var(--surface-muted)]/70"
+                        : "border-[var(--border)] hover:bg-[var(--surface-muted)]/60"
                   }`}
                 >
-                  <div className="flex items-center justify-between pb-1 border-b border-stone-100 dark:border-stone-800/80">
+                  <div className="flex items-center justify-between pb-1 border-b border-[var(--border)]">
                     <div className="flex items-center gap-1.5">
-                      <span className="text-[11px] font-semibold text-stone-400">
+                      <span className="text-[11px] font-semibold text-[var(--muted)]">
                         {WEEKDAYS[idx]}
                       </span>
                       <span
                         className={`text-xs tabular-nums ${
                           isSelected || isToday
-                            ? "font-bold text-amber-600 dark:text-amber-400"
-                            : "font-semibold text-stone-700 dark:text-stone-200"
+                            ? "font-bold text-[var(--accent)]"
+                            : "font-semibold text-[var(--foreground)]"
                         }`}
                       >
                         {cell.day}
                       </span>
                     </div>
                     {dayItems.length > 0 && (
-                      <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-stone-100 dark:bg-stone-800 text-stone-500 tabular-nums">
+                      <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-[var(--surface-muted)] text-[var(--muted)] tabular-nums">
                         {dayItems.length}
                       </span>
                     )}
@@ -608,10 +613,10 @@ export default function ImmersionPage() {
                     }
                     className={`min-h-[84px] sm:min-h-[100px] rounded-xl border p-1.5 flex flex-col gap-1 cursor-pointer transition-colors ${
                       isSelected
-                        ? "border-amber-400 bg-amber-400/10 ring-1 ring-amber-400/50"
+                        ? "border-[var(--accent)] bg-[var(--accent-soft)] ring-1 ring-[var(--accent)]/40"
                         : isToday
-                          ? "border-amber-400/60 bg-amber-400/5 hover:bg-stone-50 dark:hover:bg-stone-800/60"
-                          : "border-stone-200/70 dark:border-stone-800 hover:bg-stone-50 dark:hover:bg-stone-800/50"
+                          ? "border-[var(--accent)]/60 bg-[var(--accent-soft)]/45 hover:bg-[var(--surface-muted)]/70"
+                          : "border-[var(--border)] hover:bg-[var(--surface-muted)]/60"
                     }`}
                   >
                     <div className="flex items-center justify-between px-0.5">
@@ -765,27 +770,27 @@ export default function ImmersionPage() {
             </div>
           </div>
 
-          <div className="relative sm:w-64">
-            <Search className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <div className="relative sm:w-64">
+            <Search className="w-4 h-4 text-[var(--muted)] absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Cari judul / teks..."
-              className="w-full pl-9 pr-3 py-2 rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#161922] text-sm focus:outline-none focus:ring-2 focus:ring-amber-400"
+              className="w-full pl-9 pr-3 py-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] text-sm text-[var(--foreground)] placeholder:text-[var(--muted)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
             />
           </div>
         </div>
 
         {selectedDate && (
-          <div className="flex items-center justify-between rounded-xl bg-amber-400/10 border border-amber-400/30 px-3.5 py-2 text-xs text-amber-800 dark:text-amber-200">
+          <div className="flex items-center justify-between rounded-xl bg-[var(--accent-soft)] border border-[var(--accent)]/30 px-3.5 py-2 text-xs text-[var(--foreground)]">
             <span>
               Menampilkan jadwal tanggal: <strong>{selectedDate}</strong>
             </span>
             <button
               type="button"
               onClick={() => setSelectedDate("")}
-              className="font-semibold hover:underline"
+              className="font-semibold text-[var(--accent)] hover:underline"
             >
               Tampilkan Semua
             </button>
@@ -819,7 +824,7 @@ export default function ImmersionPage() {
               return (
                 <div
                   key={item.id}
-                  className={`rounded-2xl bg-white dark:bg-[#161922] border p-4 flex items-start gap-3 transition-colors ${
+                  className={`rounded-2xl bg-white dark:bg-[#18181B] border p-4 flex items-start gap-3 transition-colors ${
                     item.completed
                       ? "border-stone-200/60 dark:border-stone-800/70 opacity-75"
                       : "border-stone-200/90 dark:border-stone-800 hover:border-stone-300 dark:hover:border-stone-700"
@@ -828,7 +833,7 @@ export default function ImmersionPage() {
                   <button
                     type="button"
                     onClick={() => toggleCompleted(item)}
-                    className="mt-0.5 shrink-0 text-stone-400 hover:text-emerald-500 transition-colors"
+                    className="mt-0.5 shrink-0 text-stone-400 hover:text-emerald-500 dark:hover:text-emerald-400 transition-colors"
                     title={
                       item.completed
                         ? "Tandai belum selesai"
@@ -894,7 +899,7 @@ export default function ImmersionPage() {
                     <button
                       type="button"
                       onClick={() => openReader(item)}
-                      className="px-2.5 py-1.5 rounded-lg bg-stone-100 dark:bg-stone-800 hover:bg-amber-400/20 text-xs font-semibold text-stone-700 dark:text-stone-200 transition-colors"
+                      className="px-2.5 py-1.5 rounded-lg bg-[var(--surface-muted)] hover:bg-[var(--accent-soft)] text-xs font-semibold text-[var(--foreground)] hover:text-[var(--accent)] transition-colors"
                     >
                       {isDouga ? "Tonton" : "Baca"}
                     </button>
@@ -902,7 +907,7 @@ export default function ImmersionPage() {
                       type="button"
                       onClick={() => handleDelete(item.id)}
                       title="Hapus"
-                      className="p-1.5 rounded-lg text-stone-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                      className="p-1.5 rounded-lg text-stone-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -922,7 +927,7 @@ export default function ImmersionPage() {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full sm:max-w-3xl max-h-[92vh] overflow-y-auto rounded-t-3xl sm:rounded-2xl bg-white dark:bg-[#161922] border border-stone-200 dark:border-stone-800 shadow-2xl p-5 space-y-4"
+            className="w-full sm:max-w-3xl max-h-[92vh] overflow-y-auto rounded-t-3xl sm:rounded-2xl bg-white dark:bg-[#18181B] border border-stone-200 dark:border-stone-800 shadow-2xl p-5 space-y-4"
           >
             <div className="flex items-start justify-between gap-3 pb-3 border-b border-stone-100 dark:border-stone-800">
               <div className="space-y-1 min-w-0">

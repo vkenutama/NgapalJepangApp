@@ -3,10 +3,12 @@ import { prisma } from "@/lib/prisma";
 import { ensureDefaults } from "@/lib/ensure-defaults";
 import { parseFieldDefsJson, type NoteFields } from "@/lib/types";
 import {
+  applyColumnMapping,
+  buildDefaultColumnMapping,
   extractAnkiDirectives,
-  mapRowToFields,
   parseApkgBuffer,
   parseDelimitedText,
+  stripHtml,
 } from "@/lib/importer";
 
 export async function POST(req: NextRequest) {
@@ -47,30 +49,30 @@ export async function POST(req: NextRequest) {
     }
 
     const fieldDefs = parseFieldDefsJson(noteType.fieldsJson);
-    const items: { fields: NoteFields; tags: string; sourceFile: string }[] =
-      [];
+    const rawItems: {
+      rawColumns: string[];
+      tags: string;
+      sourceFile: string;
+    }[] = [];
     const fileSummaries: { fileName: string; count: number; format: string }[] =
       [];
+    let detectedLabels: string[] = [];
+
+    const cleanCell = (val: string, isHtml: boolean) =>
+      isHtml || /<[a-z][\s\S]*>/i.test(val) ? stripHtml(val) : val;
 
     for (const file of files) {
       const fileName = file.name.toLowerCase();
       if (fileName.endsWith(".apkg")) {
         const buffer = Buffer.from(await file.arrayBuffer());
-        const { notes } = await parseApkgBuffer(buffer);
+        const { notes, fieldNames } = await parseApkgBuffer(buffer);
+        if (detectedLabels.length === 0 && fieldNames?.length) {
+          detectedLabels = fieldNames;
+        }
         let count = 0;
         for (const n of notes) {
-          const fields = mapRowToFields(n.fields, fieldDefs);
-          if (n.fields.length > fieldDefs.length && fieldDefs.length > 0) {
-            const lastKey = fieldDefs[fieldDefs.length - 1].key;
-            const extras = n.fields.slice(fieldDefs.length).filter(Boolean);
-            if (extras.length > 0) {
-              fields[lastKey] = [fields[lastKey], ...extras]
-                .filter(Boolean)
-                .join("\n");
-            }
-          }
-          items.push({
-            fields,
+          rawItems.push({
+            rawColumns: n.fields,
             tags: n.tags || "anki-import",
             sourceFile: file.name,
           });
@@ -91,14 +93,15 @@ export async function POST(req: NextRequest) {
                 ? "\t"
                 : ",");
         const rows = parseDelimitedText(directives.body, delimiter);
+        if (hasHeader && rows.length > 0 && detectedLabels.length === 0) {
+          detectedLabels = rows[0].map((h, i) =>
+            cleanCell(h, directives.isHtml) || `Kolom ${i + 1}`
+          );
+        }
         const dataRows = hasHeader ? rows.slice(1) : rows;
         for (const row of dataRows) {
-          const fields = mapRowToFields(row, fieldDefs, {
-            isHtml: directives.isHtml,
-            noteTypeKind: noteType.kind,
-          });
-          items.push({
-            fields,
+          rawItems.push({
+            rawColumns: row.map((cell) => cleanCell(cell, directives.isHtml)),
             tags: "imported",
             sourceFile: file.name,
           });
@@ -116,14 +119,15 @@ export async function POST(req: NextRequest) {
       const delimiter: "," | "\t" | ";" =
         directives.delimiter ?? (directives.body.includes("\t") ? "\t" : ",");
       const rows = parseDelimitedText(directives.body, delimiter);
+      if (hasHeader && rows.length > 0 && detectedLabels.length === 0) {
+        detectedLabels = rows[0].map((h, i) =>
+          cleanCell(h, directives.isHtml) || `Kolom ${i + 1}`
+        );
+      }
       const dataRows = hasHeader ? rows.slice(1) : rows;
       for (const row of dataRows) {
-        const fields = mapRowToFields(row, fieldDefs, {
-          isHtml: directives.isHtml,
-          noteTypeKind: noteType.kind,
-        });
-        items.push({
-          fields,
+        rawItems.push({
+          rawColumns: row.map((cell) => cleanCell(cell, directives.isHtml)),
           tags: "imported",
           sourceFile: "Teks Tempelan",
         });
@@ -135,18 +139,46 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    if (items.length === 0) {
+    if (rawItems.length === 0) {
       return NextResponse.json(
         { error: "Tidak ada data yang bisa dipratinjau" },
         { status: 400 }
       );
     }
 
+    const maxColumns = Math.max(
+      1,
+      ...rawItems.map((it) => it.rawColumns.length)
+    );
+    const sourceColumnLabels = Array.from(
+      { length: maxColumns },
+      (_, idx) => detectedLabels[idx] || `Kolom ${idx + 1}`
+    );
+    const defaultMapping = buildDefaultColumnMapping(maxColumns, fieldDefs, {
+      noteTypeKind: noteType.kind,
+      sampleRows: rawItems.slice(0, 10).map((it) => it.rawColumns),
+    });
+
+    const items: {
+      fields: NoteFields;
+      rawColumns: string[];
+      tags: string;
+      sourceFile: string;
+    }[] = rawItems.map((it) => ({
+      fields: applyColumnMapping(it.rawColumns, defaultMapping),
+      rawColumns: it.rawColumns,
+      tags: it.tags,
+      sourceFile: it.sourceFile,
+    }));
+
     return NextResponse.json({
       totalCount: items.length,
       files: fileSummaries,
       items,
       fieldDefs,
+      maxColumns,
+      sourceColumnLabels,
+      defaultMapping,
     });
   } catch (err) {
     console.error("POST /api/import/preview error:", err);

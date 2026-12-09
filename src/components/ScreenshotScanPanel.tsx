@@ -662,7 +662,7 @@ export function ScreenshotScanPanel({
               return (
                 <div
                   key={item.id}
-                  className="grid grid-cols-[auto_1fr_1fr_1fr_auto] items-center gap-2 p-2 bg-white dark:bg-[#161922]"
+                  className="grid grid-cols-[auto_1fr_1fr_1fr_auto] items-center gap-2 p-2 bg-white dark:bg-[#18181B]"
                 >
                   <input
                     type="checkbox"

@@ -288,7 +288,7 @@ export function QuickAddModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full sm:max-w-2xl max-h-[90vh] overflow-y-auto rounded-t-3xl sm:rounded-2xl bg-white dark:bg-[#161922] border border-stone-200 dark:border-stone-800 shadow-2xl p-5 space-y-4"
+        className="w-full sm:max-w-2xl max-h-[90vh] overflow-y-auto rounded-t-3xl sm:rounded-2xl bg-white dark:bg-[#18181B] border border-stone-200 dark:border-stone-800 shadow-2xl p-5 space-y-4"
       >
         {/* Modal Header */}
         <div className="flex items-center justify-between gap-3 pb-2 border-b border-stone-100 dark:border-stone-800">
@@ -302,8 +302,8 @@ export function QuickAddModal({
                 onClick={() => setAddTab("single")}
                 className={`px-2.5 py-1 rounded-md font-semibold transition-colors ${
                   addTab === "single"
-                    ? "bg-white dark:bg-[#161922] text-stone-900 dark:text-stone-100 shadow-xs"
-                    : "text-stone-500 hover:text-stone-800 dark:text-stone-400"
+                    ? "bg-white dark:bg-[#18181B] text-stone-900 dark:text-stone-100 shadow-xs"
+                    : "text-stone-500 hover:text-stone-800 dark:text-stone-400 dark:hover:text-stone-200"
                 }`}
               >
                 Satuan
@@ -313,7 +313,7 @@ export function QuickAddModal({
                 onClick={() => setAddTab("import")}
                 className={`px-2.5 py-1 rounded-md font-semibold transition-colors ${
                   addTab === "import"
-                    ? "bg-white dark:bg-[#161922] text-stone-900 dark:text-stone-100 shadow-xs"
+                    ? "bg-white dark:bg-[#18181B] text-stone-900 dark:text-stone-100 shadow-xs"
                     : "text-stone-500 hover:text-stone-800 dark:text-stone-400 dark:hover:text-stone-200"
                 }`}
               >
@@ -324,7 +324,7 @@ export function QuickAddModal({
                 onClick={() => setAddTab("screenshot")}
                 className={`px-2.5 py-1 rounded-md font-semibold transition-colors ${
                   addTab === "screenshot"
-                    ? "bg-white dark:bg-[#161922] text-stone-900 dark:text-stone-100 shadow-xs"
+                    ? "bg-white dark:bg-[#18181B] text-stone-900 dark:text-stone-100 shadow-xs"
                     : "text-stone-500 hover:text-stone-800 dark:text-stone-400 dark:hover:text-stone-200"
                 }`}
               >
@@ -402,7 +402,7 @@ export function QuickAddModal({
               {draftFields.map((f, idx) => (
                 <div
                   key={f.key}
-                  className="rounded-xl bg-white dark:bg-[#161922] border border-stone-200 dark:border-stone-800 p-2.5 space-y-2"
+                  className="rounded-xl bg-white dark:bg-[#18181B] border border-stone-200 dark:border-stone-800 p-2.5 space-y-2"
                 >
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-[11px] font-mono text-stone-400 w-4">
@@ -421,26 +421,29 @@ export function QuickAddModal({
                       placeholder="Nama field"
                       className="flex-1 min-w-[120px] rounded-lg border border-stone-200 dark:border-stone-700 bg-transparent px-2.5 py-1 text-xs font-medium"
                     />
-                    <select
-                      value={f.type}
-                      onChange={(e) =>
-                        setDraftFields((prev) =>
-                          prev.map((item, i) =>
-                            i === idx
-                              ? {
-                                  ...item,
-                                  type: e.target.value as FieldInputType,
-                                }
-                              : item
+                    <div className="w-36 shrink-0">
+                      <ModernSelect
+                        hideEmptyOption
+                        value={f.type}
+                        onChange={(val) =>
+                          setDraftFields((prev) =>
+                            prev.map((item, i) =>
+                              i === idx
+                                ? {
+                                    ...item,
+                                    type: val as FieldInputType,
+                                  }
+                                : item
+                            )
                           )
-                        )
-                      }
-                      className="rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#161922] px-2 py-1 text-xs"
-                    >
-                      <option value="text">Teks Singkat</option>
-                      <option value="textarea">Teks Panjang</option>
-                      <option value="select">Pilihan (Select)</option>
-                    </select>
+                        }
+                        options={[
+                          { value: "text", label: "Teks Singkat" },
+                          { value: "textarea", label: "Teks Panjang" },
+                          { value: "select", label: "Pilihan (Select)" },
+                        ]}
+                      />
+                    </div>
 
                     <div className="flex items-center gap-1">
                       <button
@@ -585,7 +588,7 @@ export function QuickAddModal({
                 value={customTypeName}
                 onChange={(e) => setCustomTypeName(e.target.value)}
                 placeholder="Nama Tipe (mis. Kanji)"
-                className="w-full rounded-xl border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#161922] px-3 py-2 text-xs"
+                className="w-full rounded-xl border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#18181B] px-3 py-2 text-xs"
               />
               <input
                 type="text"
@@ -593,7 +596,7 @@ export function QuickAddModal({
                 value={customFieldsRaw}
                 onChange={(e) => setCustomFieldsRaw(e.target.value)}
                 placeholder="Field (pisah koma)"
-                className="w-full rounded-xl border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#161922] px-3 py-2 text-xs"
+                className="w-full rounded-xl border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#18181B] px-3 py-2 text-xs"
               />
             </div>
             <div className="flex justify-end gap-2">
@@ -638,6 +641,24 @@ export function QuickAddModal({
                 prev.some((d) => d.id === newDeck.id) ? prev : [...prev, newDeck]
               );
               setDeckId(newDeck.id);
+            }}
+            onNoteTypeCreated={(newNt) => {
+              const normalized = { ...newNt, kind: newNt.kind ?? "custom" };
+              setNoteTypes((prev) =>
+                prev.some((nt) => nt.id === normalized.id)
+                  ? prev
+                  : [...prev, normalized]
+              );
+              setNoteTypeId(normalized.id);
+            }}
+            onNoteTypeUpdated={(updatedNt) => {
+              const normalized = {
+                ...updatedNt,
+                kind: updatedNt.kind ?? "custom",
+              };
+              setNoteTypes((prev) =>
+                prev.map((nt) => (nt.id === normalized.id ? normalized : nt))
+              );
             }}
             onClose={onClose}
           />

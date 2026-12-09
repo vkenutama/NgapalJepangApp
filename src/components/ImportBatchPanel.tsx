@@ -2,33 +2,58 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import {
+  AlertTriangle,
   CheckCircle2,
   CheckSquare,
   ChevronLeft,
   ChevronRight,
+  Columns3,
   Eye,
   FileSpreadsheet,
+  Plus,
+  RotateCcw,
   Search,
+  SlidersHorizontal,
   Square,
   Trash2,
   Upload,
+  X,
 } from "lucide-react";
 import { DeckSelect, type DeckSelectItem } from "@/components/DeckSelect";
 import { FuriganaText } from "@/components/FuriganaText";
+import { ModernSelect } from "@/components/ModernSelect";
 import { parseFieldDefsJson, type FieldDef, type NoteFields } from "@/lib/types";
 
 interface NoteTypeOption {
   id: string;
   name: string;
+  kind?: string;
   fieldsJson: string;
   frontField: string;
   backField: string;
+  isBuiltin?: boolean;
 }
 
 interface PreviewItem {
   fields: NoteFields;
+  rawColumns?: string[];
   tags: string;
   sourceFile: string;
+}
+
+function mapRawColumns(
+  rawColumns: string[],
+  columnMapping: string[]
+): NoteFields {
+  const fields: NoteFields = {};
+  for (let idx = 0; idx < rawColumns.length; idx++) {
+    const targetKey = columnMapping[idx];
+    if (!targetKey) continue;
+    const val = (rawColumns[idx] ?? "").trim();
+    if (!val) continue;
+    fields[targetKey] = fields[targetKey] ? `${fields[targetKey]}\n${val}` : val;
+  }
+  return fields;
 }
 
 interface FileSummary {
@@ -44,6 +69,8 @@ interface ImportBatchPanelProps {
   defaultNoteTypeId?: string;
   onSuccess?: (count: number, deckId: string) => void;
   onDeckCreated?: (deck: DeckSelectItem) => void;
+  onNoteTypeCreated?: (noteType: NoteTypeOption) => void;
+  onNoteTypeUpdated?: (noteType: NoteTypeOption) => void;
   onClose?: () => void;
 }
 
@@ -54,6 +81,8 @@ export function ImportBatchPanel({
   defaultNoteTypeId = "",
   onSuccess,
   onDeckCreated,
+  onNoteTypeCreated,
+  onNoteTypeUpdated,
   onClose,
 }: ImportBatchPanelProps) {
   const [createdDecks, setCreatedDecks] = useState<DeckSelectItem[]>([]);
@@ -61,10 +90,37 @@ export function ImportBatchPanel({
     const ids = new Set(decks.map((d) => d.id));
     return [...decks, ...createdDecks.filter((d) => !ids.has(d.id))];
   }, [decks, createdDecks]);
+
+  const [createdNoteTypes, setCreatedNoteTypes] = useState<NoteTypeOption[]>(
+    []
+  );
+  const [updatedNoteTypes, setUpdatedNoteTypes] = useState<
+    Record<string, NoteTypeOption>
+  >({});
+  const localNoteTypes = useMemo(() => {
+    const ids = new Set(noteTypes.map((nt) => nt.id));
+    const merged = [
+      ...noteTypes,
+      ...createdNoteTypes.filter((nt) => !ids.has(nt.id)),
+    ];
+    return merged.map((nt) => updatedNoteTypes[nt.id] ?? nt);
+  }, [noteTypes, createdNoteTypes, updatedNoteTypes]);
+
   const [deckId, setDeckId] = useState(defaultDeckId || decks[0]?.id || "");
   const [noteTypeId, setNoteTypeId] = useState(
     defaultNoteTypeId || noteTypes[0]?.id || ""
   );
+
+  // Custom NoteType & Field/Front-Back editor state
+  const [ntEditorMode, setNtEditorMode] = useState<"none" | "create" | "edit">(
+    "none"
+  );
+  const [customTypeName, setCustomTypeName] = useState("");
+  const [draftFields, setDraftFields] = useState<FieldDef[]>([]);
+  const [draftFront, setDraftFront] = useState("");
+  const [draftBack, setDraftBack] = useState("");
+  const [savingNt, setSavingNt] = useState(false);
+  const [quickFieldLabel, setQuickFieldLabel] = useState("");
   const [files, setFiles] = useState<File[]>([]);
   const [rawText, setRawText] = useState("");
   const [hasHeader, setHasHeader] = useState(false);
@@ -72,6 +128,9 @@ export function ImportBatchPanel({
   const [previewLoading, setPreviewLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [previewItems, setPreviewItems] = useState<PreviewItem[] | null>(null);
+  const [sourceColumnLabels, setSourceColumnLabels] = useState<string[]>([]);
+  const [defaultMapping, setDefaultMapping] = useState<string[]>([]);
+  const [columnMapping, setColumnMapping] = useState<string[]>([]);
   const [fileSummaries, setFileSummaries] = useState<FileSummary[]>([]);
   const [checkedIndices, setCheckedIndices] = useState<Set<number>>(new Set());
   const [previewQuery, setPreviewQuery] = useState("");
@@ -86,15 +145,230 @@ export function ImportBatchPanel({
   }, [deckId, localDecks, defaultDeckId]);
 
   useEffect(() => {
-    if (!noteTypeId && (defaultNoteTypeId || noteTypes[0]?.id)) {
-      setNoteTypeId(defaultNoteTypeId || noteTypes[0].id);
+    if (!noteTypeId && (defaultNoteTypeId || localNoteTypes[0]?.id)) {
+      setNoteTypeId(defaultNoteTypeId || localNoteTypes[0].id);
     }
-  }, [defaultNoteTypeId, noteTypeId, noteTypes]);
+  }, [defaultNoteTypeId, noteTypeId, localNoteTypes]);
 
-  const selectedNt = noteTypes.find((nt) => nt.id === noteTypeId);
-  const fieldDefs: FieldDef[] = selectedNt
-    ? parseFieldDefsJson(selectedNt.fieldsJson)
-    : [];
+  const selectedNt = localNoteTypes.find((nt) => nt.id === noteTypeId);
+  const fieldDefs: FieldDef[] = useMemo(
+    () => (selectedNt ? parseFieldDefsJson(selectedNt.fieldsJson) : []),
+    [selectedNt]
+  );
+
+  function slugifyFieldKey(label: string, idx: number, existingKeys: Set<string>) {
+    const base =
+      label
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "_")
+        .replace(/^_+|_+$/g, "") || `field_${idx + 1}`;
+    let candidate = base;
+    let suffix = 2;
+    while (existingKeys.has(candidate)) {
+      candidate = `${base}_${suffix++}`;
+    }
+    return candidate;
+  }
+
+  function openCreateNoteType() {
+    setNtEditorMode((m) => (m === "create" ? "none" : "create"));
+    setCustomTypeName("");
+    setDraftFields([
+      { key: "kanji", label: "Kanji / Kata", type: "text", required: true },
+      { key: "meaning", label: "Cara Baca & Arti", type: "text", required: true },
+    ]);
+    setDraftFront("kanji");
+    setDraftBack("meaning");
+    setErrorMsg(null);
+  }
+
+  function openEditNoteType() {
+    if (!selectedNt) return;
+    setNtEditorMode((m) => (m === "edit" ? "none" : "edit"));
+    setDraftFields(fieldDefs.map((f) => ({ ...f })));
+    setDraftFront(selectedNt.frontField || fieldDefs[0]?.key || "");
+    setDraftBack(selectedNt.backField || fieldDefs[1]?.key || "");
+    setErrorMsg(null);
+  }
+
+  async function handleCreateNoteType(e: React.FormEvent) {
+    e.preventDefault();
+    const cleanedFields = draftFields
+      .map((f) => ({ ...f, label: f.label.trim() }))
+      .filter((f) => f.label.length > 0);
+    if (!customTypeName.trim() || cleanedFields.length < 2) {
+      setErrorMsg("Nama tipe dan minimal 2 field wajib diisi.");
+      return;
+    }
+
+    const usedKeys = new Set<string>();
+    const normalizedFields: FieldDef[] = cleanedFields.map((f, idx) => {
+      const key =
+        f.key && !usedKeys.has(f.key)
+          ? f.key
+          : slugifyFieldKey(f.label, idx, usedKeys);
+      usedKeys.add(key);
+      return { ...f, key, required: idx < 2 };
+    });
+
+    const frontField = normalizedFields.some((f) => f.key === draftFront)
+      ? draftFront
+      : normalizedFields[0].key;
+    const backField = normalizedFields.some((f) => f.key === draftBack)
+      ? draftBack
+      : normalizedFields[1].key;
+
+    setSavingNt(true);
+    setErrorMsg(null);
+    try {
+      const res = await fetch("/api/note-types", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: customTypeName.trim(),
+          kind: "custom",
+          fields: normalizedFields,
+          frontField,
+          backField,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Gagal membuat tipe catatan");
+
+      const created: NoteTypeOption = data.noteType;
+      setCreatedNoteTypes((prev) => [...prev, created]);
+      setNoteTypeId(created.id);
+      setNtEditorMode("none");
+      setCustomTypeName("");
+      onNoteTypeCreated?.(created);
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "Gagal membuat tipe catatan"
+      );
+    } finally {
+      setSavingNt(false);
+    }
+  }
+
+  async function handleSaveNoteType(resetToDefault = false) {
+    if (!selectedNt) return;
+    setSavingNt(true);
+    setErrorMsg(null);
+    try {
+      let payload: Record<string, unknown>;
+      if (resetToDefault) {
+        payload = { resetToDefault: true };
+      } else {
+        const cleaned = draftFields
+          .map((f) => ({ ...f, label: f.label.trim() }))
+          .filter((f) => f.label.length > 0);
+        if (cleaned.length < 2) {
+          throw new Error("Minimal harus ada 2 field.");
+        }
+        const usedKeys = new Set<string>();
+        const normalizedFields: FieldDef[] = cleaned.map((f, idx) => {
+          const key =
+            f.key && !usedKeys.has(f.key)
+              ? f.key
+              : slugifyFieldKey(f.label, idx, usedKeys);
+          usedKeys.add(key);
+          return { ...f, key };
+        });
+        const frontField = normalizedFields.some((f) => f.key === draftFront)
+          ? draftFront
+          : normalizedFields[0].key;
+        const backField = normalizedFields.some((f) => f.key === draftBack)
+          ? draftBack
+          : normalizedFields[1].key;
+        payload = { fields: normalizedFields, frontField, backField };
+      }
+
+      const res = await fetch(`/api/note-types/${selectedNt.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Gagal menyimpan fields");
+
+      const updated: NoteTypeOption = data.noteType;
+      setUpdatedNoteTypes((prev) => ({ ...prev, [updated.id]: updated }));
+      setNtEditorMode("none");
+      onNoteTypeUpdated?.(updated);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Gagal menyimpan fields");
+    } finally {
+      setSavingNt(false);
+    }
+  }
+
+  async function handleQuickUpdateFrontBack(
+    nextFront: string,
+    nextBack: string
+  ) {
+    if (!selectedNt || fieldDefs.length < 2) return;
+    setSavingNt(true);
+    setErrorMsg(null);
+    try {
+      const res = await fetch(`/api/note-types/${selectedNt.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          fields: fieldDefs,
+          frontField: nextFront,
+          backField: nextBack,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok)
+        throw new Error(data.error || "Gagal memperbarui Depan/Belakang");
+
+      const updated: NoteTypeOption = data.noteType;
+      setUpdatedNoteTypes((prev) => ({ ...prev, [updated.id]: updated }));
+      onNoteTypeUpdated?.(updated);
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "Gagal memperbarui Depan/Belakang"
+      );
+    } finally {
+      setSavingNt(false);
+    }
+  }
+
+  async function handleQuickAddField() {
+    const label = quickFieldLabel.trim();
+    if (!selectedNt || !label) return;
+    const usedKeys = new Set(fieldDefs.map((f) => f.key));
+    const newKey = slugifyFieldKey(label, fieldDefs.length, usedKeys);
+    const nextFields: FieldDef[] = [
+      ...fieldDefs,
+      { key: newKey, label, type: "text", required: false },
+    ];
+    setSavingNt(true);
+    setErrorMsg(null);
+    try {
+      const res = await fetch(`/api/note-types/${selectedNt.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          fields: nextFields,
+          frontField: selectedNt.frontField,
+          backField: selectedNt.backField,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Gagal menambah field");
+
+      const updated: NoteTypeOption = data.noteType;
+      setUpdatedNoteTypes((prev) => ({ ...prev, [updated.id]: updated }));
+      setQuickFieldLabel("");
+      onNoteTypeUpdated?.(updated);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Gagal menambah field");
+    } finally {
+      setSavingNt(false);
+    }
+  }
 
   async function handlePreview(e: React.FormEvent) {
     e.preventDefault();
@@ -124,7 +398,11 @@ export function ImportBatchPanel({
       if (!res.ok) throw new Error(data.error || "Gagal memproses preview");
 
       const items: PreviewItem[] = data.items ?? [];
+      const nextDefaultMapping: string[] = data.defaultMapping ?? [];
       setPreviewItems(items);
+      setSourceColumnLabels(data.sourceColumnLabels ?? []);
+      setDefaultMapping(nextDefaultMapping);
+      setColumnMapping(nextDefaultMapping);
       setFileSummaries(data.files ?? []);
       setCheckedIndices(new Set(items.map((_, idx) => idx)));
       setPreviewQuery("");
@@ -136,9 +414,33 @@ export function ImportBatchPanel({
     }
   }
 
+  const mappedPreviewItems = useMemo(() => {
+    if (!previewItems) return null;
+    if (columnMapping.length === 0) return previewItems;
+    return previewItems.map((item) => ({
+      ...item,
+      fields: item.rawColumns
+        ? mapRawColumns(item.rawColumns, columnMapping)
+        : item.fields,
+    }));
+  }, [previewItems, columnMapping]);
+
+  const columnSamples = useMemo(() => {
+    if (!previewItems || sourceColumnLabels.length === 0) return [];
+    return sourceColumnLabels.map((_, colIdx) => {
+      const sample = previewItems
+        .slice(0, 20)
+        .map((it) => (it.rawColumns?.[colIdx] ?? "").trim())
+        .find((v) => v.length > 0);
+      return sample ?? "";
+    });
+  }, [previewItems, sourceColumnLabels]);
+
   async function handleConfirmImport() {
-    if (!previewItems || !deckId || !noteTypeId) return;
-    const selected = previewItems.filter((_, idx) => checkedIndices.has(idx));
+    if (!mappedPreviewItems || !deckId || !noteTypeId) return;
+    const selected = mappedPreviewItems
+      .filter((_, idx) => checkedIndices.has(idx))
+      .map((item) => ({ fields: item.fields, tags: item.tags }));
     if (selected.length === 0) return;
 
     setSaving(true);
@@ -160,6 +462,9 @@ export function ImportBatchPanel({
         `Berhasil menyimpan ${data.importedCount} kartu ke deck!`
       );
       setPreviewItems(null);
+      setSourceColumnLabels([]);
+      setDefaultMapping([]);
+      setColumnMapping([]);
       setFileSummaries([]);
       setFiles([]);
       setRawText("");
@@ -202,11 +507,11 @@ export function ImportBatchPanel({
       )}
 
       {/* Step 1: Target Deck, NoteType & Files/Text */}
-      {!previewItems ? (
+      {!mappedPreviewItems ? (
         <form onSubmit={handlePreview} className="space-y-3.5">
           <div className="grid sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-[11px] font-medium text-stone-500 mb-1">
+              <label className="block text-[11px] font-semibold uppercase tracking-wider text-[var(--muted)] mb-1.5">
                 Deck Tujuan
               </label>
               <DeckSelect
@@ -226,19 +531,51 @@ export function ImportBatchPanel({
             </div>
 
             <div>
-              <label className="block text-[11px] font-medium text-stone-500 mb-1">
-                Tipe Catatan Target
-              </label>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                <label className="block text-[11px] font-semibold uppercase tracking-wider text-[var(--muted)]">
+                  Tipe Catatan Target
+                </label>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={openEditNoteType}
+                    disabled={!selectedNt}
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-medium border transition-colors ${
+                      ntEditorMode === "edit"
+                        ? "bg-indigo-50 dark:bg-indigo-950/60 border-indigo-300 dark:border-indigo-700 text-indigo-700 dark:text-indigo-300"
+                        : "border-[var(--border)] text-[var(--muted)] hover:text-[var(--foreground)] hover:bg-[var(--surface-muted)]"
+                    }`}
+                  >
+                    <SlidersHorizontal className="w-3 h-3" />
+                    Atur Fields
+                  </button>
+                  <button
+                    type="button"
+                    onClick={openCreateNoteType}
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-medium border transition-colors ${
+                      ntEditorMode === "create"
+                        ? "bg-amber-50 dark:bg-amber-950/50 border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-200"
+                        : "border-[var(--border)] text-[var(--muted)] hover:text-[var(--foreground)] hover:bg-[var(--surface-muted)]"
+                    }`}
+                  >
+                    <Plus className="w-3 h-3" />
+                    Tipe Custom
+                  </button>
+                </div>
+              </div>
               <div className="flex flex-wrap gap-1.5">
-                {noteTypes.map((nt) => (
+                {localNoteTypes.map((nt) => (
                   <button
                     key={nt.id}
                     type="button"
-                    onClick={() => setNoteTypeId(nt.id)}
+                    onClick={() => {
+                      setNoteTypeId(nt.id);
+                      setNtEditorMode("none");
+                    }}
                     className={`px-3 py-1.5 rounded-xl text-xs font-medium border transition-colors ${
                       nt.id === noteTypeId
-                        ? "bg-amber-400 text-stone-950 border-amber-400 font-semibold"
-                        : "border-stone-200 dark:border-stone-700 text-stone-600 dark:text-stone-300 hover:bg-stone-50 dark:hover:bg-stone-800"
+                        ? "bg-[var(--accent)] text-[var(--accent-fg)] border-[var(--accent)] font-semibold"
+                        : "border-[var(--border)] text-[var(--muted)] hover:text-[var(--foreground)] hover:bg-[var(--surface-muted)]"
                     }`}
                   >
                     {nt.name}
@@ -248,18 +585,208 @@ export function ImportBatchPanel({
             </div>
           </div>
 
+          {/* Inline Custom NoteType / Field Editor */}
+          {ntEditorMode !== "none" && (
+            <div className="rounded-2xl bg-stone-50/90 dark:bg-[#18181B] border border-stone-200 dark:border-stone-800 p-4 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-xs font-semibold text-stone-900 dark:text-stone-100">
+                  {ntEditorMode === "create"
+                    ? "Buat Tipe Catatan Custom"
+                    : `Atur Fields & Depan/Belakang — ${selectedNt?.name ?? ""}`}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setNtEditorMode("none")}
+                  aria-label="Tutup editor field"
+                  className="p-1 rounded-lg text-stone-400 hover:text-stone-700 dark:hover:text-stone-200 hover:bg-stone-200/60 dark:hover:bg-zinc-800 transition-colors"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              {ntEditorMode === "create" && (
+                <div>
+                  <label className="block text-[11px] font-medium text-stone-500 dark:text-stone-400 mb-1">
+                    Nama Tipe Catatan
+                  </label>
+                  <input
+                    type="text"
+                    value={customTypeName}
+                    onChange={(e) => setCustomTypeName(e.target.value)}
+                    placeholder="misal: N3 Kanji-Arti, Kotoba 2 Kolom"
+                    className="w-full rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-zinc-900 px-3 py-1.5 text-xs text-stone-900 dark:text-stone-100 focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+                  />
+                </div>
+              )}
+
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-medium text-stone-500 dark:text-stone-400">
+                    Daftar Fields (minimal 2)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setDraftFields((prev) => [
+                        ...prev,
+                        {
+                          key: `field_${prev.length + 1}`,
+                          label: `Field ${prev.length + 1}`,
+                          type: "text",
+                          required: false,
+                        },
+                      ])
+                    }
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-600 dark:text-amber-400 hover:underline"
+                  >
+                    <Plus className="w-3 h-3" />
+                    Tambah Field
+                  </button>
+                </div>
+
+                <div className="grid sm:grid-cols-2 gap-2">
+                  {draftFields.map((f, idx) => (
+                    <div
+                      key={`${f.key}-${idx}`}
+                      className="flex items-center gap-1.5 rounded-xl bg-white dark:bg-zinc-900 border border-stone-200/80 dark:border-stone-800 px-2.5 py-1.5"
+                    >
+                      <span className="text-[10px] font-mono text-stone-400 w-4 shrink-0">
+                        {idx + 1}.
+                      </span>
+                      <input
+                        type="text"
+                        value={f.label}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setDraftFields((prev) =>
+                            prev.map((item, i) =>
+                              i === idx ? { ...item, label: val } : item
+                            )
+                          );
+                        }}
+                        placeholder={`Nama field ${idx + 1}`}
+                        className="min-w-0 flex-1 bg-transparent text-xs text-stone-900 dark:text-stone-100 focus:outline-none"
+                      />
+                      {draftFields.length > 2 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDraftFields((prev) =>
+                              prev.filter((_, i) => i !== idx)
+                            )
+                          }
+                          aria-label={`Hapus field ${f.label}`}
+                          className="p-1 text-stone-400 hover:text-rose-500 dark:hover:text-rose-400"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="grid sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-[11px] font-medium text-stone-500 dark:text-stone-400 mb-1">
+                    Field Depan (Pertanyaan)
+                  </label>
+                  <ModernSelect
+                    compact
+                    hideEmptyOption
+                    options={draftFields
+                      .filter((f) => f.label.trim())
+                      .map((f) => ({ value: f.key, label: f.label }))}
+                    value={draftFront}
+                    onChange={setDraftFront}
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-stone-500 dark:text-stone-400 mb-1">
+                    Field Belakang (Jawaban &amp; Pilihan Ganda)
+                  </label>
+                  <ModernSelect
+                    compact
+                    hideEmptyOption
+                    options={draftFields
+                      .filter((f) => f.label.trim())
+                      .map((f) => ({ value: f.key, label: f.label }))}
+                    value={draftBack}
+                    onChange={setDraftBack}
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                {ntEditorMode === "edit" && selectedNt?.isBuiltin ? (
+                  <button
+                    type="button"
+                    disabled={savingNt}
+                    onClick={() => void handleSaveNoteType(true)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-stone-200 dark:border-stone-700 text-[11px] text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-zinc-800 transition-colors"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    Reset Bawaan
+                  </button>
+                ) : (
+                  <span className="text-[11px] text-stone-400">
+                    Depan &amp; Belakang menentukan soal serta opsi Pilihan Ganda.
+                  </span>
+                )}
+
+                <div className="flex items-center gap-2 ml-auto">
+                  <button
+                    type="button"
+                    onClick={() => setNtEditorMode("none")}
+                    className="px-3 py-1.5 rounded-lg text-xs text-stone-500 hover:text-stone-800 dark:hover:text-stone-200"
+                  >
+                    Batal
+                  </button>
+                  {ntEditorMode === "create" ? (
+                    <button
+                      type="button"
+                      disabled={savingNt || !customTypeName.trim()}
+                      onClick={(e) => void handleCreateNoteType(e)}
+                      className="px-3.5 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-stone-950 text-xs font-semibold disabled:opacity-40 transition-colors"
+                    >
+                      {savingNt ? "Menyimpan..." : "Buat & Pilih"}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={savingNt}
+                      onClick={() => void handleSaveNoteType(false)}
+                      className="px-3.5 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-stone-950 text-xs font-semibold disabled:opacity-40 transition-colors"
+                    >
+                      {savingNt ? "Menyimpan..." : "Simpan Fields"}
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
           {fieldDefs.length > 0 && (
-            <div className="rounded-xl bg-stone-50 dark:bg-stone-900/60 px-3 py-2 text-[11px] text-stone-500 dark:text-stone-400">
-              <span className="font-semibold">Urutan kolom: </span>
-              {fieldDefs.map((f, i) => `${i + 1}. ${f.label}`).join(" → ")}
+            <div className="rounded-xl bg-[var(--surface-muted)]/70 border border-[var(--border)] px-3.5 py-2 text-[11px] text-[var(--muted)] flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <span className="font-semibold text-[var(--foreground)]">Urutan default: </span>
+                {fieldDefs.map((f, i) => `${i + 1}. ${f.label}`).join(" → ")}
+              </div>
+              <div className="text-[11px]">
+                <span className="font-medium text-[var(--foreground)]">Depan:</span>{" "}
+                {fieldDefs.find((f) => f.key === selectedNt?.frontField)?.label ?? selectedNt?.frontField}
+                {" · "}
+                <span className="font-medium text-[var(--foreground)]">Belakang:</span>{" "}
+                {fieldDefs.find((f) => f.key === selectedNt?.backField)?.label ?? selectedNt?.backField}
+              </div>
             </div>
           )}
 
           {/* Multi-file Batch Upload */}
           <div>
-            <label className="flex flex-col items-center justify-center gap-1.5 rounded-xl border-2 border-dashed border-stone-300 dark:border-stone-700 p-4 cursor-pointer hover:border-amber-400 transition-colors">
-              <Upload className="w-5 h-5 text-stone-400" />
-              <span className="text-xs font-medium text-stone-600 dark:text-stone-300 text-center">
+            <label className="flex flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-[var(--border)] bg-[var(--surface-muted)]/35 p-6 cursor-pointer hover:border-[var(--accent)] hover:bg-[var(--accent-soft)]/40 transition-colors">
+              <Upload className="w-5 h-5 text-[var(--accent)]" />
+              <span className="text-xs font-medium text-[var(--foreground)] text-center">
                 Pilih 1 atau banyak file sekaligus (Batch: .apkg, .txt Anki, .csv, .tsv)
               </span>
               <input
@@ -288,7 +815,7 @@ export function ImportBatchPanel({
                       onClick={() =>
                         setFiles((prev) => prev.filter((_, i) => i !== idx))
                       }
-                      className="text-stone-400 hover:text-rose-500"
+                      className="text-stone-400 hover:text-rose-500 dark:hover:text-rose-400"
                     >
                       <Trash2 className="w-3 h-3" />
                     </button>
@@ -305,16 +832,16 @@ export function ImportBatchPanel({
             onChange={(e) => setRawText(e.target.value)}
             disabled={files.length > 0}
             placeholder={`Atau tempel batch teks CSV/TSV/Anki di sini:\n適性\tてきせい\tBakat alami\t彼[かれ]は適性[てきせい]がある。`}
-            className="w-full rounded-xl border border-stone-200 dark:border-stone-700 bg-transparent px-3 py-2 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-amber-400 disabled:opacity-50"
+            className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface-muted)]/40 px-3.5 py-2.5 text-xs font-mono text-[var(--foreground)] placeholder:text-[var(--muted)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)] disabled:opacity-50"
           />
 
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <label className="flex items-center gap-2 text-xs text-stone-600 dark:text-stone-300 cursor-pointer">
+            <label className="flex items-center gap-2 text-xs text-[var(--muted)] cursor-pointer">
               <input
                 type="checkbox"
                 checked={hasHeader}
                 onChange={(e) => setHasHeader(e.target.checked)}
-                className="rounded border-stone-300 text-amber-500"
+                className="rounded border-[var(--border)] accent-[var(--accent)]"
               />
               Lewati baris pertama (header)
             </label>
@@ -324,7 +851,7 @@ export function ImportBatchPanel({
                 <button
                   type="button"
                   onClick={onClose}
-                  className="px-3.5 py-2 rounded-xl text-xs text-stone-500 hover:bg-stone-100 dark:hover:bg-stone-800"
+                  className="px-3.5 py-2 rounded-xl text-xs text-[var(--muted)] hover:text-[var(--foreground)] hover:bg-[var(--surface-muted)] transition-colors"
                 >
                   Tutup
                 </button>
@@ -334,7 +861,7 @@ export function ImportBatchPanel({
                 disabled={
                   previewLoading || (files.length === 0 && !rawText.trim())
                 }
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-stone-950 text-xs font-semibold disabled:opacity-40 transition-colors"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-xs font-semibold disabled:opacity-40 transition-colors shadow-xs"
               >
                 <Eye className="w-3.5 h-3.5" />
                 {previewLoading ? "Memproses..." : "Preview Data"}
@@ -346,16 +873,21 @@ export function ImportBatchPanel({
         /* Step 2: Detailed Preview Table Before Saving */
         (() => {
           const PAGE_SIZE = 100;
+          const mappedKeys = new Set(columnMapping.filter(Boolean));
           const visibleColumns = fieldDefs.filter(
             (def) =>
               def.required ||
               def.key === selectedNt?.frontField ||
               def.key === selectedNt?.backField ||
-              previewItems.some((it) => Boolean(it.fields[def.key]?.trim()))
+              mappedKeys.has(def.key) ||
+              mappedPreviewItems.some((it) => Boolean(it.fields[def.key]?.trim()))
           );
           const showSourceCol = fileSummaries.length > 1;
           const q = previewQuery.trim().toLowerCase();
-          const indexedItems = previewItems.map((item, idx) => ({ item, idx }));
+          const indexedItems = mappedPreviewItems.map((item, idx) => ({
+            item,
+            idx,
+          }));
           const filteredItems = q
             ? indexedItems.filter(({ item }) =>
                 Object.values(item.fields)
@@ -377,6 +909,28 @@ export function ImportBatchPanel({
           const targetDeckName =
             localDecks.find((d) => d.id === deckId)?.name ?? "Deck";
 
+          const frontKey = selectedNt?.frontField ?? "";
+          const backKey = selectedNt?.backField ?? "";
+          const frontLabel =
+            fieldDefs.find((f) => f.key === frontKey)?.label ?? frontKey;
+          const backLabel =
+            fieldDefs.find((f) => f.key === backKey)?.label ?? backKey;
+          const hasAnyFront =
+            !frontKey ||
+            mappedPreviewItems.some((it) => Boolean(it.fields[frontKey]?.trim()));
+          const hasAnyBack =
+            !backKey ||
+            mappedPreviewItems.some((it) => Boolean(it.fields[backKey]?.trim()));
+          const fieldSelectOptions = fieldDefs.map((f) => ({
+            value: f.key,
+            label:
+              f.key === frontKey
+                ? `${f.label} (Depan)`
+                : f.key === backKey
+                  ? `${f.label} (Belakang)`
+                  : f.label,
+          }));
+
           return (
             <div className="space-y-3">
               {/* Detailed Summary Bar */}
@@ -386,7 +940,7 @@ export function ImportBatchPanel({
                     Total Kata / Kartu
                   </div>
                   <div className="text-base font-bold tabular-nums text-stone-900 dark:text-stone-50">
-                    {previewItems.length.toLocaleString("id-ID")}
+                    {mappedPreviewItems.length.toLocaleString("id-ID")}
                   </div>
                 </div>
                 <div className="rounded-xl bg-stone-50 dark:bg-zinc-900/70 border border-stone-200/80 dark:border-stone-800 px-3 py-2">
@@ -414,6 +968,165 @@ export function ImportBatchPanel({
                   </div>
                 </div>
               </div>
+
+              {/* Customizable Column Mapping */}
+              {sourceColumnLabels.length > 0 && (
+                <div className="rounded-2xl bg-stone-50/80 dark:bg-zinc-900/60 border border-stone-200/80 dark:border-stone-800 p-3.5 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Columns3 className="w-4 h-4 text-[var(--accent)] shrink-0" />
+                      <div>
+                        <div className="text-xs font-semibold text-stone-900 dark:text-stone-100">
+                          Pemetaan Kolom ke Field
+                        </div>
+                        <div className="text-[11px] text-stone-500 dark:text-stone-400">
+                          Sesuaikan kolom mana yang masuk ke setiap field (atau lewati).
+                        </div>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => setColumnMapping(defaultMapping)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-stone-200 dark:border-stone-700 text-[11px] font-medium text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-zinc-800 transition-colors"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      Reset Default
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                    {sourceColumnLabels.map((colLabel, colIdx) => {
+                      const sample = columnSamples[colIdx] ?? "";
+                      return (
+                        <div
+                          key={`${colLabel}-${colIdx}`}
+                          className="rounded-xl bg-white dark:bg-[#18181B] border border-stone-200/80 dark:border-stone-800 p-2.5 space-y-1.5"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-semibold text-stone-800 dark:text-stone-200 truncate">
+                              {colLabel}
+                            </span>
+                            <span className="text-[10px] font-mono text-stone-400 shrink-0">
+                              #{colIdx + 1}
+                            </span>
+                          </div>
+                          {sample && (
+                            <div
+                              title={sample}
+                              className="text-[11px] text-stone-500 dark:text-stone-400 truncate"
+                            >
+                              Contoh: {sample}
+                            </div>
+                          )}
+                          <ModernSelect
+                            compact
+                            emptyLabel="Lewati (Jangan impor)"
+                            placeholder="Pilih field..."
+                            options={fieldSelectOptions}
+                            value={columnMapping[colIdx] ?? ""}
+                            onChange={(nextFieldKey) => {
+                              setColumnMapping((prev) => {
+                                const next = [...prev];
+                                while (next.length <= colIdx) next.push("");
+                                next[colIdx] = nextFieldKey;
+                                return next;
+                              });
+                            }}
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* Quick Front/Back & Add Custom Field right inside Preview */}
+                  {selectedNt && (
+                    <div className="pt-2 border-t border-stone-200/70 dark:border-stone-800 grid grid-cols-1 sm:grid-cols-3 gap-2.5 items-end">
+                      <div>
+                        <label className="block text-[10px] font-semibold uppercase tracking-wider text-stone-500 dark:text-stone-400 mb-1">
+                          Kartu Depan (Front)
+                        </label>
+                        <ModernSelect
+                          compact
+                          hideEmptyOption
+                          options={fieldDefs.map((f) => ({
+                            value: f.key,
+                            label: f.label,
+                          }))}
+                          value={frontKey}
+                          onChange={(nextFront) =>
+                            void handleQuickUpdateFrontBack(nextFront, backKey)
+                          }
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-semibold uppercase tracking-wider text-stone-500 dark:text-stone-400 mb-1">
+                          Kartu Belakang (Pilihan Ganda)
+                        </label>
+                        <ModernSelect
+                          compact
+                          hideEmptyOption
+                          options={fieldDefs.map((f) => ({
+                            value: f.key,
+                            label: f.label,
+                          }))}
+                          value={backKey}
+                          onChange={(nextBack) =>
+                            void handleQuickUpdateFrontBack(frontKey, nextBack)
+                          }
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-semibold uppercase tracking-wider text-stone-500 dark:text-stone-400 mb-1">
+                          Tambah Field Custom
+                        </label>
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="text"
+                            value={quickFieldLabel}
+                            onChange={(e) => setQuickFieldLabel(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") {
+                                e.preventDefault();
+                                void handleQuickAddField();
+                              }
+                            }}
+                            placeholder="Nama field baru..."
+                            className="min-w-0 flex-1 rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#18181B] px-2.5 py-1.5 text-xs text-stone-900 dark:text-stone-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                          />
+                          <button
+                            type="button"
+                            disabled={savingNt || !quickFieldLabel.trim()}
+                            onClick={() => void handleQuickAddField()}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900 text-xs font-semibold disabled:opacity-40 hover:opacity-90 transition-opacity shrink-0"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                            Tambah
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {(!hasAnyFront || !hasAnyBack) && (
+                    <div className="flex items-start gap-2 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900/70 px-3 py-2 text-[11px] text-amber-800 dark:text-amber-200">
+                      <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+                      <div className="space-y-0.5">
+                        {!hasAnyFront && (
+                          <div>
+                            Field depan (<strong>{frontLabel}</strong>) belum dipetakan atau kosong.
+                          </div>
+                        )}
+                        {!hasAnyBack && (
+                          <div>
+                            Field belakang / arti (<strong>{backLabel}</strong>) belum dipetakan atau kosong — mode Pilihan Ganda di Uji Sistem membutuhkan field ini.
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* File Badges + Search + Select All */}
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
@@ -448,7 +1161,7 @@ export function ImportBatchPanel({
                       setCheckedIndices(
                         allChecked
                           ? new Set()
-                          : new Set(previewItems.map((_, idx) => idx))
+                          : new Set(mappedPreviewItems.map((_, idx) => idx))
                       )
                     }
                     className="shrink-0 text-xs font-semibold text-amber-600 dark:text-amber-400 hover:underline"
@@ -470,7 +1183,7 @@ export function ImportBatchPanel({
                             setCheckedIndices(
                               allChecked
                                 ? new Set()
-                                : new Set(previewItems.map((_, idx) => idx))
+                                : new Set(mappedPreviewItems.map((_, idx) => idx))
                             )
                           }
                           title={allChecked ? "Batal semua" : "Pilih semua"}

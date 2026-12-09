@@ -86,6 +86,21 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: true, count: noteIds.length });
     }
 
+    if (action === "star" || action === "unstar") {
+      const starredVal = action === "star";
+      try {
+        await prisma.note.updateMany({
+          where: { id: { in: noteIds } },
+          data: { starred: starredVal },
+        });
+      } catch {
+        for (const nid of noteIds) {
+          await prisma.$executeRaw`UPDATE "Note" SET "starred" = ${starredVal ? 1 : 0} WHERE "id" = ${nid}`;
+        }
+      }
+      return NextResponse.json({ ok: true, count: noteIds.length });
+    }
+
     if (action === "delete") {
       await prisma.note.deleteMany({
         where: { id: { in: noteIds } },

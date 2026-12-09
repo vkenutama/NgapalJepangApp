@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { CheckCircle2, Cloud, Download, Eye, EyeOff, FileText, Flower2, Moon, Package, Palette, Sliders, Snowflake, Sun } from "lucide-react";
+import { CheckCircle2, Cloud, Download, Eye, EyeOff, FileText, Flower2, Moon, Package, Palette, Settings as SettingsIcon, Sliders, Snowflake, Sun } from "lucide-react";
 import { DeckSelect, type DeckSelectItem } from "@/components/DeckSelect";
 import { useFurigana, type FuriganaMode } from "@/components/FuriganaProvider";
 import { ACCENT_PRESETS, useTheme, type SeasonalTheme } from "@/components/ThemeProvider";
@@ -126,40 +126,38 @@ export default function SettingsPage() {
 
   return (
     <div className="max-w-2xl mx-auto space-y-5">
-      <div>
-        <h1 className="text-xl sm:text-2xl font-bold tracking-tight">
+      <div className="flex items-center gap-2">
+        <SettingsIcon className="w-5 h-5 text-[var(--accent)]" />
+        <h1 className="text-xl sm:text-2xl font-bold font-editorial tracking-tight text-[var(--foreground)]">
           Pengaturan
         </h1>
-        <p className="text-sm text-stone-500 dark:text-stone-400">
-          Atur tampilan tema, algoritma FSRS, tampilan furigana, dan backup data.
-        </p>
       </div>
 
       {/* Appearance & Seasonal Theme */}
-      <div className="rounded-2xl bg-white dark:bg-[#18181B] border border-stone-200 dark:border-stone-800 p-5 space-y-5 shadow-xs">
-        <div className="flex items-center gap-2 text-sm font-semibold">
-          <Palette className="w-4 h-4 text-indigo-500" />
+      <div className="rounded-2xl bg-[var(--surface)] border border-[var(--border)] p-5 sm:p-6 space-y-5 shadow-xs">
+        <div className="flex items-center gap-2 text-sm font-semibold text-[var(--foreground)]">
+          <Palette className="w-4 h-4 text-[var(--accent)]" />
           Tampilan &amp; Tema Musiman
         </div>
 
         {/* Light / Dark Mode */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <div className="text-xs font-semibold text-stone-800 dark:text-stone-100">
+            <div className="text-xs font-semibold text-[var(--foreground)]">
               Mode Warna
             </div>
-            <div className="text-[11px] text-stone-500 dark:text-stone-400">
+            <div className="text-[11px] text-[var(--muted)]">
               Pilih tampilan terang atau gelap sesuai kenyamanan mata.
             </div>
           </div>
-          <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-stone-100 dark:bg-stone-900 border border-stone-200 dark:border-stone-800 text-xs">
+          <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[var(--surface-muted)] border border-[var(--border)] text-xs">
             <button
               type="button"
               onClick={() => setTheme("light")}
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-semibold transition-colors ${
                 theme === "light"
-                  ? "bg-white dark:bg-[#18181B] text-stone-900 shadow-xs"
-                  : "text-stone-500 hover:text-stone-900 dark:text-stone-400 dark:hover:text-stone-100"
+                  ? "bg-[var(--surface)] text-[var(--foreground)] shadow-xs"
+                  : "text-[var(--muted)] hover:text-[var(--foreground)]"
               }`}
             >
               <Sun className="w-3.5 h-3.5 text-amber-500" />
@@ -170,11 +168,11 @@ export default function SettingsPage() {
               onClick={() => setTheme("dark")}
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-semibold transition-colors ${
                 theme === "dark"
-                  ? "bg-white dark:bg-[#18181B] text-stone-900 dark:text-stone-100 shadow-xs"
-                  : "text-stone-500 hover:text-stone-900 dark:text-stone-400 dark:hover:text-stone-100"
+                  ? "bg-[var(--surface)] text-[var(--foreground)] shadow-xs"
+                  : "text-[var(--muted)] hover:text-[var(--foreground)]"
               }`}
             >
-              <Moon className="w-3.5 h-3.5 text-indigo-400" />
+              <Moon className="w-3.5 h-3.5 text-[var(--accent)]" />
               Gelap
             </button>
           </div>
@@ -284,8 +282,8 @@ export default function SettingsPage() {
                   onClick={() => setSeasonalTheme(opt.id)}
                   className={`text-left rounded-xl border p-3 transition-colors ${
                     active
-                      ? "border-indigo-500 bg-indigo-50/70 dark:bg-indigo-950/40"
-                      : "border-stone-200 dark:border-stone-700 hover:bg-stone-50 dark:hover:bg-stone-800/50"
+                      ? "border-[var(--accent)] bg-[var(--accent-soft)]"
+                      : "border-[var(--border)] hover:bg-[var(--surface-muted)]/70"
                   }`}
                 >
                   <div className="flex items-center justify-between gap-1.5">
@@ -318,17 +316,17 @@ export default function SettingsPage() {
 
       <form
         onSubmit={handleSave}
-        className="rounded-2xl bg-white dark:bg-[#161922] border border-stone-200/80 dark:border-stone-800 p-5 space-y-5 shadow-xs"
+        className="rounded-2xl bg-[var(--surface)] border border-[var(--border)] p-5 sm:p-6 space-y-5 shadow-xs"
       >
-        <div className="flex items-center gap-2 text-sm font-semibold">
-          <Sliders className="w-4 h-4 text-indigo-500" />
+        <div className="flex items-center gap-2 text-sm font-semibold text-[var(--foreground)]">
+          <Sliders className="w-4 h-4 text-[var(--accent)]" />
           Parameter FSRS
         </div>
 
         <div>
-          <div className="flex items-center justify-between text-xs font-medium mb-1">
-            <span>Target Retensi (Desired Retention)</span>
-            <span className="text-indigo-600 dark:text-indigo-400 font-bold text-sm">
+          <div className="flex items-center justify-between text-xs font-medium mb-1.5">
+            <span className="text-[var(--foreground)]">Target Retensi (Desired Retention)</span>
+            <span className="text-[var(--accent)] font-bold text-sm tabular-nums">
               {Math.round(requestRetention * 100)}%
             </span>
           </div>
@@ -339,7 +337,7 @@ export default function SettingsPage() {
             step={0.01}
             value={requestRetention}
             onChange={(e) => setRequestRetention(Number(e.target.value))}
-            className="w-full accent-indigo-600"
+            className="w-full accent-[var(--accent)]"
           />
           <div className="flex flex-wrap gap-2 mt-2">
             {[
@@ -351,24 +349,24 @@ export default function SettingsPage() {
                 key={preset.val}
                 type="button"
                 onClick={() => setRequestRetention(preset.val)}
-                className={`px-2.5 py-1 rounded-lg text-xs border ${
+                className={`px-2.5 py-1 rounded-lg text-xs border transition-colors ${
                   Math.abs(requestRetention - preset.val) < 0.005
-                    ? "bg-indigo-600 text-white border-indigo-600"
-                    : "border-stone-200 dark:border-stone-700 text-stone-600 dark:text-stone-300"
+                    ? "bg-[var(--accent)] text-[var(--accent-fg)] border-[var(--accent)] font-semibold"
+                    : "border-[var(--border)] text-[var(--muted)] hover:text-[var(--foreground)] hover:bg-[var(--surface-muted)]"
                 }`}
               >
                 {preset.label}
               </button>
             ))}
           </div>
-          <p className="text-[11px] text-stone-500 mt-1.5">
+          <p className="text-[11px] text-[var(--muted)] mt-1.5">
             Semakin tinggi target retensi (mis. 94%–95%), interval FSRS menjadi lebih pendek sehingga kartu lebih sering muncul untuk direview.
           </p>
         </div>
 
         <div className="grid sm:grid-cols-3 gap-3">
           <div>
-            <label className="block text-xs font-medium text-stone-500 mb-1">
+            <label className="block text-xs font-medium text-[var(--muted)] mb-1">
               Kartu Baru / Hari
             </label>
             <input
@@ -377,11 +375,11 @@ export default function SettingsPage() {
               max={500}
               value={dailyNewLimit}
               onChange={(e) => setDailyNewLimit(Number(e.target.value))}
-              className="w-full rounded-xl border border-stone-200 dark:border-stone-700 bg-transparent px-3 py-2 text-sm"
+              className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface-muted)]/55 px-3 py-2 text-sm text-[var(--foreground)] tabular-nums focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
             />
           </div>
           <div>
-            <label className="block text-xs font-medium text-stone-500 mb-1">
+            <label className="block text-xs font-medium text-[var(--muted)] mb-1">
               Batas Review / Hari
             </label>
             <input
@@ -390,11 +388,11 @@ export default function SettingsPage() {
               max={2000}
               value={dailyReviewLimit}
               onChange={(e) => setDailyReviewLimit(Number(e.target.value))}
-              className="w-full rounded-xl border border-stone-200 dark:border-stone-700 bg-transparent px-3 py-2 text-sm"
+              className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface-muted)]/55 px-3 py-2 text-sm text-[var(--foreground)] tabular-nums focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
             />
           </div>
           <div>
-            <label className="block text-xs font-medium text-stone-500 mb-1">
+            <label className="block text-xs font-medium text-[var(--muted)] mb-1">
               Interval Maks (Hari)
             </label>
             <input
@@ -403,25 +401,25 @@ export default function SettingsPage() {
               max={3650}
               value={maximumInterval}
               onChange={(e) => setMaximumInterval(Number(e.target.value))}
-              className="w-full rounded-xl border border-stone-200 dark:border-stone-700 bg-transparent px-3 py-2 text-sm"
+              className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface-muted)]/55 px-3 py-2 text-sm text-[var(--foreground)] tabular-nums focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
             />
           </div>
         </div>
 
-        <label className="flex items-center gap-2 text-xs text-stone-600 dark:text-stone-300 cursor-pointer">
+        <label className="flex items-center gap-2 text-xs text-[var(--muted)] hover:text-[var(--foreground)] cursor-pointer transition-colors">
           <input
             type="checkbox"
             checked={enableFuzz}
             onChange={(e) => setEnableFuzz(e.target.checked)}
-            className="rounded border-stone-300 text-indigo-600"
+            className="rounded border-[var(--border)] accent-[var(--accent)]"
           />
           Aktifkan Fuzzing (sedikit acak jadwal agar review tidak menumpuk di satu hari)
         </label>
 
         {/* Furigana Display Mode */}
-        <div className="pt-4 border-t border-stone-100 dark:border-stone-800 space-y-2.5">
-          <div className="flex items-center gap-2 text-sm font-semibold">
-            <Eye className="w-4 h-4 text-indigo-500" />
+        <div className="pt-4 border-t border-[var(--border)] space-y-2.5">
+          <div className="flex items-center gap-2 text-sm font-semibold text-[var(--foreground)]">
+            <Eye className="w-4 h-4 text-[var(--accent)]" />
             Tampilan Furigana
           </div>
           <div className="grid sm:grid-cols-3 gap-2">
@@ -450,12 +448,12 @@ export default function SettingsPage() {
                 onClick={() => setFuriganaMode(opt.id)}
                 className={`text-left rounded-xl border p-3 transition-colors ${
                   furiganaMode === opt.id
-                    ? "border-indigo-500 bg-indigo-50/70 dark:bg-indigo-950/40"
-                    : "border-stone-200 dark:border-stone-700 hover:bg-stone-50 dark:hover:bg-stone-800/50"
+                    ? "border-[var(--accent)] bg-[var(--accent-soft)]"
+                    : "border-[var(--border)] hover:bg-[var(--surface-muted)]/70"
                 }`}
               >
-                <div className="text-xs font-semibold">{opt.title}</div>
-                <div className="text-[11px] text-stone-500 dark:text-stone-400 mt-0.5">
+                <div className="text-xs font-semibold text-[var(--foreground)]">{opt.title}</div>
+                <div className="text-[11px] text-[var(--muted)] mt-0.5">
                   {opt.desc}
                 </div>
               </button>
@@ -466,25 +464,25 @@ export default function SettingsPage() {
         <button
           type="submit"
           disabled={saving}
-          className="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold disabled:opacity-50"
+          className="w-full py-2.5 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-sm font-semibold disabled:opacity-50 transition-colors shadow-xs"
         >
           {saving ? "Menyimpan..." : "Simpan Pengaturan"}
         </button>
       </form>
 
       {/* Backup & Export ke Anki Card */}
-      <div className="rounded-2xl bg-white dark:bg-[#161922] border border-stone-200/80 dark:border-stone-800 p-5 space-y-4 shadow-xs">
-        <div className="flex items-center gap-2 text-sm font-semibold">
-          <Download className="w-4 h-4 text-amber-500" />
+      <div className="rounded-2xl bg-[var(--surface)] border border-[var(--border)] p-5 sm:p-6 space-y-4 shadow-xs">
+        <div className="flex items-center gap-2 text-sm font-semibold text-[var(--foreground)]">
+          <Download className="w-4 h-4 text-[var(--accent)]" />
           Backup &amp; Export ke Anki
         </div>
-        <p className="text-xs text-stone-500 dark:text-stone-400 leading-relaxed">
+        <p className="text-xs text-[var(--muted)] leading-relaxed">
           Ekspor seluruh koleksi atau deck tertentu ke format <code>.apkg</code> (mempertahankan struktur deck/subdeck, field, tag, furigana, dan progres dasar) atau <code>.txt</code> (tab-separated Anki).
         </p>
 
         <div className="space-y-3">
           <div>
-            <label className="block text-xs font-medium text-stone-500 mb-1">
+            <label className="block text-xs font-medium text-[var(--muted)] mb-1">
               Pilih Deck untuk Diexport
             </label>
             <DeckSelect
@@ -497,12 +495,12 @@ export default function SettingsPage() {
           </div>
 
           {exportDeckId && (
-            <label className="flex items-center gap-2 text-xs text-stone-600 dark:text-stone-300 cursor-pointer">
+            <label className="flex items-center gap-2 text-xs text-[var(--muted)] hover:text-[var(--foreground)] cursor-pointer transition-colors">
               <input
                 type="checkbox"
                 checked={includeSubdecks}
                 onChange={(e) => setIncludeSubdecks(e.target.checked)}
-                className="rounded border-stone-300 text-amber-500 focus:ring-amber-400"
+                className="rounded border-[var(--border)] accent-[var(--accent)]"
               />
               Sertakan semua subdeck di bawah deck ini
             </label>
@@ -520,7 +518,7 @@ export default function SettingsPage() {
             type="button"
             disabled={exportingFormat !== null}
             onClick={() => handleExport("apkg")}
-            className="inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-amber-400 hover:bg-amber-300 text-stone-950 text-xs font-semibold transition-colors disabled:opacity-50"
+            className="inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-xs font-semibold transition-colors disabled:opacity-50 shadow-xs"
           >
             <Package className="w-4 h-4" />
             {exportingFormat === "apkg"
@@ -531,9 +529,9 @@ export default function SettingsPage() {
             type="button"
             disabled={exportingFormat !== null}
             onClick={() => handleExport("txt")}
-            className="inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl border border-stone-200 dark:border-stone-700 hover:bg-stone-50 dark:hover:bg-stone-800/70 text-stone-700 dark:text-stone-200 text-xs font-semibold transition-colors disabled:opacity-50"
+            className="inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl border border-[var(--border)] bg-[var(--surface-muted)]/40 hover:bg-[var(--surface-muted)] text-[var(--foreground)] text-xs font-semibold transition-colors disabled:opacity-50"
           >
-            <FileText className="w-4 h-4 text-stone-500" />
+            <FileText className="w-4 h-4 text-[var(--muted)]" />
             {exportingFormat === "txt"
               ? "Menyiapkan .txt..."
               : "Export .txt (Anki Text)"}
@@ -542,9 +540,9 @@ export default function SettingsPage() {
       </div>
 
       {/* Sync Info Card */}
-      <div className="rounded-2xl bg-stone-100/80 dark:bg-stone-900/60 border border-stone-200 dark:border-stone-800 p-5 space-y-2">
-        <div className="flex items-center gap-2 text-sm font-semibold">
-          <Cloud className="w-4 h-4 text-indigo-500" />
+      <div className="rounded-2xl bg-[var(--surface)] border border-[var(--border)] p-5 sm:p-6 space-y-2">
+        <div className="flex items-center gap-2 text-sm font-semibold text-[var(--foreground)]">
+          <Cloud className="w-4 h-4 text-[var(--accent)]" />
           Sinkronisasi HP ↔ PC
         </div>
         <p className="text-xs text-stone-600 dark:text-stone-400 leading-relaxed">

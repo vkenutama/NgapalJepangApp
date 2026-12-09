@@ -103,7 +103,7 @@ export function QuickImmersionModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full sm:max-w-2xl max-h-[90vh] overflow-y-auto rounded-t-3xl sm:rounded-2xl bg-white dark:bg-[#161922] border border-stone-200 dark:border-stone-800 shadow-2xl p-5 space-y-4"
+        className="w-full sm:max-w-2xl max-h-[90vh] overflow-y-auto rounded-t-3xl sm:rounded-2xl bg-white dark:bg-[#18181B] border border-stone-200 dark:border-stone-800 shadow-2xl p-5 space-y-4"
       >
         <div className="flex items-center justify-between gap-3 pb-2 border-b border-stone-100 dark:border-stone-800">
           <div className="flex items-center gap-2">
@@ -311,14 +311,14 @@ export function QuickImmersionModal({
                       )
                     }
                     placeholder={`Pertanyaan ${idx + 1}...`}
-                    className="flex-1 rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#161922] px-2.5 py-1.5 text-xs"
+                    className="flex-1 rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#18181B] px-2.5 py-1.5 text-xs"
                   />
                   <button
                     type="button"
                     onClick={() =>
                       setQuizItems((prev) => prev.filter((_, i) => i !== idx))
                     }
-                    className="p-1 text-stone-400 hover:text-rose-500"
+                    className="p-1 text-stone-400 hover:text-rose-500 dark:hover:text-rose-400"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
@@ -334,7 +334,7 @@ export function QuickImmersionModal({
                     )
                   }
                   placeholder="Kunci jawaban / penjelasan..."
-                  className="w-full rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#161922] px-2.5 py-1.5 text-xs"
+                  className="w-full rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#18181B] px-2.5 py-1.5 text-xs"
                 />
               </div>
             ))}

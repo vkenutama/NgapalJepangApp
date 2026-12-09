@@ -33,12 +33,21 @@ export async function GET() {
     const todayStart = new Date();
     todayStart.setHours(0, 0, 0, 0);
 
-    const todayReviews = await prisma.reviewLog.count({
+    const todayLogs = await prisma.reviewLog.findMany({
       where: {
         reviewedAt: { gte: todayStart },
         fsrsApplied: true,
       },
+      select: {
+        card: { select: { deckId: true } },
+      },
     });
+    const todayReviews = todayLogs.length;
+    const reviewedTodayByDeck = new Map<string, number>();
+    for (const log of todayLogs) {
+      const dId = log.card.deckId;
+      reviewedTodayByDeck.set(dId, (reviewedTodayByDeck.get(dId) ?? 0) + 1);
+    }
 
     const recentLogs = await prisma.reviewLog.findMany({
       orderBy: { reviewedAt: "desc" },
@@ -87,18 +96,34 @@ export async function GET() {
       return Array.from(visited);
     }
 
+    const pinnedMap = new Map<string, boolean>();
+    const dailyLimitMap = new Map<string, number | null>();
+    if (decks.length > 0 && (decks[0] as { pinned?: boolean }).pinned === undefined) {
+      const rows = await prisma.$queryRaw<{ id: string; pinned: number | boolean }[]>`SELECT "id", "pinned" FROM "Deck"`;
+      for (const r of rows) pinnedMap.set(r.id, Boolean(r.pinned));
+    }
+    if (
+      decks.length > 0 &&
+      (decks[0] as { dailyReviewLimit?: number | null }).dailyReviewLimit === undefined
+    ) {
+      const rows = await prisma.$queryRaw<{ id: string; dailyReviewLimit: number | null }[]>`SELECT "id", "dailyReviewLimit" FROM "Deck"`;
+      for (const r of rows) dailyLimitMap.set(r.id, r.dailyReviewLimit ?? null);
+    }
+
+    const learnAheadCutoff = new Date(now.getTime() + 30 * 60 * 1000);
+
     const result = decks.map((deck) => {
       const subtreeIds = getDescendantIds(deck.id);
       const directChildren = childrenByParent.get(deck.id) ?? [];
 
       let noteCount = 0;
       let cardCount = 0;
-      let newCount = 0;
-      let dueCount = 0;
-      let reviewDueCount = 0;
-      let learningCount = 0;
+      let rawNewCount = 0;
+      let rawReviewDueCount = 0;
+      let rawLearningCount = 0;
       let studiedCount = 0;
       let masteredCount = 0;
+      let reviewedTodayInSubtree = 0;
       let latestUpdatedAt = deck.updatedAt;
 
       for (const id of subtreeIds) {
@@ -107,14 +132,40 @@ export async function GET() {
         if (d.updatedAt > latestUpdatedAt) latestUpdatedAt = d.updatedAt;
         noteCount += d._count.notes;
         cardCount += d.cards.length;
+        reviewedTodayInSubtree += reviewedTodayByDeck.get(id) ?? 0;
         for (const c of d.cards) {
-          if (c.state === 0) newCount++;
-          else if (c.due <= now) dueCount++;
-          if (c.state === 2 && c.due <= now) reviewDueCount++;
-          if (c.state === 1 || c.state === 3) learningCount++;
+          if (c.state === 0) rawNewCount++;
+          else if ((c.state === 1 || c.state === 3) && c.due <= learnAheadCutoff) {
+            rawLearningCount++;
+          } else if (c.state === 2 && c.due <= now) {
+            rawReviewDueCount++;
+          }
           if (c.reps > 0) studiedCount++;
           if (c.state === 2 && c.scheduledDays >= 7) masteredCount++;
         }
+      }
+
+      const deckDailyLimit =
+        (deck as { dailyReviewLimit?: number | null }).dailyReviewLimit !== undefined
+          ? (deck as { dailyReviewLimit?: number | null }).dailyReviewLimit ?? null
+          : dailyLimitMap.get(deck.id) ?? null;
+
+      let learningCount = rawLearningCount;
+      let reviewDueCount = rawReviewDueCount;
+      let dueCount = rawLearningCount + rawReviewDueCount;
+      let newCount = rawNewCount;
+
+      if (deckDailyLimit != null) {
+        const remainingToday = Math.max(
+          0,
+          deckDailyLimit - reviewedTodayInSubtree
+        );
+        learningCount = Math.min(rawLearningCount, remainingToday);
+        const remainingAfterLearning = Math.max(0, remainingToday - learningCount);
+        reviewDueCount = Math.min(rawReviewDueCount, remainingAfterLearning);
+        dueCount = learningCount + reviewDueCount;
+        const remainingAfterDue = Math.max(0, remainingToday - dueCount);
+        newCount = Math.min(rawNewCount, remainingAfterDue);
       }
 
       return {
@@ -123,6 +174,10 @@ export async function GET() {
         description: deck.description,
         category: deck.category,
         parentId: deck.parentId,
+        pinned:
+          (deck as { pinned?: boolean }).pinned ??
+          pinnedMap.get(deck.id) ??
+          false,
         subdeckCount: directChildren.length,
         noteCount,
         cardCount,

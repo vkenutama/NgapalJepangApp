@@ -16,6 +16,7 @@ import {
   Layers,
   MoreVertical,
   Package,
+  Pin,
   Play,
   Plus,
   ScrollText,
@@ -31,6 +32,7 @@ import {
   StudyPickerModal,
   type StudyPickerDeck,
 } from "@/components/StudyPickerModal";
+import { StudyModeWheelModal } from "@/components/StudyModeWheelModal";
 
 interface DeckSummary {
   id: string;
@@ -38,6 +40,7 @@ interface DeckSummary {
   description: string | null;
   category: string;
   parentId: string | null;
+  pinned?: boolean;
   subdeckCount: number;
   noteCount: number;
   cardCount: number;
@@ -72,6 +75,7 @@ export default function DashboardPage() {
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
   const [pickerDeck, setPickerDeck] = useState<DeckSummary | null>(null);
+  const [modeWheelDeck, setModeWheelDeck] = useState<DeckSummary | null>(null);
 
   const [showCreate, setShowCreate] = useState(false);
   const [newName, setNewName] = useState("");
@@ -152,15 +156,47 @@ export default function DashboardPage() {
     return decks.filter((d) => d.name.toLowerCase().includes(q));
   }, [decks, rootDecks, searchQuery]);
 
+  const pinnedDecks = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return decks.filter(
+      (d) =>
+        Boolean(d.pinned) &&
+        (!q ||
+          d.name.toLowerCase().includes(q) ||
+          (d.description ?? "").toLowerCase().includes(q))
+    );
+  }, [decks, searchQuery]);
+
   const reviewDecks = useMemo(
-    () => filteredDecks.filter((d) => d.dueCount + d.newCount > 0),
+    () =>
+      filteredDecks.filter((d) => !d.pinned && d.dueCount + d.newCount > 0),
     [filteredDecks]
   );
 
   const regularDecks = useMemo(
-    () => filteredDecks.filter((d) => d.dueCount + d.newCount === 0),
+    () =>
+      filteredDecks.filter((d) => !d.pinned && d.dueCount + d.newCount === 0),
     [filteredDecks]
   );
+
+  async function togglePinDeck(deck: DeckSummary) {
+    const nextPinned = !deck.pinned;
+    setDecks((prev) =>
+      prev.map((d) => (d.id === deck.id ? { ...d, pinned: nextPinned } : d))
+    );
+    try {
+      const res = await fetch(`/api/decks/${deck.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pinned: nextPinned }),
+      });
+      if (!res.ok) throw new Error("Failed");
+    } catch {
+      setDecks((prev) =>
+        prev.map((d) => (d.id === deck.id ? { ...d, pinned: !nextPinned } : d))
+      );
+    }
+  }
 
   const childrenByParent = useMemo(() => {
     const map = new Map<string, DeckSummary[]>();
@@ -247,7 +283,7 @@ export default function DashboardPage() {
                     <span
                       title={`${subReady} kartu siap direview`}
                       aria-label={`${subReady} kartu siap direview`}
-                      className="w-6 h-6 rounded-full bg-rose-500 text-white text-[10px] font-bold tabular-nums inline-flex items-center justify-center shrink-0 leading-none"
+                      className="w-6 h-6 rounded-full bg-[#FF393E] text-white text-[10px] font-bold tabular-nums inline-flex items-center justify-center shrink-0 leading-none"
                     >
                       {subReady > 99 ? "99+" : subReady}
                     </span>
@@ -256,6 +292,28 @@ export default function DashboardPage() {
 
                 <div className="flex items-center gap-1.5 shrink-0">
                   {renderAnkiBadges(sub)}
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void togglePinDeck(sub);
+                    }}
+                    className={`w-7 h-7 rounded-full border flex items-center justify-center transition-colors ${
+                      sub.pinned
+                        ? "border-stone-300 text-stone-900 hover:bg-stone-100 dark:border-white/25 dark:text-white dark:hover:bg-white/10"
+                        : "border-[var(--border)] hover:bg-[var(--surface-muted)] text-[var(--muted)] hover:text-[var(--foreground)]"
+                    }`}
+                    title={sub.pinned ? "Lepas pin subdeck" : "Pin subdeck"}
+                    aria-label={sub.pinned ? "Lepas pin subdeck" : "Pin subdeck"}
+                  >
+                    <Pin
+                      className={`w-3.5 h-3.5 ${
+                        sub.pinned
+                          ? "fill-current dark:drop-shadow-[0_0_6px_rgba(255,255,255,0.7)]"
+                          : ""
+                      }`}
+                    />
+                  </button>
                   <a
                     href={`/api/export?format=apkg&deckId=${sub.id}&includeSubdecks=true`}
                     onClick={(e) => e.stopPropagation()}
@@ -265,15 +323,18 @@ export default function DashboardPage() {
                   >
                     <Upload className="w-3.5 h-3.5" />
                   </a>
-                  <Link
-                    href={`/study/${sub.id}?mode=${subReady > 0 ? "fsrs" : "free"}`}
-                    onClick={(e) => e.stopPropagation()}
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setModeWheelDeck(sub);
+                    }}
                     className="w-7 h-7 rounded-full bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] flex items-center justify-center transition-colors"
                     title="Belajar Subdeck"
                     aria-label="Belajar Subdeck"
                   >
                     <GraduationCap className="w-3.5 h-3.5" />
-                  </Link>
+                  </button>
                 </div>
               </div>
 
@@ -294,10 +355,10 @@ export default function DashboardPage() {
 
     const catMeta =
       deck.category === "bunpou"
-        ? { label: "Bunpou", color: "text-[var(--accent)]", Icon: ScrollText }
+        ? { label: "Bunpou", color: "text-indigo-500 dark:text-indigo-400", Icon: ScrollText }
         : deck.category === "kotoba"
-          ? { label: "Kotoba", color: "text-[var(--aizome)]", Icon: Languages }
-          : { label: "Campuran", color: "text-[var(--muted)]", Icon: Sparkles };
+          ? { label: "Kotoba", color: "text-sky-500 dark:text-sky-400", Icon: Languages }
+          : { label: "Campuran", color: "text-emerald-500 dark:text-emerald-400", Icon: Sparkles };
     const CatIcon = catMeta.Icon;
 
     return (
@@ -311,17 +372,41 @@ export default function DashboardPage() {
           <span
             title={`${readyCount} kartu siap direview`}
             aria-label={`${readyCount} kartu siap direview`}
-            className="absolute -top-2.5 -right-2.5 z-10 w-7 h-7 rounded-full bg-rose-500 text-white text-[11px] font-bold tabular-nums flex items-center justify-center shadow-md ring-2 ring-[var(--background)] leading-none"
+            className="absolute -top-2.5 -right-2.5 z-10 w-7 h-7 rounded-full bg-[#FF393E] text-white text-[11px] font-bold tabular-nums flex items-center justify-center shadow-md ring-2 ring-[var(--background)] leading-none"
           >
             {readyCount > 99 ? "99+" : readyCount}
           </span>
         )}
-        {/* Top Row: Quiet Category Marker + Anki 3-Number Badge */}
+        {/* Top Row: Quiet Category Marker + Pin + Anki 3-Number Badge */}
         <div className="flex items-center justify-between gap-2">
-          <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--muted)]">
-            <CatIcon className={`w-3.5 h-3.5 ${catMeta.color}`} />
-            {catMeta.label}
-          </span>
+          <div className="flex items-center gap-1.5">
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-stone-600 dark:text-stone-300">
+              <CatIcon className={`w-3.5 h-3.5 ${catMeta.color}`} />
+              {catMeta.label}
+            </span>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                void togglePinDeck(deck);
+              }}
+              title={deck.pinned ? "Lepas pin deck" : "Pin deck ke atas"}
+              aria-label={deck.pinned ? "Lepas pin deck" : "Pin deck ke atas"}
+              className={`w-6 h-6 rounded-full inline-flex items-center justify-center transition-colors ${
+                deck.pinned
+                  ? "text-stone-900 hover:bg-stone-100 dark:text-white dark:hover:bg-white/10"
+                  : "text-[var(--muted)]/70 hover:text-[var(--foreground)] hover:bg-[var(--surface-muted)]"
+              }`}
+            >
+              <Pin
+                className={`w-3 h-3 ${
+                  deck.pinned
+                    ? "fill-current dark:drop-shadow-[0_0_6px_rgba(255,255,255,0.75)]"
+                    : ""
+                }`}
+              />
+            </button>
+          </div>
 
           {renderAnkiBadges(deck)}
         </div>
@@ -385,34 +470,18 @@ export default function DashboardPage() {
           </div>
 
           <div className="flex items-center gap-2">
-          {hasSubdecks ? (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                setPickerDeck(deck);
-              }}
-              className="w-9 h-9 rounded-full bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] flex items-center justify-center shadow-xs transition-colors"
-              title="Pilih subdeck untuk belajar"
-              aria-label="Pilih subdeck untuk belajar"
-            >
-              <GraduationCap className="w-4 h-4" />
-            </button>
-          ) : (
-            <Link
-              href={
-                hasReview
-                  ? `/study/${deck.id}?mode=fsrs`
-                  : `/study/${deck.id}?mode=free`
-              }
-              onClick={(e) => e.stopPropagation()}
-              className="w-9 h-9 rounded-full bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] flex items-center justify-center shadow-xs transition-colors"
-              title={hasReview ? "Belajar (FSRS Review)" : "Belajar (Knowt Mode)"}
-              aria-label="Belajar"
-            >
-              <GraduationCap className="w-4 h-4" />
-            </Link>
-          )}
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setModeWheelDeck(deck);
+            }}
+            className="w-9 h-9 rounded-full bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] flex items-center justify-center shadow-xs transition-colors"
+            title="Pilih mode belajar"
+            aria-label="Belajar"
+          >
+            <GraduationCap className="w-4 h-4" />
+          </button>
 
           <div className="relative">
             <button
@@ -519,20 +588,38 @@ export default function DashboardPage() {
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5">
         <Link
           href="/stats"
-          className="min-h-[96px] rounded-2xl bg-[var(--surface)] border border-[var(--border)] hover:border-[var(--accent)]/60 px-5 py-4 flex flex-col justify-between transition-colors group"
+          className={
+            dayStreak > 0
+              ? "streak-fire-ring block group"
+              : "min-h-[96px] rounded-2xl bg-[var(--surface)] border border-[var(--border)] hover:border-[var(--accent)]/60 px-5 py-4 flex flex-col justify-between transition-colors group"
+          }
           title="Lihat kalender streak & log review"
         >
-          <div className="flex items-center justify-between text-xs text-[var(--muted)]">
-            <span className="flex items-center gap-1.5">
-              <Flame className="w-3.5 h-3.5 text-amber-500" />
-              Day Streak
-            </span>
-            <span className="text-[10px] text-[var(--accent)] opacity-0 group-hover:opacity-100 transition-opacity">
-              Kalender →
-            </span>
-          </div>
-          <div className="text-xl sm:text-2xl font-bold tabular-nums font-editorial">
-            {dayStreak} <span className="text-xs font-sans font-normal text-[var(--muted)]">hari</span>
+          <div
+            className={
+              dayStreak > 0
+                ? "streak-fire-inner min-h-[93px] px-5 py-4 flex flex-col justify-between"
+                : "contents"
+            }
+          >
+            <div className="flex items-center justify-between text-xs text-[var(--muted)]">
+              <span className="flex items-center gap-1.5">
+                <Flame
+                  className={`w-3.5 h-3.5 ${
+                    dayStreak > 0
+                      ? "text-orange-500 drop-shadow-[0_0_6px_rgba(249,115,22,0.75)]"
+                      : "text-amber-500"
+                  }`}
+                />
+                Day Streak
+              </span>
+              <span className="text-[10px] text-[var(--accent)] opacity-0 group-hover:opacity-100 transition-opacity">
+                Kalender →
+              </span>
+            </div>
+            <div className="text-xl sm:text-2xl font-bold tabular-nums font-editorial">
+              {dayStreak} <span className="text-xs font-sans font-normal text-[var(--muted)]">hari</span>
+            </div>
           </div>
         </Link>
 
@@ -690,13 +777,37 @@ export default function DashboardPage() {
         </div>
       ) : (
         <div className="space-y-7">
+          {/* Group 0: Pinned Decks / Group Decks */}
+          {pinnedDecks.length > 0 && (
+            <section className="space-y-3">
+              <div className="flex items-center gap-2">
+                <Pin className="w-4 h-4 text-amber-500 fill-amber-500" />
+                <h2 className="font-editorial text-base font-bold text-[var(--foreground)]">
+                  Disematkan
+                </h2>
+                <span className="px-2 py-0.5 rounded-full bg-[var(--surface-muted)] border border-[var(--border)] text-[11px] font-semibold tabular-nums text-[var(--muted)]">
+                  {pinnedDecks.length}
+                </span>
+              </div>
+              <div className="grid sm:grid-cols-2 gap-4 items-start">
+                {pinnedDecks.map(renderDeckCard)}
+              </div>
+            </section>
+          )}
+
           {/* Group 1: Decks with pending reviews */}
           {reviewDecks.length > 0 && (
             <section className="space-y-3">
               <div className="flex items-center justify-between">
-                <h2 className="font-editorial text-base font-bold text-[var(--foreground)]">
-                  Perlu Direview ({reviewDecks.length})
-                </h2>
+                <div className="flex items-center gap-2">
+                  <Clock className="w-4 h-4 text-[#FF393E]" />
+                  <h2 className="font-editorial text-base font-bold text-[var(--foreground)]">
+                    Perlu Direview
+                  </h2>
+                  <span className="px-2 py-0.5 rounded-full bg-[var(--surface-muted)] border border-[var(--border)] text-[11px] font-semibold tabular-nums text-[var(--muted)]">
+                    {reviewDecks.length}
+                  </span>
+                </div>
                 <Link
                   href="/study/all?mode=fsrs"
                   className="text-xs font-semibold text-[var(--accent)] hover:underline"
@@ -713,15 +824,33 @@ export default function DashboardPage() {
           {/* Group 2: Decks with no pending reviews */}
           {regularDecks.length > 0 && (
             <section className="space-y-3">
-              <h2 className="font-editorial text-base font-bold text-[var(--foreground)]">
-                Deck Lainnya ({regularDecks.length})
-              </h2>
+              <div className="flex items-center gap-2">
+                <Layers className="w-4 h-4 text-[var(--muted)]" />
+                <h2 className="font-editorial text-base font-bold text-[var(--foreground)]">
+                  Deck Lainnya
+                </h2>
+                <span className="px-2 py-0.5 rounded-full bg-[var(--surface-muted)] border border-[var(--border)] text-[11px] font-semibold tabular-nums text-[var(--muted)]">
+                  {regularDecks.length}
+                </span>
+              </div>
               <div className="grid sm:grid-cols-2 gap-4 items-start">
                 {regularDecks.map(renderDeckCard)}
               </div>
             </section>
           )}
         </div>
+      )}
+
+      {modeWheelDeck && (
+        <StudyModeWheelModal
+          deckId={modeWheelDeck.id}
+          deckName={modeWheelDeck.name}
+          cardCount={modeWheelDeck.cardCount}
+          readyCount={modeWheelDeck.dueCount + modeWheelDeck.newCount}
+          hasSubdecks={(childrenByParent.get(modeWheelDeck.id)?.length ?? 0) > 0}
+          onPickSubdecks={() => setPickerDeck(modeWheelDeck)}
+          onClose={() => setModeWheelDeck(null)}
+        />
       )}
 
       {pickerDeck && (

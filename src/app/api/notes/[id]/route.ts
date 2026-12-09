@@ -58,28 +58,50 @@ export async function PATCH(
     const tags =
       body.tags !== undefined ? String(body.tags).trim() : existing.tags;
 
-    const note = await prisma.note.update({
-      where: { id },
-      data: {
-        fieldsJson: JSON.stringify(fields),
-        tags,
-        searchText: buildSearchText(fields, tags),
-        ...(body.deckId ? { deckId: String(body.deckId) } : {}),
-      },
-      include: {
-        noteType: true,
-        cards: true,
-      },
-    });
+    const nextStarred =
+      body.starred !== undefined ? Boolean(body.starred) : undefined;
 
-    if (body.deckId) {
-      await prisma.card.updateMany({
-        where: { noteId: id },
-        data: { deckId: String(body.deckId) },
+    try {
+      const note = await prisma.note.update({
+        where: { id },
+        data: {
+          fieldsJson: JSON.stringify(fields),
+          tags,
+          searchText: buildSearchText(fields, tags),
+          ...(body.deckId ? { deckId: String(body.deckId) } : {}),
+          ...(nextStarred !== undefined ? { starred: nextStarred } : {}),
+        },
+        include: {
+          noteType: true,
+          cards: true,
+        },
       });
-    }
 
-    return NextResponse.json({ note });
+      if (body.deckId) {
+        await prisma.card.updateMany({
+          where: { noteId: id },
+          data: { deckId: String(body.deckId) },
+        });
+      }
+
+      return NextResponse.json({ note });
+    } catch (prismaErr) {
+      if (nextStarred !== undefined) {
+        const note = await prisma.note.update({
+          where: { id },
+          data: {
+            fieldsJson: JSON.stringify(fields),
+            tags,
+            searchText: buildSearchText(fields, tags),
+            ...(body.deckId ? { deckId: String(body.deckId) } : {}),
+          },
+          include: { noteType: true, cards: true },
+        });
+        await prisma.$executeRaw`UPDATE "Note" SET "starred" = ${nextStarred ? 1 : 0} WHERE "id" = ${id}`;
+        return NextResponse.json({ note: { ...note, starred: nextStarred } });
+      }
+      throw prismaErr;
+    }
   } catch (err) {
     console.error("PATCH /api/notes/[id] error:", err);
     return NextResponse.json(

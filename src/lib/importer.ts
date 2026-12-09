@@ -108,6 +108,54 @@ export function parseDelimitedText(
   return rows;
 }
 
+export function buildDefaultColumnMapping(
+  columnCount: number,
+  fieldDefs: FieldDef[],
+  options?: { noteTypeKind?: string; sampleRows?: string[][] }
+): string[] {
+  // Smart default for standard 4-column Anki Kotoba exports:
+  // [word, reading, meaning, contextSentence] (skipping partOfSpeech select)
+  if (
+    options?.noteTypeKind === "kotoba" &&
+    columnCount === 4 &&
+    fieldDefs.some((d) => d.key === "contextSentence")
+  ) {
+    const partOfSpeechDef = fieldDefs.find((d) => d.key === "partOfSpeech");
+    const firstNonEmptyCol3 =
+      options.sampleRows
+        ?.map((r) => stripHtml(r[3] ?? ""))
+        .find((v) => v.length > 0) ?? "";
+    const isPosOption = partOfSpeechDef?.options?.includes(firstNonEmptyCol3) ?? false;
+
+    if (!isPosOption) {
+      return ["word", "reading", "meaning", "contextSentence"];
+    }
+  }
+
+  return Array.from({ length: columnCount }, (_, idx) => fieldDefs[idx]?.key ?? "");
+}
+
+export function applyColumnMapping(
+  row: string[],
+  columnMapping: string[],
+  options?: { isHtml?: boolean }
+): NoteFields {
+  const clean = (val: string) =>
+    options?.isHtml || /<[a-z][\s\S]*>/i.test(val) ? stripHtml(val) : val;
+
+  const fields: NoteFields = {};
+  for (let idx = 0; idx < row.length; idx++) {
+    const targetKey = columnMapping[idx];
+    if (!targetKey) continue;
+    const val = clean(row[idx] ?? "");
+    if (!val) continue;
+    fields[targetKey] = fields[targetKey]
+      ? `${fields[targetKey]}\n${val}`
+      : val;
+  }
+  return fields;
+}
+
 export function mapRowToFields(
   row: string[],
   fieldDefs: FieldDef[],
@@ -151,7 +199,7 @@ export interface ParsedApkgNote {
 
 export async function parseApkgBuffer(
   buffer: Buffer
-): Promise<{ notes: ParsedApkgNote[]; modelName?: string }> {
+): Promise<{ notes: ParsedApkgNote[]; modelName?: string; fieldNames?: string[] }> {
   const zip = await JSZip.loadAsync(buffer);
 
   // Prefer collection.anki21 over collection.anki2
@@ -173,14 +221,18 @@ export async function parseApkgBuffer(
 
   const db = new SQL.Database(dbBytes);
   try {
-    const res = db.exec("SELECT flds, tags FROM notes");
+    const res = db.exec("SELECT mid, flds, tags FROM notes");
     if (!res.length) {
       return { notes: [] };
     }
 
+    let firstMid = "";
     const notes: ParsedApkgNote[] = res[0].values.map((row) => {
-      const rawFlds = String(row[0] ?? "");
-      const rawTags = String(row[1] ?? "").trim();
+      if (!firstMid && row[0] !== null && row[0] !== undefined) {
+        firstMid = String(row[0]);
+      }
+      const rawFlds = String(row[1] ?? "");
+      const rawTags = String(row[2] ?? "").trim();
       const fields = rawFlds.split("\u001f").map((f) => stripHtml(f));
       const tags = rawTags
         .split(/\s+/)
@@ -189,7 +241,32 @@ export async function parseApkgBuffer(
       return { fields, tags };
     });
 
-    return { notes };
+    let modelName: string | undefined;
+    let fieldNames: string[] | undefined;
+    try {
+      const colRes = db.exec("SELECT models FROM col");
+      const modelsRaw = colRes[0]?.values?.[0]?.[0];
+      if (typeof modelsRaw === "string" && modelsRaw.trim()) {
+        const modelsObj = JSON.parse(modelsRaw) as Record<
+          string,
+          { name?: string; flds?: { name?: string }[] }
+        >;
+        const targetModel =
+          (firstMid && modelsObj[firstMid]) || Object.values(modelsObj)[0];
+        if (targetModel) {
+          modelName = targetModel.name;
+          if (Array.isArray(targetModel.flds)) {
+            fieldNames = targetModel.flds.map((f, i) =>
+              f?.name ? String(f.name) : `Kolom ${i + 1}`
+            );
+          }
+        }
+      }
+    } catch {
+      // Ignore col.models parsing errors; fall back to generic column labels
+    }
+
+    return { notes, modelName, fieldNames };
   } finally {
     db.close();
   }

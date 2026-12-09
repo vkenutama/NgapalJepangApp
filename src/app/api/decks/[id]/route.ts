@@ -40,6 +40,7 @@ export async function GET(
         id: true,
         fieldsJson: true,
         tags: true,
+        starred: true,
         createdAt: true,
         deck: { select: { id: true, name: true } },
         noteType: {
@@ -218,6 +219,8 @@ export async function PATCH(
         : {}),
       ...(body.category !== undefined ? { category: String(body.category) } : {}),
     };
+    const nextPinned =
+      body.pinned !== undefined ? Boolean(body.pinned) : undefined;
 
     try {
       const deck = await prisma.deck.update({
@@ -227,19 +230,31 @@ export async function PATCH(
           ...(normalizedLimit !== undefined
             ? { dailyReviewLimit: normalizedLimit }
             : {}),
+          ...(nextPinned !== undefined ? { pinned: nextPinned } : {}),
         },
       });
       return NextResponse.json({ deck });
     } catch (prismaErr) {
       // Fallback when globalThis.prisma is stale before dev server restart
-      if (normalizedLimit !== undefined) {
+      if (normalizedLimit !== undefined || nextPinned !== undefined) {
         const deck =
           Object.keys(baseData).length > 0
             ? await prisma.deck.update({ where: { id }, data: baseData })
             : await prisma.deck.findUnique({ where: { id } });
-        await prisma.$executeRaw`UPDATE "Deck" SET "dailyReviewLimit" = ${normalizedLimit} WHERE "id" = ${id}`;
+        if (normalizedLimit !== undefined) {
+          await prisma.$executeRaw`UPDATE "Deck" SET "dailyReviewLimit" = ${normalizedLimit} WHERE "id" = ${id}`;
+        }
+        if (nextPinned !== undefined) {
+          await prisma.$executeRaw`UPDATE "Deck" SET "pinned" = ${nextPinned ? 1 : 0} WHERE "id" = ${id}`;
+        }
         return NextResponse.json({
-          deck: { ...deck, dailyReviewLimit: normalizedLimit },
+          deck: {
+            ...deck,
+            ...(normalizedLimit !== undefined
+              ? { dailyReviewLimit: normalizedLimit }
+              : {}),
+            ...(nextPinned !== undefined ? { pinned: nextPinned } : {}),
+          },
         });
       }
       throw prismaErr;

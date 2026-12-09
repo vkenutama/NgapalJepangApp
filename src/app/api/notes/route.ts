@@ -35,7 +35,6 @@ export async function GET(req: NextRequest) {
         noteType: true,
         cards: true,
       },
-      take: 500,
     });
 
     return NextResponse.json({ notes });

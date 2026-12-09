@@ -248,7 +248,7 @@ export function TtsProvider({ children }: { children: React.ReactNode }) {
         <div
           role="region"
           aria-label="TTS Audio Player"
-          className="fixed bottom-20 left-3 right-20 md:bottom-5 md:left-1/2 md:-translate-x-1/2 md:right-auto md:w-[440px] z-[60] rounded-2xl bg-[var(--surface)]/95 backdrop-blur-md border border-[var(--border)] shadow-xl px-3.5 py-2.5 space-y-2"
+          className="fixed bottom-24 left-3 right-20 md:bottom-5 md:left-1/2 md:-translate-x-1/2 md:right-auto md:w-[440px] z-[60] rounded-2xl bg-[var(--surface)]/95 backdrop-blur-md border border-[var(--border)] shadow-xl px-3.5 py-2.5 space-y-2"
         >
           {/* Progress bar */}
           <div className="h-1 w-full rounded-full bg-[var(--surface-muted)] overflow-hidden">

@@ -563,7 +563,7 @@ function LearnPageInner() {
       {loading ? (
         <div className="h-80 rounded-2xl bg-stone-200/60 dark:bg-stone-800/50 animate-pulse" />
       ) : !currentCard ? (
-        <div className="rounded-2xl bg-white dark:bg-[#161922] border border-stone-200 dark:border-stone-800 p-10 text-center space-y-3">
+        <div className="rounded-2xl bg-white dark:bg-[#18181B] border border-stone-200 dark:border-stone-800 p-10 text-center space-y-3">
           <BookOpen className="w-10 h-10 mx-auto text-stone-400" />
           <p className="text-sm font-semibold text-stone-700 dark:text-stone-200">
             Tidak ada kotoba yang cocok dengan filter ini.
@@ -614,12 +614,12 @@ function LearnPageInner() {
                   onClick={goPrev}
                   title="Sebelumnya (←)"
                   aria-label="Sebelumnya"
-                  className="shrink-0 w-9 sm:w-11 self-center h-14 sm:h-20 rounded-2xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#161922] text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800 hover:border-stone-300 dark:hover:border-stone-700 flex items-center justify-center disabled:opacity-30 transition-all shadow-xs"
+                  className="shrink-0 w-9 sm:w-11 self-center h-14 sm:h-20 rounded-2xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#18181B] text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800 hover:border-stone-300 dark:hover:border-stone-700 flex items-center justify-center disabled:opacity-30 transition-all shadow-xs"
                 >
                   <ChevronLeft className="w-5 h-5" />
                 </button>
 
-                <div className="flex-1 min-w-0 rounded-2xl bg-white dark:bg-[#161922] border border-stone-200 dark:border-stone-800 p-5 sm:p-8 shadow-xs space-y-5">
+                <div className="flex-1 min-w-0 rounded-2xl bg-white dark:bg-[#18181B] border border-stone-200 dark:border-stone-800 p-5 sm:p-8 shadow-xs space-y-5">
                 {/* Meta row */}
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
@@ -812,7 +812,7 @@ function LearnPageInner() {
               {/* Per-Kotoba & Deck Statistics (Below Flashcard, toggled via icon) */}
               {showStatsPanel && (
                 <div className="space-y-3">
-                  <div className="rounded-2xl bg-white dark:bg-[#161922] border border-stone-200 dark:border-stone-800 p-4 sm:p-5 space-y-3">
+                  <div className="rounded-2xl bg-white dark:bg-[#18181B] border border-stone-200 dark:border-stone-800 p-4 sm:p-5 space-y-3">
                     <div className="flex items-center justify-between text-xs">
                       <span className="font-semibold text-stone-700 dark:text-stone-200">
                         Statistik Kotoba Ini
@@ -872,7 +872,7 @@ function LearnPageInner() {
 
                   {stats && (
                     <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
-                      <div className="rounded-xl bg-white dark:bg-[#161922] border border-stone-200 dark:border-stone-800 px-3 py-2">
+                      <div className="rounded-xl bg-white dark:bg-[#18181B] border border-stone-200 dark:border-stone-800 px-3 py-2">
                         <div className="text-[11px] text-stone-500 dark:text-stone-400">
                           Rata Mastery
                         </div>
@@ -880,7 +880,7 @@ function LearnPageInner() {
                           {stats.avgMastery}%
                         </div>
                       </div>
-                      <div className="rounded-xl bg-white dark:bg-[#161922] border border-stone-200 dark:border-stone-800 px-3 py-2">
+                      <div className="rounded-xl bg-white dark:bg-[#18181B] border border-stone-200 dark:border-stone-800 px-3 py-2">
                         <div className="text-[11px] text-rose-600 dark:text-rose-400 font-medium">
                           Lemah / Miss
                         </div>
@@ -891,7 +891,7 @@ function LearnPageInner() {
                           </span>
                         </div>
                       </div>
-                      <div className="rounded-xl bg-white dark:bg-[#161922] border border-stone-200 dark:border-stone-800 px-3 py-2">
+                      <div className="rounded-xl bg-white dark:bg-[#18181B] border border-stone-200 dark:border-stone-800 px-3 py-2">
                         <div className="text-[11px] text-sky-600 dark:text-sky-400 font-medium">
                           Baru
                         </div>
@@ -899,7 +899,7 @@ function LearnPageInner() {
                           {stats.newCount}
                         </div>
                       </div>
-                      <div className="rounded-xl bg-white dark:bg-[#161922] border border-stone-200 dark:border-stone-800 px-3 py-2">
+                      <div className="rounded-xl bg-white dark:bg-[#18181B] border border-stone-200 dark:border-stone-800 px-3 py-2">
                         <div className="text-[11px] text-amber-600 dark:text-amber-400 font-medium">
                           Berkembang
                         </div>
@@ -907,7 +907,7 @@ function LearnPageInner() {
                           {stats.developingCount}
                         </div>
                       </div>
-                      <div className="rounded-xl bg-white dark:bg-[#161922] border border-stone-200 dark:border-stone-800 px-3 py-2 col-span-2 sm:col-span-1">
+                      <div className="rounded-xl bg-white dark:bg-[#18181B] border border-stone-200 dark:border-stone-800 px-3 py-2 col-span-2 sm:col-span-1">
                         <div className="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium">
                           Dikuasai
                         </div>

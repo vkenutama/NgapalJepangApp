@@ -99,7 +99,7 @@ export function QuickBookmarkModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full sm:max-w-xl max-h-[90vh] overflow-y-auto rounded-t-3xl sm:rounded-2xl bg-white dark:bg-[#161922] border border-stone-200 dark:border-stone-800 shadow-2xl p-5 space-y-4"
+        className="w-full sm:max-w-xl max-h-[90vh] overflow-y-auto rounded-t-3xl sm:rounded-2xl bg-white dark:bg-[#18181B] border border-stone-200 dark:border-stone-800 shadow-2xl p-5 space-y-4"
       >
         <div className="flex items-center justify-between gap-3 pb-2 border-b border-stone-100 dark:border-stone-800">
           <div className="flex items-center gap-2">

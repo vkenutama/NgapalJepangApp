@@ -1,15 +1,23 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   ArrowLeft,
   Calendar,
+  Check,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
   Flame,
   Layers,
+  RotateCcw,
   ShieldCheck,
+  Sparkles,
   TrendingUp,
   Trophy,
+  Zap,
 } from "lucide-react";
 
 interface HeatmapDay {
@@ -30,6 +38,9 @@ interface RecentDay {
 }
 
 interface StatsResponse {
+  selectedYear: number;
+  minYear: number;
+  maxYear: number;
   currentStreak: number;
   longestStreak: number;
   todayReviews: number;
@@ -75,13 +86,32 @@ export default function StatsPage() {
   const [stats, setStats] = useState<StatsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [hoveredDay, setHoveredDay] = useState<HeatmapDay | null>(null);
+  const [selectedYear, setSelectedYear] = useState<number>(() =>
+    new Date().getFullYear()
+  );
+  const calendarScrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    fetch("/api/stats")
+    setLoading(true);
+    fetch(`/api/stats?year=${selectedYear}`)
       .then((r) => r.json())
-      .then((data) => setStats(data))
+      .then((data) => {
+        setStats(data);
+        setHoveredDay(null);
+      })
       .finally(() => setLoading(false));
-  }, []);
+  }, [selectedYear]);
+
+  useEffect(() => {
+    if (!stats?.heatmap?.length) return;
+    const raf = requestAnimationFrame(() => {
+      const el = calendarScrollRef.current;
+      if (el) {
+        el.scrollLeft = el.scrollWidth;
+      }
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [stats?.heatmap]);
 
   // Group 365 days into Sunday-to-Saturday week columns (GitHub style)
   const weeks = useMemo(() => {
@@ -164,12 +194,12 @@ export default function StatsPage() {
         <div>
           <Link
             href="/"
-            className="inline-flex items-center gap-1 text-xs text-stone-500 hover:text-stone-900 dark:hover:text-stone-200 mb-1"
+            className="inline-flex items-center gap-1 text-xs font-medium text-stone-700 hover:text-stone-950 dark:text-stone-200 dark:hover:text-white transition-colors mb-1"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             Kembali ke Deck
           </Link>
-          <h1 className="text-xl sm:text-2xl font-bold tracking-tight">
+          <h1 className="text-xl sm:text-2xl font-bold font-editorial tracking-tight">
             Streak &amp; Aktivitas Belajar
           </h1>
         </div>
@@ -177,14 +207,28 @@ export default function StatsPage() {
 
       {/* Top Streak Metrics */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-        <div className="rounded-2xl bg-white dark:bg-[#18181B] border border-stone-200/90 dark:border-stone-800 p-4">
-          <div className="flex items-center gap-1.5 text-xs text-stone-500">
-            <Flame className="w-4 h-4 text-amber-500" />
-            Streak Saat Ini
-          </div>
-          <div className="text-2xl font-bold mt-1 tabular-nums">
-            {stats.currentStreak}{" "}
-            <span className="text-xs font-normal text-stone-400">hari</span>
+        <div
+          className={
+            stats.currentStreak > 0
+              ? "streak-fire-ring"
+              : "rounded-2xl bg-white dark:bg-[#18181B] border border-stone-200/90 dark:border-stone-800 p-4"
+          }
+        >
+          <div className={stats.currentStreak > 0 ? "streak-fire-inner p-4" : "contents"}>
+            <div className="flex items-center gap-1.5 text-xs text-stone-500 dark:text-stone-400">
+              <Flame
+                className={`w-4 h-4 ${
+                  stats.currentStreak > 0
+                    ? "text-orange-500 drop-shadow-[0_0_6px_rgba(249,115,22,0.75)]"
+                    : "text-amber-500"
+                }`}
+              />
+              Streak Saat Ini
+            </div>
+            <div className="text-2xl font-bold mt-1 tabular-nums">
+              {stats.currentStreak}{" "}
+              <span className="text-xs font-normal text-stone-400">hari</span>
+            </div>
           </div>
         </div>
 
@@ -202,7 +246,7 @@ export default function StatsPage() {
         <div className="rounded-2xl bg-white dark:bg-[#18181B] border border-stone-200/90 dark:border-stone-800 p-4">
           <div className="flex items-center gap-1.5 text-xs text-stone-500">
             <Layers className="w-4 h-4 text-indigo-500" />
-            Total Review (1 Thn)
+            Total Review ({stats.selectedYear})
           </div>
           <div className="text-2xl font-bold mt-1 tabular-nums">
             {stats.totalReviews}
@@ -223,15 +267,68 @@ export default function StatsPage() {
 
       {/* GitHub-Style Activity Heatmap Calendar */}
       <section className="rounded-2xl bg-white dark:bg-[#18181B] border border-stone-200/90 dark:border-stone-800 p-5 space-y-4 shadow-xs">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <Calendar className="w-4 h-4 text-emerald-500" />
-            <h2 className="text-sm font-bold">
-              Kalender Review ({stats.activeDays} hari aktif)
-            </h2>
+        <div className="grid grid-cols-1 md:grid-cols-[1fr_auto_1fr] items-center gap-2.5">
+          <div className="flex items-center gap-2 md:justify-self-start">
+            <Calendar className="w-4 h-4 text-[var(--accent)]" />
+            <h2 className="text-sm font-bold">Kalender</h2>
           </div>
 
-          <div className="text-xs text-stone-500 dark:text-stone-400 min-h-[1.25rem]">
+          <div className="flex items-center gap-2 md:justify-self-center">
+            {/* Year Switcher */}
+            <div className="inline-flex items-center gap-1 rounded-xl border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-zinc-900 p-0.5 text-xs">
+              <button
+                type="button"
+                disabled={selectedYear <= stats.minYear}
+                onClick={() => setSelectedYear((y) => Math.max(stats.minYear, y - 1))}
+                aria-label="Tahun sebelumnya"
+                title="Tahun sebelumnya"
+                className="p-1 rounded-lg hover:bg-white dark:hover:bg-[#18181B] text-stone-600 dark:text-stone-300 disabled:opacity-35 transition-colors"
+              >
+                <ChevronLeft className="w-3.5 h-3.5" />
+              </button>
+              <span className="px-2.5 font-semibold tabular-nums text-stone-800 dark:text-stone-100">
+                {stats.selectedYear}
+              </span>
+              <button
+                type="button"
+                disabled={selectedYear >= stats.maxYear}
+                onClick={() => setSelectedYear((y) => Math.min(stats.maxYear, y + 1))}
+                aria-label="Tahun berikutnya"
+                title="Tahun berikutnya"
+                className="p-1 rounded-lg hover:bg-white dark:hover:bg-[#18181B] text-stone-600 dark:text-stone-300 disabled:opacity-35 transition-colors"
+              >
+                <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            {/* Horizontal Scroll Shift Buttons */}
+            <div className="inline-flex items-center gap-1 rounded-xl border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-zinc-900 p-0.5 text-xs">
+              <button
+                type="button"
+                onClick={() =>
+                  calendarScrollRef.current?.scrollBy({ left: -240, behavior: "smooth" })
+                }
+                aria-label="Geser kalender ke kiri"
+                title="Geser kalender ke kiri"
+                className="p-1 rounded-lg hover:bg-white dark:hover:bg-[#18181B] text-stone-600 dark:text-stone-300 transition-colors"
+              >
+                <ChevronLeft className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  calendarScrollRef.current?.scrollBy({ left: 240, behavior: "smooth" })
+                }
+                aria-label="Geser kalender ke kanan"
+                title="Geser kalender ke kanan"
+                className="p-1 rounded-lg hover:bg-white dark:hover:bg-[#18181B] text-stone-600 dark:text-stone-300 transition-colors"
+              >
+                <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+
+          <div className="text-xs text-stone-500 dark:text-stone-400 min-h-[1.25rem] md:justify-self-end md:text-right">
             {hoveredDay ? (
               <span>
                 <span className="font-semibold text-stone-800 dark:text-stone-200">
@@ -250,14 +347,19 @@ export default function StatsPage() {
           </div>
         </div>
 
-        <div className="overflow-x-auto pb-2">
-          <div className="inline-flex flex-col gap-1.5 min-w-max">
+        <div ref={calendarScrollRef} className="overflow-x-auto pb-2">
+          <div className="flex flex-col gap-1.5 w-full min-w-max sm:min-w-0">
             {/* Month Labels */}
-            <div className="flex gap-[3px] pl-7 text-[10px] text-stone-400">
+            <div
+              className="grid gap-[3px] pl-[26px] text-[10px] text-stone-400"
+              style={{
+                gridTemplateColumns: `repeat(${weeks.length}, minmax(12px, 1fr))`,
+              }}
+            >
               {weeks.map((_, colIdx) => {
                 const match = monthLabels.find((m) => m.colIdx === colIdx);
                 return (
-                  <div key={colIdx} className="w-[13px] overflow-visible">
+                  <div key={colIdx} className="overflow-visible whitespace-nowrap">
                     {match ? match.label : ""}
                   </div>
                 );
@@ -265,7 +367,7 @@ export default function StatsPage() {
             </div>
 
             {/* Day Labels + Grid */}
-            <div className="flex gap-1.5">
+            <div className="flex gap-1.5 w-full">
               <div className="flex flex-col justify-between text-[10px] text-stone-400 py-0.5 w-5 shrink-0">
                 <span>Min</span>
                 <span>Sel</span>
@@ -273,7 +375,12 @@ export default function StatsPage() {
                 <span>Sab</span>
               </div>
 
-              <div className="flex gap-[3px]">
+              <div
+                className="grid gap-[3px] flex-1"
+                style={{
+                  gridTemplateColumns: `repeat(${weeks.length}, minmax(12px, 1fr))`,
+                }}
+              >
                 {weeks.map((week, colIdx) => (
                   <div key={colIdx} className="flex flex-col gap-[3px]">
                     {week.map((day, rowIdx) =>
@@ -285,12 +392,12 @@ export default function StatsPage() {
                           onFocus={() => setHoveredDay(day)}
                           onClick={() => setHoveredDay(day)}
                           title={`${formatDateId(day.date)}: ${day.count} review`}
-                          className={`w-[13px] h-[13px] rounded-[3px] transition-transform hover:scale-125 focus:outline-none ${getHeatColor(
+                          className={`w-full aspect-square rounded-[3px] transition-transform hover:scale-125 focus:outline-none ${getHeatColor(
                             day.count
                           )}`}
                         />
                       ) : (
-                        <div key={rowIdx} className="w-[13px] h-[13px]" />
+                        <div key={rowIdx} className="w-full aspect-square" />
                       )
                     )}
                   </div>
@@ -322,36 +429,53 @@ export default function StatsPage() {
         <section className="rounded-2xl bg-white dark:bg-[#18181B] border border-stone-200/90 dark:border-stone-800 p-5 space-y-4">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-bold flex items-center gap-1.5">
-              <ShieldCheck className="w-4 h-4 text-amber-500" />
+              <ShieldCheck className="w-4 h-4 text-[var(--accent)]" />
               Ringkasan Penguasaan &amp; Retensi
             </h2>
-            <span className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+            <span className="text-xs font-semibold text-emerald-600/85 dark:text-emerald-400/85 tabular-nums">
               {retentionRate}% tepat
             </span>
           </div>
 
           <div className="grid grid-cols-2 gap-2.5 text-xs">
-            <div className="rounded-xl bg-stone-50 dark:bg-stone-900/60 p-3">
-              <div className="text-stone-400">Lulus Sistem (Mastered)</div>
-              <div className="text-lg font-bold text-amber-600 dark:text-amber-400 mt-0.5 tabular-nums">
-                {stats.masterySummary.masteredCards}
-                <span className="text-xs font-normal text-stone-400">
+            <div className="rounded-xl bg-stone-50 dark:bg-stone-900/60 border border-[var(--border)] p-3">
+              <div className="text-[var(--muted)]">Lulus Sistem (Mastered)</div>
+              <div className="text-lg font-bold text-[var(--foreground)] mt-0.5 tabular-nums">
+                <span className="text-amber-600/90 dark:text-amber-400/90">
+                  {stats.masterySummary.masteredCards}
+                </span>
+                <span className="text-xs font-normal text-[var(--muted)]">
                   {" "}
                   / {stats.masterySummary.totalCards}
                 </span>
               </div>
             </div>
-            <div className="rounded-xl bg-stone-50 dark:bg-stone-900/60 p-3">
-              <div className="text-stone-400">Status Kartu</div>
-              <div className="flex items-center gap-2 mt-1 font-semibold tabular-nums">
-                <span className="text-sky-600 dark:text-sky-400">
-                  {stats.masterySummary.newCards} New
+            <div className="rounded-xl bg-stone-50 dark:bg-stone-900/60 border border-[var(--border)] p-3">
+              <div className="text-[var(--muted)]">Status Kartu</div>
+              <div className="flex items-center gap-3 mt-1.5 font-semibold tabular-nums text-[var(--foreground)]">
+                <span
+                  title={`${stats.masterySummary.newCards} Kartu Baru`}
+                  aria-label={`${stats.masterySummary.newCards} Kartu Baru`}
+                  className="inline-flex items-center gap-1"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-sky-500/80 dark:text-sky-400/80" />
+                  {stats.masterySummary.newCards}
                 </span>
-                <span className="text-rose-600 dark:text-rose-400">
-                  {stats.masterySummary.learningCards} Learn
+                <span
+                  title={`${stats.masterySummary.learningCards} Belajar`}
+                  aria-label={`${stats.masterySummary.learningCards} Belajar`}
+                  className="inline-flex items-center gap-1"
+                >
+                  <RotateCcw className="w-3.5 h-3.5 text-rose-500/80 dark:text-rose-400/80" />
+                  {stats.masterySummary.learningCards}
                 </span>
-                <span className="text-emerald-600 dark:text-emerald-400">
-                  {stats.masterySummary.reviewCards} Rev
+                <span
+                  title={`${stats.masterySummary.reviewCards} Review`}
+                  aria-label={`${stats.masterySummary.reviewCards} Review`}
+                  className="inline-flex items-center gap-1"
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500/80 dark:text-emerald-400/80" />
+                  {stats.masterySummary.reviewCards}
                 </span>
               </div>
             </div>
@@ -359,39 +483,47 @@ export default function StatsPage() {
 
           {/* Rating Breakdown */}
           <div className="space-y-2 pt-1">
-            <div className="text-[11px] font-medium text-stone-400">
+            <div className="text-[11px] font-medium text-[var(--muted)]">
               Distribusi Penilaian ({totalRatings} total)
             </div>
             <div className="grid grid-cols-4 gap-2 text-center text-xs">
-              <div className="rounded-xl bg-rose-50 dark:bg-rose-950/40 py-2">
-                <div className="text-[10px] text-rose-600 dark:text-rose-400">
-                  Again
-                </div>
-                <div className="font-bold tabular-nums">
+              <div
+                title={`Again: ${stats.ratingCounts.again}`}
+                aria-label={`Again: ${stats.ratingCounts.again}`}
+                className="rounded-xl bg-stone-50 dark:bg-stone-900/60 border border-[var(--border)] py-2.5 flex flex-col items-center gap-1"
+              >
+                <RotateCcw className="w-3.5 h-3.5 text-rose-500/80 dark:text-rose-400/80" />
+                <div className="font-bold text-[var(--foreground)] tabular-nums">
                   {stats.ratingCounts.again}
                 </div>
               </div>
-              <div className="rounded-xl bg-amber-50 dark:bg-amber-950/40 py-2">
-                <div className="text-[10px] text-amber-700 dark:text-amber-400">
-                  Hard
-                </div>
-                <div className="font-bold tabular-nums">
+              <div
+                title={`Hard: ${stats.ratingCounts.hard}`}
+                aria-label={`Hard: ${stats.ratingCounts.hard}`}
+                className="rounded-xl bg-stone-50 dark:bg-stone-900/60 border border-[var(--border)] py-2.5 flex flex-col items-center gap-1"
+              >
+                <Clock className="w-3.5 h-3.5 text-amber-500/80 dark:text-amber-400/80" />
+                <div className="font-bold text-[var(--foreground)] tabular-nums">
                   {stats.ratingCounts.hard}
                 </div>
               </div>
-              <div className="rounded-xl bg-emerald-50 dark:bg-emerald-950/40 py-2">
-                <div className="text-[10px] text-emerald-700 dark:text-emerald-400">
-                  Good
-                </div>
-                <div className="font-bold tabular-nums">
+              <div
+                title={`Good: ${stats.ratingCounts.good}`}
+                aria-label={`Good: ${stats.ratingCounts.good}`}
+                className="rounded-xl bg-stone-50 dark:bg-stone-900/60 border border-[var(--border)] py-2.5 flex flex-col items-center gap-1"
+              >
+                <Check className="w-3.5 h-3.5 text-emerald-500/80 dark:text-emerald-400/80" />
+                <div className="font-bold text-[var(--foreground)] tabular-nums">
                   {stats.ratingCounts.good}
                 </div>
               </div>
-              <div className="rounded-xl bg-indigo-50 dark:bg-indigo-950/40 py-2">
-                <div className="text-[10px] text-indigo-700 dark:text-indigo-400">
-                  Easy
-                </div>
-                <div className="font-bold tabular-nums">
+              <div
+                title={`Easy: ${stats.ratingCounts.easy}`}
+                aria-label={`Easy: ${stats.ratingCounts.easy}`}
+                className="rounded-xl bg-stone-50 dark:bg-stone-900/60 border border-[var(--border)] py-2.5 flex flex-col items-center gap-1"
+              >
+                <Zap className="w-3.5 h-3.5 text-[var(--accent)]" />
+                <div className="font-bold text-[var(--foreground)] tabular-nums">
                   {stats.ratingCounts.easy}
                 </div>
               </div>

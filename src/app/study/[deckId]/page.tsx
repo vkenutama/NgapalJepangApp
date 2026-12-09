@@ -28,6 +28,7 @@ import {
 } from "lucide-react";
 import { FuriganaText } from "@/components/FuriganaText";
 import { MeaningText } from "@/components/MeaningText";
+import { ModernSelect } from "@/components/ModernSelect";
 import { useFurigana, type FuriganaMode } from "@/components/FuriganaProvider";
 import {
   gradeTypedAnswer,
@@ -707,7 +708,7 @@ function StudyPageInner() {
   return (
     <div className="max-w-3xl mx-auto space-y-3 pb-28">
       {/* Combined Compact Back + Deck Status Header */}
-      <div className="rounded-2xl bg-white dark:bg-[#161922] border border-stone-200/80 dark:border-stone-800 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5 shadow-xs">
+      <div className="rounded-2xl bg-white dark:bg-[#18181B] border border-stone-200/80 dark:border-stone-800 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5 shadow-xs">
         <div className="flex items-center gap-2.5 min-w-0">
           <Link
             href={params.deckId === "all" ? "/" : `/decks/${params.deckId}`}
@@ -762,19 +763,19 @@ function StudyPageInner() {
                 id: "fsrs",
                 label: "FSRS",
                 activeClass:
-                  "bg-white dark:bg-[#161922] text-indigo-600 dark:text-indigo-400 shadow-xs",
+                  "bg-white dark:bg-[#18181B] text-indigo-600 dark:text-indigo-400 shadow-xs",
               },
               {
                 id: "extra_ahead",
                 label: "Extra",
                 activeClass:
-                  "bg-white dark:bg-[#161922] text-amber-600 dark:text-amber-400 shadow-xs",
+                  "bg-white dark:bg-[#18181B] text-amber-600 dark:text-amber-400 shadow-xs",
               },
               {
                 id: "free",
                 label: "Knowt",
                 activeClass:
-                  "bg-white dark:bg-[#161922] text-teal-600 dark:text-teal-400 shadow-xs",
+                  "bg-white dark:bg-[#18181B] text-teal-600 dark:text-teal-400 shadow-xs",
               },
             ] as const
           ).map((m) => (
@@ -821,7 +822,7 @@ function StudyPageInner() {
                 }}
                 className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
                   cardStyle === sub.id
-                    ? "bg-white dark:bg-[#161922] text-stone-900 dark:text-stone-100 shadow-xs"
+                    ? "bg-white dark:bg-[#18181B] text-stone-900 dark:text-stone-100 shadow-xs"
                     : "text-stone-500 hover:text-stone-800 dark:text-stone-400 dark:hover:text-stone-200"
                 }`}
               >
@@ -972,17 +973,20 @@ function StudyPageInner() {
           <span className="text-amber-900 dark:text-amber-200 font-medium">
             Tarik kartu yang akan jatuh tempo dalam:
           </span>
-          <select
-            value={aheadDays}
-            onChange={(e) => setAheadDays(Number(e.target.value))}
-            className="rounded-lg border border-amber-300 dark:border-amber-800 bg-white dark:bg-[#161922] px-2 py-1 text-xs font-semibold"
-          >
-            <option value={1}>1 hari ke depan</option>
-            <option value={3}>3 hari ke depan</option>
-            <option value={7}>7 hari ke depan</option>
-            <option value={14}>14 hari ke depan</option>
-            <option value={30}>30 hari ke depan</option>
-          </select>
+          <div className="w-40 shrink-0">
+            <ModernSelect
+              hideEmptyOption
+              value={String(aheadDays)}
+              onChange={(val) => setAheadDays(Number(val))}
+              options={[
+                { value: "1", label: "1 hari ke depan" },
+                { value: "3", label: "3 hari ke depan" },
+                { value: "7", label: "7 hari ke depan" },
+                { value: "14", label: "14 hari ke depan" },
+                { value: "30", label: "30 hari ke depan" },
+              ]}
+            />
+          </div>
         </div>
       )}
 
@@ -1015,7 +1019,7 @@ function StudyPageInner() {
       {loading ? (
         <div className="h-72 rounded-2xl bg-stone-200/60 dark:bg-stone-800/50 animate-pulse" />
       ) : !currentCard ? (
-        <div className="rounded-2xl bg-white dark:bg-[#161922] border border-stone-200 dark:border-stone-800 p-8 text-center space-y-4 shadow-xs">
+        <div className="rounded-2xl bg-white dark:bg-[#18181B] border border-stone-200 dark:border-stone-800 p-8 text-center space-y-4 shadow-xs">
           <CheckCircle2 className="w-12 h-12 mx-auto text-emerald-500" />
           <div>
             <h2 className="text-lg font-bold">Sesi Selesai!</h2>
@@ -1109,7 +1113,7 @@ function StudyPageInner() {
               : currentCard.masteryScore;
 
             return (
-              <div className="rounded-2xl bg-white dark:bg-[#161922] border border-stone-200/80 dark:border-stone-800 p-5 sm:p-6 space-y-5 shadow-xs">
+              <div className="rounded-2xl bg-white dark:bg-[#18181B] border border-stone-200/80 dark:border-stone-800 p-5 sm:p-6 space-y-5 shadow-xs">
                 {/* Card Header: Deck + Mastery Telemetry */}
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                   <div className="flex items-center gap-2 text-stone-400">
@@ -1147,7 +1151,7 @@ function StudyPageInner() {
                     />
                   </div>
                   {systemJudgment && fields.reading && (
-                    <div className="text-sm text-indigo-500 font-medium">
+                    <div className="text-sm text-[var(--accent)] font-medium">
                       {fields.reading}
                     </div>
                   )}
@@ -1336,7 +1340,7 @@ function StudyPageInner() {
                     )}
 
                     {/* Floating Bottom Next Bar (No scroll needed) */}
-                    <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-2rem)] max-w-2xl rounded-2xl bg-white/95 dark:bg-[#161922]/95 backdrop-blur-md border border-stone-200 dark:border-stone-700 shadow-2xl px-4 py-3 flex items-center justify-between gap-3">
+                    <div className="fixed bottom-24 md:bottom-4 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-2rem)] max-w-2xl rounded-2xl bg-white/95 dark:bg-[#18181B]/95 backdrop-blur-md border border-stone-200 dark:border-stone-700 shadow-2xl px-4 py-3 flex items-center justify-between gap-3">
                       <span className="text-xs text-stone-500 dark:text-stone-400 hidden sm:inline">
                         Tekan{" "}
                         <kbd className="px-1.5 py-0.5 rounded bg-stone-100 dark:bg-stone-800">
@@ -1372,7 +1376,7 @@ function StudyPageInner() {
             ];
 
             return (
-              <div className="rounded-2xl bg-white dark:bg-[#161922] border border-stone-200/80 dark:border-stone-800 p-5 sm:p-6 space-y-5 shadow-xs">
+              <div className="rounded-2xl bg-white dark:bg-[#18181B] border border-stone-200/80 dark:border-stone-800 p-5 sm:p-6 space-y-5 shadow-xs">
                 <div className="flex items-center justify-between text-xs text-stone-400">
                   <span>{currentCard.deck.name}</span>
                   <span>{currentCard.note.noteType.name}</span>
@@ -1392,7 +1396,7 @@ function StudyPageInner() {
                     />
                   </div>
                   {selectedChoice !== null && fields.reading && (
-                    <div className="text-sm text-indigo-500 mt-1">
+                    <div className="text-sm text-[var(--accent)] font-medium mt-1">
                       {fields.reading}
                     </div>
                   )}
@@ -1473,7 +1477,7 @@ function StudyPageInner() {
                     )}
 
                     {/* Floating Bottom Next Bar (No scroll needed) */}
-                    <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-2rem)] max-w-2xl rounded-2xl bg-white/95 dark:bg-[#161922]/95 backdrop-blur-md border border-stone-200 dark:border-stone-700 shadow-2xl px-4 py-3 flex items-center justify-between gap-3">
+                    <div className="fixed bottom-24 md:bottom-4 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-2rem)] max-w-2xl rounded-2xl bg-white/95 dark:bg-[#18181B]/95 backdrop-blur-md border border-stone-200 dark:border-stone-700 shadow-2xl px-4 py-3 flex items-center justify-between gap-3">
                       <span className="text-xs text-stone-500 dark:text-stone-400 hidden sm:inline">
                         Tekan <kbd className="px-1.5 py-0.5 rounded bg-stone-100 dark:bg-stone-800">Enter</kbd> atau <kbd className="px-1.5 py-0.5 rounded bg-stone-100 dark:bg-stone-800">Space</kbd> untuk lanjut
                       </span>
@@ -1517,7 +1521,7 @@ function StudyPageInner() {
                   : "Masih Salah";
 
             return (
-              <div className="rounded-2xl bg-white dark:bg-[#161922] border border-stone-200/80 dark:border-stone-800 p-6 space-y-5 shadow-xs">
+              <div className="rounded-2xl bg-white dark:bg-[#18181B] border border-stone-200/80 dark:border-stone-800 p-6 space-y-5 shadow-xs">
                 <div className="flex items-center justify-between text-xs text-stone-400">
                   <span>{currentCard.deck.name}</span>
                   <span>Mode Ketik</span>
@@ -1537,7 +1541,7 @@ function StudyPageInner() {
                     />
                   </div>
                   {writeResult && fields.reading && (
-                    <div className="text-sm text-indigo-500 mt-1">
+                    <div className="text-sm text-[var(--accent)] font-medium mt-1">
                       {fields.reading}
                     </div>
                   )}
@@ -1626,7 +1630,7 @@ function StudyPageInner() {
                     )}
 
                     {/* Floating Primary Judgement Action (No scroll needed) */}
-                    <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-2rem)] max-w-2xl rounded-2xl bg-white/95 dark:bg-[#161922]/95 backdrop-blur-md border border-stone-200 dark:border-stone-700 shadow-2xl px-4 py-3 flex items-center justify-between gap-3">
+                    <div className="fixed bottom-24 md:bottom-4 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-2rem)] max-w-2xl rounded-2xl bg-white/95 dark:bg-[#18181B]/95 backdrop-blur-md border border-stone-200 dark:border-stone-700 shadow-2xl px-4 py-3 flex items-center justify-between gap-3">
                       <span className="text-xs text-stone-500 dark:text-stone-400 hidden sm:inline">
                         Simpan sebagai{" "}
                         <span className="font-semibold text-stone-800 dark:text-stone-100">
@@ -1700,7 +1704,7 @@ function StudyPageInner() {
                   {/* Front Face */}
                   <div
                     aria-hidden={flipped}
-                    className={`flashcard-face min-h-[280px] rounded-2xl bg-white dark:bg-[#161922] border border-stone-200/80 dark:border-stone-800 p-6 flex flex-col justify-between shadow-xs hover:border-indigo-300 dark:hover:border-indigo-800 transition-colors ${
+                    className={`flashcard-face min-h-[280px] rounded-2xl bg-white dark:bg-[#18181B] border border-stone-200/80 dark:border-stone-800 p-6 flex flex-col justify-between shadow-xs hover:border-indigo-300 dark:hover:border-indigo-800 transition-colors ${
                       flipped ? "pointer-events-none" : ""
                     }`}
                   >
@@ -1724,7 +1728,7 @@ function StudyPageInner() {
                   {/* Back Face */}
                   <div
                     aria-hidden={!flipped}
-                    className={`flashcard-face flashcard-face-back min-h-[280px] rounded-2xl bg-white dark:bg-[#161922] border border-indigo-200/80 dark:border-indigo-900/60 p-6 flex flex-col justify-between shadow-sm hover:border-indigo-300 dark:hover:border-indigo-800 transition-colors ${
+                    className={`flashcard-face flashcard-face-back min-h-[280px] rounded-2xl bg-white dark:bg-[#18181B] border border-indigo-200/80 dark:border-indigo-900/60 p-6 flex flex-col justify-between shadow-sm hover:border-indigo-300 dark:hover:border-indigo-800 transition-colors ${
                       !flipped ? "pointer-events-none" : ""
                     }`}
                   >
@@ -1736,7 +1740,7 @@ function StudyPageInner() {
                           <FuriganaText text={front} mode={activeFuriganaMode} />
                         </div>
                         {fields.reading && (
-                          <div className="text-base text-indigo-600 dark:text-indigo-400 font-medium">
+                          <div className="text-base text-[var(--accent)] font-medium">
                             {fields.reading}
                           </div>
                         )}
@@ -1802,7 +1806,7 @@ function StudyPageInner() {
 
               {/* Floating Grade Buttons (No scroll needed) */}
               {flipped && (
-                <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-2rem)] max-w-2xl rounded-2xl bg-white/95 dark:bg-[#161922]/95 backdrop-blur-md border border-stone-200 dark:border-stone-700 shadow-2xl p-2.5">
+                <div className="fixed bottom-24 md:bottom-4 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-2rem)] max-w-2xl rounded-2xl bg-white/95 dark:bg-[#18181B]/95 backdrop-blur-md border border-stone-200 dark:border-stone-700 shadow-2xl p-2.5">
                   <div className="grid grid-cols-4 gap-2">
                   {currentCard.gradePreviews.map((g) => {
                     const colorMap: Record<number, string> = {
@@ -1858,7 +1862,7 @@ function StudyPageInner() {
           <form
             onClick={(e) => e.stopPropagation()}
             onSubmit={handleSaveEdit}
-            className="w-full sm:max-w-lg max-h-[90vh] overflow-y-auto rounded-t-3xl sm:rounded-2xl bg-white dark:bg-[#161922] border border-stone-200 dark:border-stone-800 shadow-2xl p-5 space-y-3.5"
+            className="w-full sm:max-w-lg max-h-[90vh] overflow-y-auto rounded-t-3xl sm:rounded-2xl bg-white dark:bg-[#18181B] border border-stone-200 dark:border-stone-800 shadow-2xl p-5 space-y-3.5"
           >
             <div className="flex items-center justify-between pb-2 border-b border-stone-100 dark:border-stone-800">
               <h3 className="text-sm font-bold">Edit Kartu</h3>

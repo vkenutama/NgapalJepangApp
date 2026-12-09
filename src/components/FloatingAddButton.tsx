@@ -50,7 +50,7 @@ export function FloatingAddButton() {
     <>
       <div
         ref={wrapperRef}
-        className="fixed right-5 bottom-20 md:bottom-6 z-30 flex flex-col items-end gap-2.5"
+        className="fixed right-5 bottom-24 md:bottom-6 z-30 flex flex-col items-end gap-2.5"
       >
         {menuOpen && (
           <div className="w-60 rounded-2xl bg-[var(--surface)] border border-[var(--border)] shadow-xl p-1.5 space-y-1">

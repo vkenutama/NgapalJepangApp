@@ -9,7 +9,10 @@ import {
   ArrowUpDown,
   CheckCircle2,
   CheckSquare,
+  ChevronLeft,
+  ChevronRight,
   Clock,
+  Database,
   FolderInput,
   History,
   Layers,
@@ -80,7 +83,7 @@ const STATE_BADGE: Record<number, { label: string; style: string }> = {
   0: {
     label: "New",
     style:
-      "bg-purple-100 text-purple-700 dark:bg-purple-500/20 dark:text-purple-300",
+      "bg-sky-100 text-sky-700 dark:bg-sky-500/20 dark:text-sky-300",
   },
   1: {
     label: "Learning",
@@ -143,6 +146,28 @@ function BrowsePageInner() {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [bulkTargetDeckId, setBulkTargetDeckId] = useState("");
   const [bulkBusy, setBulkBusy] = useState(false);
+
+  // Pagination (matching Deck View)
+  const [browsePage, setBrowsePage] = useState(0);
+  const [browsePerPage, setBrowsePerPage] = useState<25 | 50 | 100>(25);
+  const [pageInput, setPageInput] = useState("1");
+
+  useEffect(() => {
+    try {
+      const savedSize = Number(localStorage.getItem("ngapal:browse-page-size"));
+      if (savedSize === 25 || savedSize === 50 || savedSize === 100) {
+        setBrowsePerPage(savedSize);
+      }
+    } catch {}
+  }, []);
+
+  function handlePageSizeChange(nextSize: 25 | 50 | 100) {
+    setBrowsePerPage(nextSize);
+    setBrowsePage(0);
+    try {
+      localStorage.setItem("ngapal:browse-page-size", String(nextSize));
+    } catch {}
+  }
 
   const loadCollection = useCallback(async () => {
     setLoading(true);
@@ -242,6 +267,25 @@ function BrowsePageInner() {
       (n) => parseFieldsJson(n.fieldsJson)[n.noteType.frontField] ?? ""
     );
   }, [jlptFilter, notes, sortBy, stateFilter]);
+
+  useEffect(() => {
+    setBrowsePage(0);
+  }, [kindFilter, deckFilter, stateFilter, jlptFilter, sortBy, query]);
+
+  const totalBrowsePages = Math.max(
+    1,
+    Math.ceil(filteredNotes.length / browsePerPage)
+  );
+  const safeBrowsePage = Math.min(browsePage, totalBrowsePages - 1);
+  const browsePageStart = safeBrowsePage * browsePerPage;
+  const pagedNotes = filteredNotes.slice(
+    browsePageStart,
+    browsePageStart + browsePerPage
+  );
+
+  useEffect(() => {
+    setPageInput(String(safeBrowsePage + 1));
+  }, [safeBrowsePage]);
 
   const { toggleSpeak, isSpeakingText } = useTts();
 
@@ -351,24 +395,22 @@ function BrowsePageInner() {
   return (
     <div className="space-y-5">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-        <div>
-          <h1 className="text-xl sm:text-2xl font-bold tracking-tight">
+        <div className="flex items-center gap-2">
+          <Database className="w-5 h-5 text-[var(--accent)]" />
+          <h1 className="text-xl sm:text-2xl font-bold font-editorial tracking-tight text-[var(--foreground)]">
             Browse Collection
           </h1>
-          <p className="text-xs sm:text-sm text-stone-500 dark:text-stone-400">
-            Jelajahi seluruh kartu & deck, kelompokkan Vocab (Kotoba) atau Bunpou seperti Anki Browse.
-          </p>
         </div>
-        <span className="text-xs font-semibold px-3 py-1 rounded-full bg-stone-200/80 dark:bg-stone-800 text-stone-600 dark:text-stone-300 self-start sm:self-auto tabular-nums">
+        <span className="text-xs font-semibold px-3 py-1 rounded-full bg-[var(--surface-muted)] border border-[var(--border)] text-[var(--muted)] self-start sm:self-auto tabular-nums">
           {filteredNotes.length} kartu
         </span>
       </div>
 
       {/* Compact Horizontal Filter Panel (Above Search) */}
-      <div className="rounded-2xl bg-white dark:bg-[#18181B] border border-stone-200/90 dark:border-stone-800 p-3.5 space-y-3 shadow-xs">
+      <div className="rounded-2xl bg-[var(--surface)] border border-[var(--border)] p-3.5 space-y-3 shadow-xs">
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           {/* Type Grouping */}
-          <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-stone-100 dark:bg-stone-900/70 border border-stone-200/80 dark:border-stone-800">
+          <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[var(--surface-muted)] border border-[var(--border)]">
             {[
               { id: "all", label: "Semua" },
               { id: "kotoba", label: "Vocab" },
@@ -381,8 +423,8 @@ function BrowsePageInner() {
                 onClick={() => setKindFilter(t.id)}
                 className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
                   kindFilter === t.id
-                    ? "bg-amber-400 text-stone-950 shadow-xs"
-                    : "text-stone-600 hover:text-stone-900 dark:text-stone-400 dark:hover:text-stone-100"
+                    ? "bg-[var(--accent)] text-[var(--accent-fg)] shadow-xs"
+                    : "text-[var(--muted)] hover:text-[var(--foreground)]"
                 }`}
               >
                 {t.label}
@@ -577,7 +619,7 @@ function BrowsePageInner() {
             </div>
           ) : (
             <div className="space-y-2.5">
-              {filteredNotes.map((note, idx) => {
+              {pagedNotes.map((note, idx) => {
                 const fields = parseFieldsJson(note.fieldsJson);
                 const defs = parseFieldDefsJson(note.noteType.fieldsJson);
                 const front = fields[note.noteType.frontField] ?? "";
@@ -604,7 +646,7 @@ function BrowsePageInner() {
                           <button
                             type="button"
                             onClick={() => toggleSelect(note.id)}
-                            className="text-stone-400 hover:text-amber-500"
+                            className="text-stone-400 hover:text-amber-500 dark:hover:text-amber-400"
                           >
                             {isSelected ? (
                               <CheckSquare className="w-4 h-4 text-amber-500" />
@@ -678,7 +720,7 @@ function BrowsePageInner() {
                         <button
                           type="button"
                           onClick={() => handleDeleteNote(note.id)}
-                          className="w-7 h-7 rounded-full border border-stone-200 dark:border-stone-700 hover:border-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/40 flex items-center justify-center text-stone-400 hover:text-rose-600"
+                          className="w-7 h-7 rounded-full border border-stone-200 dark:border-stone-700 hover:border-rose-300 dark:hover:border-rose-500/40 hover:bg-rose-50 dark:hover:bg-rose-950/40 flex items-center justify-center text-stone-400 hover:text-rose-600 dark:hover:text-rose-400"
                           title="Hapus"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
@@ -727,7 +769,7 @@ function BrowsePageInner() {
                     {isEditing ? (
                       <form
                         onSubmit={(e) => handleSaveEdit(e, note.id)}
-                        className="space-y-3 pt-2 border-t border-stone-100 dark:border-stone-800"
+                        className="space-y-3.5 pt-3 border-t border-[var(--border)]"
                       >
                         <div className="grid sm:grid-cols-2 gap-3">
                           {defs.map((d) => (
@@ -737,7 +779,7 @@ function BrowsePageInner() {
                                 d.type === "textarea" ? "sm:col-span-2" : ""
                               }
                             >
-                              <label className="block text-[11px] font-medium text-stone-500 mb-1">
+                              <label className="block text-[11px] font-semibold uppercase tracking-wider text-[var(--muted)] mb-1.5">
                                 {d.label}
                               </label>
                               {d.type === "textarea" ? (
@@ -750,7 +792,7 @@ function BrowsePageInner() {
                                       [d.key]: e.target.value,
                                     }))
                                   }
-                                  className="w-full rounded-xl border border-stone-200 dark:border-stone-700 bg-transparent px-3 py-2 text-sm"
+                                  className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface-muted)]/55 px-3.5 py-2 text-sm text-[var(--foreground)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)] transition-colors"
                                 />
                               ) : (
                                 <input
@@ -762,7 +804,7 @@ function BrowsePageInner() {
                                       [d.key]: e.target.value,
                                     }))
                                   }
-                                  className="w-full rounded-xl border border-stone-200 dark:border-stone-700 bg-transparent px-3 py-2 text-sm"
+                                  className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface-muted)]/55 px-3.5 py-2 text-sm text-[var(--foreground)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)] transition-colors"
                                 />
                               )}
                             </div>
@@ -770,18 +812,18 @@ function BrowsePageInner() {
                         </div>
                         <div className="grid sm:grid-cols-2 gap-3">
                           <div>
-                            <label className="block text-[11px] font-medium text-stone-500 mb-1">
+                            <label className="block text-[11px] font-semibold uppercase tracking-wider text-[var(--muted)] mb-1.5">
                               Tag
                             </label>
                             <input
                               type="text"
                               value={editTags}
                               onChange={(e) => setEditTags(e.target.value)}
-                              className="w-full rounded-xl border border-stone-200 dark:border-stone-700 bg-transparent px-3 py-2 text-sm"
+                              className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface-muted)]/55 px-3.5 py-2 text-sm text-[var(--foreground)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)] transition-colors"
                             />
                           </div>
                           <div>
-                            <label className="block text-[11px] font-medium text-stone-500 mb-1">
+                            <label className="block text-[11px] font-semibold uppercase tracking-wider text-[var(--muted)] mb-1.5">
                               Deck / Subdeck
                             </label>
                             <DeckSelect
@@ -791,18 +833,18 @@ function BrowsePageInner() {
                             />
                           </div>
                         </div>
-                        <div className="flex justify-end gap-2">
+                        <div className="flex justify-end gap-2 pt-1">
                           <button
                             type="button"
                             onClick={() => setEditingNoteId(null)}
-                            className="px-3 py-1.5 text-xs text-stone-500"
+                            className="px-3.5 py-2 rounded-xl border border-[var(--border)] text-xs font-medium text-[var(--muted)] hover:text-[var(--foreground)] hover:bg-[var(--surface-muted)] transition-colors"
                           >
                             Batal
                           </button>
                           <button
                             type="submit"
                             disabled={savingEdit}
-                            className="px-4 py-1.5 rounded-xl bg-amber-400 text-stone-950 text-xs font-semibold"
+                            className="px-4 py-2 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-xs font-semibold disabled:opacity-50 transition-colors shadow-xs"
                           >
                             {savingEdit ? "Menyimpan..." : "Simpan"}
                           </button>
@@ -815,7 +857,7 @@ function BrowsePageInner() {
                             <FuriganaText text={front} />
                           </div>
                           {fields.reading && (
-                            <div className="text-xs text-indigo-500 mt-0.5">
+                            <div className="text-xs text-[var(--accent)] font-medium mt-0.5">
                               {fields.reading}
                             </div>
                           )}
@@ -836,11 +878,132 @@ function BrowsePageInner() {
               })}
             </div>
           )}
+
+          {/* Fixed Floating Pagination Controls (matching Deck View) */}
+          {filteredNotes.length > 0 && selectedIds.length === 0 && (
+            <div className="fixed bottom-24 md:bottom-6 left-1/2 -translate-x-1/2 z-30 w-[calc(100%-1.5rem)] max-w-3xl rounded-2xl bg-white/95 dark:bg-[#18181B]/95 backdrop-blur-md border border-stone-200 dark:border-stone-700 shadow-2xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs tabular-nums">
+              <div className="flex items-center gap-2">
+                {totalBrowsePages > 1 && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={safeBrowsePage === 0}
+                      onClick={() => {
+                        setBrowsePage((p) => Math.max(0, p - 1));
+                        window.scrollTo({ top: 0, behavior: "smooth" });
+                      }}
+                      title="Halaman sebelumnya"
+                      aria-label="Halaman sebelumnya"
+                      className="w-8 h-8 inline-flex items-center justify-center rounded-xl border border-stone-200 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-zinc-800 disabled:opacity-40 transition-colors"
+                    >
+                      <ChevronLeft className="w-4 h-4" />
+                    </button>
+
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        const parsed = parseInt(pageInput.trim(), 10);
+                        if (Number.isNaN(parsed)) {
+                          setPageInput(String(safeBrowsePage + 1));
+                          return;
+                        }
+                        const nextIdx =
+                          Math.max(1, Math.min(totalBrowsePages, parsed)) - 1;
+                        setPageInput(String(nextIdx + 1));
+                        if (nextIdx !== safeBrowsePage) {
+                          setBrowsePage(nextIdx);
+                          window.scrollTo({ top: 0, behavior: "smooth" });
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 px-1"
+                    >
+                      <span className="hidden sm:inline text-stone-500 dark:text-stone-400">
+                        Hal
+                      </span>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        aria-label="Halaman saat ini"
+                        value={pageInput}
+                        onChange={(e) =>
+                          setPageInput(e.target.value.replace(/[^\d]/g, ""))
+                        }
+                        onBlur={() => {
+                          const parsed = parseInt(pageInput.trim(), 10);
+                          if (Number.isNaN(parsed)) {
+                            setPageInput(String(safeBrowsePage + 1));
+                            return;
+                          }
+                          const nextIdx =
+                            Math.max(1, Math.min(totalBrowsePages, parsed)) - 1;
+                          setPageInput(String(nextIdx + 1));
+                          if (nextIdx !== safeBrowsePage) {
+                            setBrowsePage(nextIdx);
+                            window.scrollTo({ top: 0, behavior: "smooth" });
+                          }
+                        }}
+                        className="w-12 px-2 py-1 rounded-lg bg-stone-50 dark:bg-zinc-900 border border-stone-200 dark:border-stone-700 text-center font-semibold text-stone-900 dark:text-stone-100 focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+                      />
+                      <span className="font-semibold text-stone-600 dark:text-stone-300">
+                        / {totalBrowsePages}
+                      </span>
+                    </form>
+
+                    <button
+                      type="button"
+                      disabled={safeBrowsePage >= totalBrowsePages - 1}
+                      onClick={() => {
+                        setBrowsePage((p) =>
+                          Math.min(totalBrowsePages - 1, p + 1)
+                        );
+                        window.scrollTo({ top: 0, behavior: "smooth" });
+                      }}
+                      title="Halaman berikutnya"
+                      aria-label="Halaman berikutnya"
+                      className="w-8 h-8 inline-flex items-center justify-center rounded-xl border border-stone-200 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-zinc-800 disabled:opacity-40 transition-colors"
+                    >
+                      <ChevronRight className="w-4 h-4" />
+                    </button>
+                  </>
+                )}
+
+                <span className="hidden md:inline text-stone-400 pl-1">
+                  {(browsePageStart + 1).toLocaleString("id-ID")}–
+                  {Math.min(
+                    browsePageStart + browsePerPage,
+                    filteredNotes.length
+                  ).toLocaleString("id-ID")}
+                  {" / "}
+                  {filteredNotes.length.toLocaleString("id-ID")}
+                </span>
+              </div>
+
+              <div
+                className="inline-flex items-center rounded-xl bg-stone-100 dark:bg-zinc-800 p-0.5 ml-auto"
+                title="Jumlah kartu per halaman"
+              >
+                {([25, 50, 100] as const).map((size) => (
+                  <button
+                    key={size}
+                    type="button"
+                    onClick={() => handlePageSizeChange(size)}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors ${
+                      browsePerPage === size
+                        ? "bg-white dark:bg-[#18181B] text-stone-900 dark:text-stone-100 shadow-2xs"
+                        : "text-stone-500 dark:text-stone-400 hover:text-stone-800 dark:hover:text-stone-200"
+                    }`}
+                  >
+                    {size}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
       </div>
 
       {/* Floating Bulk Action Bar */}
       {selectedIds.length > 0 && (
-        <div className="fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-2rem)] max-w-2xl rounded-2xl bg-white dark:bg-[#202026] border border-stone-200 dark:border-stone-700 shadow-2xl p-3.5 space-y-3">
+        <div className="fixed bottom-24 md:bottom-6 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-2rem)] max-w-2xl rounded-2xl bg-white dark:bg-[#18181B] border border-stone-200 dark:border-stone-700 shadow-2xl p-3.5 space-y-3">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-semibold">
               {selectedIds.length} kartu dipilih
@@ -906,7 +1069,7 @@ function BrowsePageInner() {
               type="button"
               disabled={bulkBusy}
               onClick={() => runBulkAction("delete")}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300 text-xs font-medium ml-auto"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 dark:bg-rose-950/50 dark:hover:bg-rose-900/60 dark:text-rose-300 text-xs font-medium ml-auto"
             >
               <Trash2 className="w-3.5 h-3.5" />
               Hapus

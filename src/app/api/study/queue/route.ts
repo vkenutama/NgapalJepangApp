@@ -153,9 +153,10 @@ export async function GET(req: NextRequest) {
           : [];
 
       const remainingAfterDue = Math.max(0, remainingToday - dueCards.length);
+      const newCap =
+        targetDeckLimit != null ? remainingAfterDue : Math.min(settings.dailyNewLimit, remainingAfterDue);
       const newTake = Math.min(
-        settings.dailyNewLimit,
-        remainingAfterDue,
+        newCap,
         Math.max(0, limit - dueCards.length)
       );
 

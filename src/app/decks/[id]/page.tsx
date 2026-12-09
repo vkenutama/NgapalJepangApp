@@ -37,6 +37,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Square,
+  Star,
   Trash2,
   TrendingDown,
   Upload,
@@ -72,6 +73,7 @@ interface NoteItem {
   id: string;
   fieldsJson: string;
   tags: string;
+  starred?: boolean;
   createdAt?: string;
   deck: {
     id: string;
@@ -139,7 +141,7 @@ const STATE_BADGE: Record<number, { label: string; style: string }> = {
   0: {
     label: "New cards",
     style:
-      "bg-purple-100 text-purple-700 dark:bg-purple-500/20 dark:text-purple-300",
+      "bg-sky-100 text-sky-700 dark:bg-sky-500/20 dark:text-sky-300",
   },
   1: {
     label: "Learning",
@@ -165,7 +167,7 @@ export default function DeckDetailPage() {
   const [deck, setDeck] = useState<DeckDetail | null>(null);
   const [query, setQuery] = useState("");
   const [stateFilter, setStateFilter] = useState<
-    "all" | "due" | "weak" | "0" | "1" | "2"
+    "all" | "starred" | "due" | "weak" | "0" | "1" | "2"
   >("all");
   const [sortBy, setSortBy] = useState<TermSortKey>("newest");
   const [termPage, setTermPage] = useState(0);
@@ -371,8 +373,41 @@ export default function DeckDetailPage() {
     );
   }
 
+  async function toggleStarNote(note: NoteItem) {
+    const nextStarred = !note.starred;
+    setDeck((prev) =>
+      prev
+        ? {
+            ...prev,
+            notes: prev.notes.map((n) =>
+              n.id === note.id ? { ...n, starred: nextStarred } : n
+            ),
+          }
+        : prev
+    );
+    try {
+      const res = await fetch(`/api/notes/${note.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ starred: nextStarred }),
+      });
+      if (!res.ok) throw new Error("Failed");
+    } catch {
+      setDeck((prev) =>
+        prev
+          ? {
+              ...prev,
+              notes: prev.notes.map((n) =>
+                n.id === note.id ? { ...n, starred: !nextStarred } : n
+              ),
+            }
+          : prev
+      );
+    }
+  }
+
   async function runBulkAction(
-    action: "move" | "suspend" | "unsuspend" | "reset" | "delete"
+    action: "move" | "suspend" | "unsuspend" | "star" | "unstar" | "reset" | "delete"
   ) {
     if (selectedIds.length === 0) return;
     if (
@@ -481,7 +516,9 @@ export default function DeckDetailPage() {
     let revC = 0;
     let dueC = 0;
     let weakC = 0;
+    let starredC = 0;
     for (const n of notes) {
+      if (n.starred) starredC++;
       const card = n.cards[0];
       const st = card?.state ?? 0;
       if (st === 0) newC++;
@@ -490,7 +527,7 @@ export default function DeckDetailPage() {
       if (isCardDueNow(card, now)) dueC++;
       if (isCardWeak(card)) weakC++;
     }
-    return { total: notes.length, newC, learnC, revC, dueC, weakC };
+    return { total: notes.length, newC, learnC, revC, dueC, weakC, starredC };
   }, [deck?.notes]);
 
   const filteredNotes = useMemo(() => {
@@ -499,6 +536,7 @@ export default function DeckDetailPage() {
     const filtered = notes.filter((n) => {
       const card = n.cards[0];
       const st = card?.state ?? 0;
+      if (stateFilter === "starred" && !n.starred) return false;
       if (stateFilter === "due" && !isCardDueNow(card, now)) return false;
       if (stateFilter === "weak" && !isCardWeak(card)) return false;
       if (stateFilter === "0" && st !== 0) return false;
@@ -590,54 +628,66 @@ export default function DeckDetailPage() {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-7">
       {/* Header & Breadcrumb */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <div className="flex items-center flex-wrap gap-1 text-xs text-stone-500 mb-1">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="space-y-2.5">
+          <div className="flex items-center flex-wrap gap-1.5 text-xs">
             <Link
               href="/"
-              className="inline-flex items-center gap-1 hover:text-stone-900 dark:hover:text-stone-200"
+              className="inline-flex items-center gap-1 font-medium text-stone-700 hover:text-stone-950 dark:text-stone-200 dark:hover:text-white transition-colors"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               Semua Deck
             </Link>
             {(deck.breadcrumbs ?? []).map((bc) => (
               <React.Fragment key={bc.id}>
-                <ChevronRight className="w-3 h-3 text-stone-400" />
+                <ChevronRight className="w-3 h-3 text-stone-400 dark:text-stone-400" />
                 <Link
                   href={`/decks/${bc.id}`}
-                  className="hover:text-stone-900 dark:hover:text-stone-200"
+                  className="font-medium text-stone-700 hover:text-stone-950 dark:text-stone-200 dark:hover:text-white transition-colors"
                 >
                   {bc.name}
                 </Link>
               </React.Fragment>
             ))}
           </div>
-          <h1 className="text-xl sm:text-2xl font-bold tracking-tight">
-            {deck.name}
-          </h1>
+          <div className="flex items-center flex-wrap gap-2.5">
+            <h1 className="text-xl sm:text-2xl font-bold font-editorial tracking-tight">
+              {deck.name}
+            </h1>
+            {deck.stats &&
+              (readyToday > 0 ? (
+                <span
+                  title={`${readyToday} Siap Direview (${deck.stats.dueCount} jatuh tempo + ${deck.stats.newCount} kartu baru)`}
+                  aria-label={`${readyToday} Siap Direview`}
+                  className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#FF393E] text-white text-xs font-bold tabular-nums shadow-sm"
+                >
+                  <Clock className="w-3.5 h-3.5" />
+                  <span>{readyToday}</span>
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-xs font-semibold">
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  <span>Selesai Hari Ini</span>
+                </span>
+              ))}
+          </div>
           {deck.description && (
             <p className="text-sm text-stone-500 dark:text-stone-400">
               {deck.description}
             </p>
           )}
           {deck.stats && (
-            <div className="flex flex-wrap items-center gap-2 mt-2 text-xs">
-              {readyToday > 0 ? (
-                <span
-                  title={`${deck.stats.dueCount} jatuh tempo + ${deck.stats.newCount} kartu baru`}
-                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-rose-500 text-white font-bold tabular-nums shadow-xs"
-                >
-                  <Clock className="w-3.5 h-3.5" />
-                  <span>{readyToday} Siap Direview</span>
-                </span>
-              ) : (
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-semibold">
-                  <CheckCircle2 className="w-3.5 h-3.5" />
-                  <span>Selesai Hari Ini</span>
-                </span>
-              )}
+            <div className="flex flex-wrap items-center gap-2 pt-0.5 text-xs">
+              <span
+                title={`${deck.stats.cardCount} Total Kartu`}
+                aria-label={`${deck.stats.cardCount} Total Kartu`}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-stone-100 text-stone-600 dark:bg-stone-800 dark:text-stone-300 font-medium tabular-nums"
+              >
+                <Layers className="w-3.5 h-3.5" />
+                <span>{deck.stats.cardCount} Cards</span>
+              </span>
               <span
                 title={`${deck.stats.newCount} Kartu Baru`}
                 aria-label={`${deck.stats.newCount} Kartu Baru`}
@@ -662,14 +712,6 @@ export default function DeckDetailPage() {
                 <CheckCircle2 className="w-3.5 h-3.5" />
                 <span>{deck.stats.reviewDueCount}</span>
               </span>
-              <span
-                title={`${deck.stats.cardCount} Total Kartu`}
-                aria-label={`${deck.stats.cardCount} Total Kartu`}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-stone-100 text-stone-600 dark:bg-stone-800 dark:text-stone-300 font-medium tabular-nums"
-              >
-                <Layers className="w-3.5 h-3.5" />
-                <span>{deck.stats.cardCount} Cards</span>
-              </span>
             </div>
           )}
         </div>
@@ -683,13 +725,13 @@ export default function DeckDetailPage() {
             }}
             title="Mulai Belajar / Review"
             aria-label="Mulai Belajar / Review"
-            className="h-9 px-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 dark:bg-indigo-500 dark:hover:bg-indigo-400 text-white inline-flex items-center gap-1.5 text-xs font-semibold transition-colors shadow-xs"
+            className="relative h-9 px-3.5 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] inline-flex items-center gap-1.5 text-xs font-semibold transition-colors shadow-xs"
           >
             <GraduationCap className="w-4 h-4" />
             <span>Mulai</span>
             {readyToday > 0 && (
-              <span className="ml-0.5 px-1.5 py-0.5 rounded-full bg-white/20 text-[10px] font-bold tabular-nums leading-none">
-                {readyToday}
+              <span className="absolute -top-2 -right-2 min-w-[22px] h-[22px] px-1 rounded-full bg-[#FF393E] text-white text-[10px] font-bold tabular-nums flex items-center justify-center shadow-md leading-none">
+                {readyToday > 99 ? "99+" : readyToday}
               </span>
             )}
           </button>
@@ -733,7 +775,7 @@ export default function DeckDetailPage() {
                           setShowModePicker(false);
                           setShowStudyPicker(true);
                         }}
-                        className="group bg-white dark:bg-[#18181B] hover:bg-indigo-50/90 dark:hover:bg-indigo-950/60 flex flex-col items-center justify-center gap-1 pt-4 pr-3 pb-6 pl-5 transition-colors"
+                        className="group bg-white dark:bg-[#18181B] hover:bg-indigo-50/90 dark:hover:bg-indigo-950/60 flex flex-col items-center justify-center gap-1 pt-6 pr-3 pb-4 pl-7 transition-colors"
                       >
                         <div className="w-9 h-9 rounded-full bg-indigo-100 dark:bg-indigo-500/20 text-indigo-600 dark:text-indigo-300 flex items-center justify-center group-hover:scale-110 transition-transform">
                           <GraduationCap className="w-4 h-4" />
@@ -749,7 +791,7 @@ export default function DeckDetailPage() {
                       <Link
                         href={`/study/${deck.id}?mode=fsrs`}
                         onClick={() => setShowModePicker(false)}
-                        className="group bg-white dark:bg-[#18181B] hover:bg-indigo-50/90 dark:hover:bg-indigo-950/60 flex flex-col items-center justify-center gap-1 pt-4 pr-3 pb-6 pl-5 transition-colors"
+                        className="group bg-white dark:bg-[#18181B] hover:bg-indigo-50/90 dark:hover:bg-indigo-950/60 flex flex-col items-center justify-center gap-1 pt-6 pr-3 pb-4 pl-7 transition-colors"
                       >
                         <div className="w-9 h-9 rounded-full bg-indigo-100 dark:bg-indigo-500/20 text-indigo-600 dark:text-indigo-300 flex items-center justify-center group-hover:scale-110 transition-transform">
                           <GraduationCap className="w-4 h-4" />
@@ -767,7 +809,7 @@ export default function DeckDetailPage() {
                     <Link
                       href={`/learn/${deck.id}`}
                       onClick={() => setShowModePicker(false)}
-                      className="group bg-white dark:bg-[#18181B] hover:bg-emerald-50/90 dark:hover:bg-emerald-950/60 flex flex-col items-center justify-center gap-1 pt-4 pl-3 pb-6 pr-5 transition-colors"
+                      className="group bg-white dark:bg-[#18181B] hover:bg-emerald-50/90 dark:hover:bg-emerald-950/60 flex flex-col items-center justify-center gap-1 pt-6 pl-3 pb-4 pr-7 transition-colors"
                     >
                       <div className="w-9 h-9 rounded-full bg-emerald-100 dark:bg-emerald-500/20 text-emerald-600 dark:text-emerald-300 flex items-center justify-center group-hover:scale-110 transition-transform">
                         <BookOpen className="w-4 h-4" />
@@ -784,7 +826,7 @@ export default function DeckDetailPage() {
                     <Link
                       href={`/study/${deck.id}?mode=extra_ahead`}
                       onClick={() => setShowModePicker(false)}
-                      className="group bg-white dark:bg-[#18181B] hover:bg-rose-50/90 dark:hover:bg-rose-950/60 flex flex-col items-center justify-center gap-1 pb-4 pr-3 pt-6 pl-5 transition-colors"
+                      className="group bg-white dark:bg-[#18181B] hover:bg-rose-50/90 dark:hover:bg-rose-950/60 flex flex-col items-center justify-center gap-1 pb-7 pr-3 pt-3 pl-7 transition-colors"
                     >
                       <div className="w-9 h-9 rounded-full bg-rose-100 dark:bg-rose-500/20 text-rose-600 dark:text-rose-300 flex items-center justify-center group-hover:scale-110 transition-transform">
                         <Zap className="w-4 h-4" />
@@ -801,7 +843,7 @@ export default function DeckDetailPage() {
                     <Link
                       href={`/study/${deck.id}?mode=free`}
                       onClick={() => setShowModePicker(false)}
-                      className="group bg-white dark:bg-[#18181B] hover:bg-teal-50/90 dark:hover:bg-teal-950/60 flex flex-col items-center justify-center gap-1 pb-4 pl-3 pt-6 pr-5 transition-colors"
+                      className="group bg-white dark:bg-[#18181B] hover:bg-teal-50/90 dark:hover:bg-teal-950/60 flex flex-col items-center justify-center gap-1 pb-7 pl-3 pt-3 pr-7 transition-colors"
                     >
                       <div className="w-9 h-9 rounded-full bg-teal-100 dark:bg-teal-500/20 text-teal-600 dark:text-teal-300 flex items-center justify-center group-hover:scale-110 transition-transform">
                         <Sparkles className="w-4 h-4" />
@@ -824,25 +866,86 @@ export default function DeckDetailPage() {
                 {/* Today's Review Summary Strip */}
                 {deck.stats && (
                   <div className="rounded-2xl bg-stone-50 dark:bg-stone-900/70 border border-stone-200/80 dark:border-stone-800 px-4 py-3 flex items-center justify-between gap-3">
-                    <div className="space-y-0.5">
-                      <div className="text-xs font-bold text-stone-900 dark:text-stone-100">
-                        {readyToday > 0
-                          ? `${readyToday} kartu siap direview hari ini`
-                          : "Tidak ada kartu jatuh tempo hari ini"}
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-1.5 text-xs font-bold text-stone-900 dark:text-stone-100">
+                        {readyToday > 0 ? (
+                          <>
+                            <Clock className="w-3.5 h-3.5 text-[#FF393E]" />
+                            <span>Siap review</span>
+                          </>
+                        ) : (
+                          <>
+                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
+                            <span>Selesai hari ini</span>
+                          </>
+                        )}
                       </div>
-                      <div className="text-[11px] text-stone-500 dark:text-stone-400 tabular-nums">
-                        {deck.stats.dueCount} jatuh tempo · {deck.stats.newCount} kartu baru · Selesai hari ini:{" "}
-                        {reviewedTodayCount}/{effectiveDailyLimit}
+                      <div className="flex items-center gap-3 text-[11px] text-stone-500 dark:text-stone-400 tabular-nums">
+                        <span title="Jatuh tempo" className="inline-flex items-center gap-1">
+                          <RotateCcw className="w-3 h-3 text-rose-500/85" />
+                          {deck.stats.dueCount}
+                        </span>
+                        <span title="Kartu baru" className="inline-flex items-center gap-1">
+                          <Sparkles className="w-3 h-3 text-sky-500/85" />
+                          {deck.stats.newCount}
+                        </span>
+                        <span title="Selesai hari ini" className="inline-flex items-center gap-1">
+                          <CheckCircle2 className="w-3 h-3 text-emerald-500/85" />
+                          {reviewedTodayCount}/{effectiveDailyLimit}
+                        </span>
                       </div>
                     </div>
                     <span
-                      className={`shrink-0 px-2.5 py-1 rounded-full text-xs font-bold tabular-nums ${
+                      title={`${readyToday} kartu siap direview`}
+                      className={`shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold tabular-nums shadow-xs ${
                         readyToday > 0
-                          ? "bg-rose-500 text-white"
+                          ? "bg-[#FF393E] text-white"
                           : "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
                       }`}
                     >
-                      {readyToday}
+                      <svg
+                        viewBox="0 0 24 22"
+                        className="w-4 h-4 shrink-0"
+                        fill="none"
+                        aria-hidden="true"
+                      >
+                        <rect
+                          x="3"
+                          y="4"
+                          width="11"
+                          height="15"
+                          rx="2.2"
+                          transform="rotate(-14 8.5 11.5)"
+                          fill="currentColor"
+                          fillOpacity="0.35"
+                        />
+                        <rect
+                          x="6.5"
+                          y="3.5"
+                          width="11"
+                          height="15"
+                          rx="2.2"
+                          transform="rotate(-4 12 11)"
+                          fill="currentColor"
+                          fillOpacity="0.65"
+                        />
+                        <rect
+                          x="10"
+                          y="3.5"
+                          width="11"
+                          height="15"
+                          rx="2.2"
+                          transform="rotate(7 15.5 11)"
+                          fill="currentColor"
+                        />
+                        <circle
+                          cx="15.5"
+                          cy="10.5"
+                          r="2"
+                          className={readyToday > 0 ? "fill-[#FF393E]" : "fill-emerald-700 dark:fill-emerald-950"}
+                        />
+                      </svg>
+                      <span>{readyToday}</span>
                     </span>
                   </div>
                 )}
@@ -854,10 +957,10 @@ export default function DeckDetailPage() {
             onClick={openLimitModal}
             title="Pengaturan Deck"
             aria-label="Pengaturan Deck"
-            className={`w-9 h-9 rounded-xl border inline-flex items-center justify-center transition-colors ${
+            className={`w-9 h-9 rounded-xl border inline-flex items-center justify-center shadow-xs transition-colors ${
               deck.stats?.dailyReviewLimit != null
-                ? "bg-indigo-50 border-indigo-200 text-indigo-700 hover:bg-indigo-100 dark:bg-indigo-500/15 dark:border-indigo-500/30 dark:text-indigo-300 dark:hover:bg-indigo-500/25"
-                : "border-stone-200 dark:border-stone-700 text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800"
+                ? "bg-indigo-50 border-indigo-200 text-indigo-700 hover:bg-indigo-100 dark:bg-[#1e1f33] dark:border-indigo-500/40 dark:text-indigo-300 dark:hover:bg-[#262842]"
+                : "bg-white dark:bg-[#18181B] border-stone-200 dark:border-stone-700 text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-zinc-800"
             }`}
           >
             <Settings className="w-4 h-4" />
@@ -866,7 +969,7 @@ export default function DeckDetailPage() {
             href={`/quick-add?deckId=${deck.id}`}
             title="Tambah Kartu"
             aria-label="Tambah Kartu"
-            className="w-9 h-9 rounded-xl border border-stone-200 dark:border-stone-700 flex items-center justify-center hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors"
+            className="w-9 h-9 rounded-xl border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#18181B] text-stone-700 dark:text-stone-200 flex items-center justify-center shadow-xs hover:bg-stone-100 dark:hover:bg-zinc-800 transition-colors"
           >
             <Plus className="w-4 h-4" />
           </Link>
@@ -879,7 +982,7 @@ export default function DeckDetailPage() {
               }}
               title="Export ke Anki"
               aria-label="Export ke Anki"
-              className="w-9 h-9 rounded-xl border border-stone-200 dark:border-stone-700 flex items-center justify-center hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors"
+              className="w-9 h-9 rounded-xl border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#18181B] text-stone-700 dark:text-stone-200 flex items-center justify-center shadow-xs hover:bg-stone-100 dark:hover:bg-zinc-800 transition-colors"
             >
               <Upload className="w-4 h-4" />
             </button>
@@ -911,7 +1014,7 @@ export default function DeckDetailPage() {
             onClick={handleDeleteDeck}
             title="Hapus Deck"
             aria-label="Hapus Deck"
-            className="w-9 h-9 rounded-xl border border-rose-200 dark:border-rose-900/60 text-rose-600 dark:text-rose-400 flex items-center justify-center hover:bg-rose-50 dark:hover:bg-rose-950/50 transition-colors"
+            className="w-9 h-9 rounded-xl border border-rose-200 dark:border-rose-900/70 bg-white dark:bg-[#18181B] text-rose-600 dark:text-rose-400 flex items-center justify-center shadow-xs hover:bg-rose-50 dark:hover:bg-rose-950/60 transition-colors"
           >
             <Trash2 className="w-4 h-4" />
           </button>
@@ -920,10 +1023,10 @@ export default function DeckDetailPage() {
 
       {/* Statistik Deck (before Subdecks) */}
       {deck.stats && (
-        <div className="rounded-2xl bg-[var(--surface)] border border-[var(--border)] p-4 sm:p-5 space-y-4">
+        <div className="rounded-2xl bg-[var(--surface)] border border-[var(--border)] p-5 sm:p-6 space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <BarChart3 className="w-4 h-4 text-[var(--accent)]" />
+              <BarChart3 className="w-4 h-4 text-indigo-500 dark:text-indigo-400" />
               <h2 className="font-editorial text-base font-bold">
                 Statistik Deck
               </h2>
@@ -931,17 +1034,17 @@ export default function DeckDetailPage() {
 
             <Link
               href={`/decks/${deck.id}/heatmap`}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--accent-soft)] hover:bg-[var(--accent)] hover:text-[var(--accent-fg)] text-[var(--accent)] text-xs font-semibold transition-colors"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-500/15 hover:bg-indigo-500 text-indigo-600 dark:text-indigo-300 hover:text-white text-xs font-semibold transition-colors"
             >
               <Grid2x2 className="w-3.5 h-3.5" />
               Kotoba Heatmap →
             </Link>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <div className="rounded-xl bg-[var(--surface-muted)]/60 border border-[var(--border)] px-3.5 py-2.5">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5">
+            <div className="min-h-[92px] rounded-xl bg-[var(--surface-muted)]/60 border border-[var(--border)] px-4 py-3.5 flex flex-col justify-between">
               <div className="text-[11px] text-[var(--muted)]">Dikuasai</div>
-              <div className="text-lg font-bold font-editorial tabular-nums mt-0.5 text-emerald-500 dark:text-emerald-400">
+              <div className="text-lg font-bold font-editorial tabular-nums text-emerald-600 dark:text-emerald-400">
                 {deck.stats.masteredCount ?? 0}
                 <span className="text-xs font-sans font-normal text-[var(--muted)] ml-1">
                   / {deck.stats.cardCount}
@@ -949,11 +1052,11 @@ export default function DeckDetailPage() {
               </div>
             </div>
 
-            <div className="rounded-xl bg-[var(--surface-muted)]/60 border border-[var(--border)] px-3.5 py-2.5">
+            <div className="min-h-[92px] rounded-xl bg-[var(--surface-muted)]/60 border border-[var(--border)] px-4 py-3.5 flex flex-col justify-between">
               <div className="text-[11px] text-[var(--muted)]">
                 Sudah Dipelajari
               </div>
-              <div className="text-lg font-bold font-editorial tabular-nums mt-0.5">
+              <div className="text-lg font-bold font-editorial tabular-nums text-sky-600 dark:text-sky-400">
                 {deck.stats.studiedCount}
                 <span className="text-xs font-sans font-normal text-[var(--muted)] ml-1">
                   (
@@ -967,29 +1070,29 @@ export default function DeckDetailPage() {
               </div>
             </div>
 
-            <div className="rounded-xl bg-[var(--surface-muted)]/60 border border-[var(--border)] px-3.5 py-2.5">
+            <div className="min-h-[92px] rounded-xl bg-[var(--surface-muted)]/60 border border-[var(--border)] px-4 py-3.5 flex flex-col justify-between">
               <div className="text-[11px] text-[var(--muted)]">
                 Rata-rata Penguasaan
               </div>
-              <div className="text-lg font-bold font-editorial tabular-nums mt-0.5 text-[var(--accent)]">
+              <div className="text-lg font-bold font-editorial tabular-nums text-indigo-600 dark:text-indigo-400">
                 {deck.stats.avgMastery ?? 0}%
               </div>
             </div>
 
-            <div className="rounded-xl bg-[var(--surface-muted)]/60 border border-[var(--border)] px-3.5 py-2.5">
+            <div className="min-h-[92px] rounded-xl bg-[var(--surface-muted)]/60 border border-[var(--border)] px-4 py-3.5 flex flex-col justify-between">
               <div className="text-[11px] text-[var(--muted)]">
                 Baru / Salah / Review
               </div>
-              <div className="text-base font-bold font-mono tabular-nums mt-1">
-                <span className="text-[var(--aizome)]">
+              <div className="text-base font-bold font-mono tabular-nums">
+                <span className="text-sky-600 dark:text-sky-400">
                   {deck.stats.newCount}
                 </span>
                 <span className="text-[var(--muted)] mx-1">/</span>
-                <span className="text-rose-500 dark:text-rose-400">
+                <span className="text-rose-600 dark:text-rose-400">
                   {deck.stats.learningCount}
                 </span>
                 <span className="text-[var(--muted)] mx-1">/</span>
-                <span className="text-emerald-500 dark:text-emerald-400">
+                <span className="text-emerald-600 dark:text-emerald-400">
                   {deck.stats.reviewDueCount}
                 </span>
               </div>
@@ -1019,7 +1122,7 @@ export default function DeckDetailPage() {
                       )}
                       {growing > 0 && (
                         <div
-                          className="h-full bg-sky-400/80"
+                          className="h-full bg-sky-400"
                           style={{ width: `${(growing / total) * 100}%` }}
                           title={`Berkembang: ${growing}`}
                         />
@@ -1041,7 +1144,7 @@ export default function DeckDetailPage() {
                   Dikuasai
                 </span>
                 <span className="inline-flex items-center gap-1.5">
-                  <span className="w-2 h-2 rounded-full bg-sky-400/80" />
+                  <span className="w-2 h-2 rounded-full bg-sky-400" />
                   Berkembang
                 </span>
                 <span className="inline-flex items-center gap-1.5">
@@ -1049,7 +1152,7 @@ export default function DeckDetailPage() {
                   Belajar / Salah
                 </span>
                 <span className="inline-flex items-center gap-1.5">
-                  <span className="w-2 h-2 rounded-full bg-[var(--border)]" />
+                  <span className="w-2 h-2 rounded-full bg-zinc-400 dark:bg-zinc-600" />
                   Baru
                 </span>
               </div>
@@ -1262,6 +1365,11 @@ export default function DeckDetailPage() {
                     icon: <Layers className="w-3.5 h-3.5 text-stone-400" />,
                   },
                   {
+                    value: "starred",
+                    label: `Berbintang (${stateCounts.starredC})`,
+                    icon: <Star className="w-3.5 h-3.5 text-amber-500 fill-amber-400" />,
+                  },
+                  {
                     value: "due",
                     label: `Due (${stateCounts.dueC})`,
                     icon: <Clock className="w-3.5 h-3.5 text-rose-500" />,
@@ -1290,7 +1398,7 @@ export default function DeckDetailPage() {
                 value={stateFilter}
                 onChange={(v) =>
                   setStateFilter(
-                    v as "all" | "due" | "weak" | "0" | "1" | "2"
+                    v as "all" | "starred" | "due" | "weak" | "0" | "1" | "2"
                   )
                 }
               />
@@ -1453,7 +1561,7 @@ export default function DeckDetailPage() {
                         <button
                           type="button"
                           onClick={() => toggleSelect(note.id)}
-                          className="text-stone-400 hover:text-amber-500 transition-colors"
+                          className="text-stone-400 hover:text-amber-500 dark:hover:text-amber-400 transition-colors"
                           title="Pilih kartu"
                         >
                           {isSelected ? (
@@ -1486,6 +1594,23 @@ export default function DeckDetailPage() {
                     <div className="flex items-center gap-1.5">
                       <button
                         type="button"
+                        onClick={() => void toggleStarNote(note)}
+                        className={`w-8 h-8 rounded-full border flex items-center justify-center transition-colors ${
+                          note.starred
+                            ? "border-amber-300 bg-amber-50 text-amber-500 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-300"
+                            : "border-stone-200 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800 text-stone-400 hover:text-amber-500 dark:hover:text-amber-400"
+                        }`}
+                        title={note.starred ? "Hapus bintang" : "Bintangi kartu"}
+                        aria-label={note.starred ? "Hapus bintang" : "Bintangi kartu"}
+                      >
+                        <Star
+                          className={`w-3.5 h-3.5 ${
+                            note.starred ? "fill-current" : ""
+                          }`}
+                        />
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => speakJapanese(front)}
                         className={`w-8 h-8 rounded-full border flex items-center justify-center transition-colors ${
                           isSpeakingText(front)
@@ -1511,7 +1636,7 @@ export default function DeckDetailPage() {
                         }
                         className={`w-8 h-8 rounded-full border flex items-center justify-center transition-colors ${
                           isEditing
-                            ? "border-amber-400 bg-amber-400/20 text-amber-600 dark:text-amber-300"
+                            ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
                             : "border-stone-200 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800 text-stone-500 dark:text-stone-300"
                         }`}
                         title="Edit kartu"
@@ -1521,7 +1646,7 @@ export default function DeckDetailPage() {
                       <button
                         type="button"
                         onClick={() => handleDeleteNote(note.id)}
-                        className="w-8 h-8 rounded-full border border-stone-200 dark:border-stone-700 hover:border-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/40 flex items-center justify-center text-stone-400 hover:text-rose-600 transition-colors"
+                        className="w-8 h-8 rounded-full border border-stone-200 dark:border-stone-700 hover:border-rose-300 dark:hover:border-rose-500/40 hover:bg-rose-50 dark:hover:bg-rose-950/40 flex items-center justify-center text-stone-400 hover:text-rose-600 dark:hover:text-rose-400 transition-colors"
                         title="Hapus kartu"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
@@ -1565,7 +1690,7 @@ export default function DeckDetailPage() {
                   {isEditing ? (
                     <form
                       onSubmit={(e) => handleSaveEdit(e, note.id)}
-                      className="space-y-3 pt-2 border-t border-stone-100 dark:border-stone-800"
+                      className="space-y-3.5 pt-3 border-t border-[var(--border)]"
                     >
                       <div className="grid sm:grid-cols-2 gap-3">
                         {defs.map((d) => (
@@ -1575,7 +1700,7 @@ export default function DeckDetailPage() {
                               d.type === "textarea" ? "sm:col-span-2" : ""
                             }
                           >
-                            <label className="block text-[11px] font-medium text-stone-500 mb-1">
+                            <label className="block text-[11px] font-semibold uppercase tracking-wider text-[var(--muted)] mb-1.5">
                               {d.label}
                             </label>
                             {d.type === "textarea" ? (
@@ -1588,7 +1713,7 @@ export default function DeckDetailPage() {
                                     [d.key]: e.target.value,
                                   }))
                                 }
-                                className="w-full rounded-xl border border-stone-200 dark:border-stone-700 bg-transparent px-3 py-2 text-sm"
+                                className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface-muted)]/55 px-3.5 py-2 text-sm text-[var(--foreground)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)] transition-colors"
                               />
                             ) : (
                               <input
@@ -1600,7 +1725,7 @@ export default function DeckDetailPage() {
                                     [d.key]: e.target.value,
                                   }))
                                 }
-                                className="w-full rounded-xl border border-stone-200 dark:border-stone-700 bg-transparent px-3 py-2 text-sm"
+                                className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface-muted)]/55 px-3.5 py-2 text-sm text-[var(--foreground)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)] transition-colors"
                               />
                             )}
                           </div>
@@ -1608,18 +1733,18 @@ export default function DeckDetailPage() {
                       </div>
                       <div className="grid sm:grid-cols-2 gap-3 pt-1">
                         <div>
-                          <label className="block text-[11px] font-medium text-stone-500 mb-1">
+                          <label className="block text-[11px] font-semibold uppercase tracking-wider text-[var(--muted)] mb-1.5">
                             Tag (pisahkan dengan koma)
                           </label>
                           <input
                             type="text"
                             value={editTags}
                             onChange={(e) => setEditTags(e.target.value)}
-                            className="w-full rounded-xl border border-stone-200 dark:border-stone-700 bg-transparent px-3 py-2 text-sm"
+                            className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface-muted)]/55 px-3.5 py-2 text-sm text-[var(--foreground)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)] transition-colors"
                           />
                         </div>
                         <div>
-                          <label className="block text-[11px] font-medium text-stone-500 mb-1">
+                          <label className="block text-[11px] font-semibold uppercase tracking-wider text-[var(--muted)] mb-1.5">
                             Pindahkan ke Deck / Subdeck
                           </label>
                           <DeckSelect
@@ -1629,18 +1754,18 @@ export default function DeckDetailPage() {
                           />
                         </div>
                       </div>
-                      <div className="flex justify-end gap-2">
+                      <div className="flex justify-end gap-2 pt-1">
                         <button
                           type="button"
                           onClick={() => setEditingNoteId(null)}
-                          className="px-3 py-1.5 text-xs text-stone-500"
+                          className="px-3.5 py-2 rounded-xl border border-[var(--border)] text-xs font-medium text-[var(--muted)] hover:text-[var(--foreground)] hover:bg-[var(--surface-muted)] transition-colors"
                         >
                           Batal
                         </button>
                         <button
                           type="submit"
                           disabled={savingEdit}
-                          className="px-4 py-1.5 rounded-xl bg-amber-400 text-stone-950 text-xs font-semibold disabled:opacity-50"
+                          className="px-4 py-2 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-xs font-semibold disabled:opacity-50 transition-colors shadow-xs"
                         >
                           {savingEdit ? "Menyimpan..." : "Simpan Perubahan"}
                         </button>
@@ -1699,7 +1824,7 @@ export default function DeckDetailPage() {
 
               {/* Fixed Floating Pagination & Card Display Controls */}
               {selectedIds.length === 0 && (
-                <div className="fixed bottom-20 md:bottom-6 left-3 right-36 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 z-30 sm:w-[calc(100%-16rem)] sm:max-w-3xl rounded-2xl bg-white/95 dark:bg-[#18181B]/95 backdrop-blur-md border border-stone-200 dark:border-stone-700 shadow-2xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs tabular-nums">
+                <div className="fixed bottom-24 md:bottom-6 left-3 right-36 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 z-30 sm:w-[calc(100%-16rem)] sm:max-w-3xl rounded-2xl bg-white/95 dark:bg-[#18181B]/95 backdrop-blur-md border border-stone-200 dark:border-stone-700 shadow-2xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs tabular-nums">
                   <div className="flex items-center gap-2">
                     {totalTermPages > 1 && (
                       <>
@@ -1712,10 +1837,9 @@ export default function DeckDetailPage() {
                           }}
                           title="Halaman sebelumnya"
                           aria-label="Halaman sebelumnya"
-                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-stone-200 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-zinc-800 disabled:opacity-40 font-medium transition-colors"
+                          className="w-8 h-8 inline-flex items-center justify-center rounded-xl border border-stone-200 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-zinc-800 disabled:opacity-40 transition-colors"
                         >
-                          <ChevronLeft className="w-3.5 h-3.5" />
-                          <span className="hidden sm:inline">Prev</span>
+                          <ChevronLeft className="w-4 h-4" />
                         </button>
 
                         <form
@@ -1783,10 +1907,9 @@ export default function DeckDetailPage() {
                           }}
                           title="Halaman berikutnya"
                           aria-label="Halaman berikutnya"
-                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-stone-200 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-zinc-800 disabled:opacity-40 font-medium transition-colors"
+                          className="w-8 h-8 inline-flex items-center justify-center rounded-xl border border-stone-200 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-zinc-800 disabled:opacity-40 transition-colors"
                         >
-                          <span className="hidden sm:inline">Next</span>
-                          <ChevronRight className="w-3.5 h-3.5" />
+                          <ChevronRight className="w-4 h-4" />
                         </button>
                       </>
                     )}
@@ -1855,7 +1978,7 @@ export default function DeckDetailPage() {
 
       {/* Floating Bulk Action Bar */}
       {selectedIds.length > 0 && (
-        <div className="fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-2rem)] max-w-2xl rounded-2xl bg-white dark:bg-[#202026] border border-stone-200 dark:border-stone-700 shadow-2xl p-3.5 space-y-3">
+        <div className="fixed bottom-24 md:bottom-6 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-2rem)] max-w-2xl rounded-2xl bg-white dark:bg-[#18181B] border border-stone-200 dark:border-stone-700 shadow-2xl p-3.5 space-y-3">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-semibold">
               {selectedIds.length} kartu dipilih
@@ -1907,6 +2030,23 @@ export default function DeckDetailPage() {
             <button
               type="button"
               disabled={bulkBusy}
+              onClick={() => runBulkAction("star")}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-700 dark:bg-amber-500/15 dark:hover:bg-amber-500/25 dark:text-amber-300 text-xs font-medium"
+            >
+              <Star className="w-3.5 h-3.5 fill-current" />
+              Bintangi
+            </button>
+            <button
+              type="button"
+              disabled={bulkBusy}
+              onClick={() => runBulkAction("unstar")}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-stone-100 hover:bg-stone-200 dark:bg-stone-800 dark:hover:bg-stone-700 text-xs font-medium"
+            >
+              Lepas Bintang
+            </button>
+            <button
+              type="button"
+              disabled={bulkBusy}
               onClick={() => runBulkAction("suspend")}
               className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-stone-100 hover:bg-stone-200 dark:bg-stone-800 dark:hover:bg-stone-700 text-xs font-medium"
             >
@@ -1925,7 +2065,7 @@ export default function DeckDetailPage() {
               type="button"
               disabled={bulkBusy}
               onClick={() => runBulkAction("delete")}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300 text-xs font-medium ml-auto"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 dark:bg-rose-950/50 dark:hover:bg-rose-900/60 dark:text-rose-300 text-xs font-medium ml-auto"
             >
               <Trash2 className="w-3.5 h-3.5" />
               Hapus
@@ -1974,6 +2114,27 @@ export default function DeckDetailPage() {
             >
               <BarChart3 className="w-3.5 h-3.5 shrink-0" />
               <span>Lihat Kemajuan Progress</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                const targetNote = contextMenu.note;
+                setContextMenu(null);
+                void toggleStarNote(targetNote);
+              }}
+              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-zinc-800 transition-colors"
+            >
+              <Star
+                className={`w-3.5 h-3.5 shrink-0 ${
+                  contextMenu.note.starred
+                    ? "text-amber-500 fill-amber-400"
+                    : "text-stone-400"
+                }`}
+              />
+              <span>
+                {contextMenu.note.starred ? "Hapus Bintang" : "Bintangi Kartu"}
+              </span>
             </button>
 
             <button
@@ -2067,7 +2228,7 @@ export default function DeckDetailPage() {
           onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
           title="Kembali ke atas"
           aria-label="Kembali ke atas"
-          className="fixed right-20 bottom-20 md:bottom-6 z-30 w-12 h-12 rounded-full bg-white dark:bg-[#18181B] border border-stone-200 dark:border-stone-700 text-stone-700 dark:text-stone-200 shadow-lg flex items-center justify-center hover:bg-stone-100 dark:hover:bg-zinc-800 hover:scale-105 active:scale-95 transition-all"
+          className="fixed right-20 bottom-24 md:bottom-6 z-30 w-12 h-12 rounded-full bg-white dark:bg-[#18181B] border border-stone-200 dark:border-stone-700 text-stone-700 dark:text-stone-200 shadow-lg flex items-center justify-center hover:bg-stone-100 dark:hover:bg-zinc-800 hover:scale-105 active:scale-95 transition-all"
         >
           <ArrowUp className="w-5 h-5" />
         </button>
