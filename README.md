@@ -70,7 +70,15 @@ Catat jadwal materi bacaan dan video/audio per tanggal, lengkapi dengan naskah b
 ### Prasyarat
 - Node.js 20+ dan npm
 
-### Instalasi & Menjalankan
+### Cara Tercepat (1-Klik di Windows)
+
+Cukup klik ganda (double-click) file **[Start-Ngapal-Jepang.bat](Start-Ngapal-Jepang.bat)** di folder utama proyek:
+
+- **Pada klik pertama**, script akan otomatis memasang dependensi (`npm install`), membuat file `.env` & database SQLite lokal tersendiri untuk pengguna tersebut, membangun aplikasi (`npm run build`), lalu menjalankan server dan membuka aplikasi langsung dalam jendela tersendiri (mode `--app` di Microsoft Edge atau Google Chrome).
+- **Pada klik berikutnya**, proses instalasi dan build dilewati sehingga aplikasi langsung terbuka dalam hitungan detik.
+- Untuk mematikan aplikasi, cukup tutup jendela terminal **Ngapal Jepang**.
+
+### Instalasi Manual (Terminal)
 
 ```bash
 # 1. Install dependencies
@@ -78,7 +86,7 @@ npm install
 
 # 2. Konfigurasi environment (opsional, untuk mengaktifkan proteksi login)
 # Buat file .env dengan:
-# DATABASE_URL="file:./prisma/dev.db"
+# DATABASE_URL="file:./dev.db"
 # APP_PASSWORD="password-opsional"
 
 # 3. Sinkronkan skema database SQLite dengan Prisma
