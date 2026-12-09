@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { CheckCircle2, Cloud, Download, Eye, EyeOff, FileText, Flower2, Moon, Package, Palette, Settings as SettingsIcon, Sliders, Snowflake, Sun } from "lucide-react";
+import { CheckCircle2, Cloud, Download, Eye, EyeOff, FileText, Flower2, Gauge, Moon, Package, Palette, Settings as SettingsIcon, Sliders, Snowflake, Sparkles, Sun } from "lucide-react";
 import { DeckSelect, type DeckSelectItem } from "@/components/DeckSelect";
 import { useFurigana, type FuriganaMode } from "@/components/FuriganaProvider";
 import { ACCENT_PRESETS, useTheme, type SeasonalTheme } from "@/components/ThemeProvider";
@@ -16,6 +16,8 @@ export default function SettingsPage() {
     accentPreset,
     customAccentHex,
     setAccentTheme,
+    performanceMode,
+    setPerformanceMode,
   } = useTheme();
   const [requestRetention, setRequestRetention] = useState(0.92);
   const [dailyNewLimit, setDailyNewLimit] = useState(20);
@@ -303,6 +305,45 @@ export default function SettingsPage() {
                 </button>
               );
             })}
+          </div>
+        </div>
+
+        {/* GPU Performance Mode */}
+        <div className="pt-4 border-t border-stone-100 dark:border-stone-800 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div className="text-xs font-semibold text-stone-800 dark:text-stone-100 flex items-center gap-1.5">
+              <Gauge className="w-3.5 h-3.5 text-[var(--accent)]" />
+              Mode Hemat GPU (Performa Maksimal)
+            </div>
+            <div className="text-[11px] text-stone-500 dark:text-stone-400">
+              Nonaktifkan animasi partikel dan blur kaca untuk menjaga GPU tetap dingin &amp; responsif.
+            </div>
+          </div>
+          <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[var(--surface-muted)] border border-[var(--border)] text-xs">
+            <button
+              type="button"
+              onClick={() => setPerformanceMode(false)}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-semibold transition-colors ${
+                !performanceMode
+                  ? "bg-[var(--surface)] text-[var(--foreground)] shadow-xs"
+                  : "text-[var(--muted)] hover:text-[var(--foreground)]"
+              }`}
+            >
+              <Sparkles className="w-3.5 h-3.5 text-[var(--accent)]" />
+              Normal
+            </button>
+            <button
+              type="button"
+              onClick={() => setPerformanceMode(true)}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-semibold transition-colors ${
+                performanceMode
+                  ? "bg-[var(--surface)] text-[var(--foreground)] shadow-xs"
+                  : "text-[var(--muted)] hover:text-[var(--foreground)]"
+              }`}
+            >
+              <Gauge className="w-3.5 h-3.5 text-emerald-500" />
+              Hemat GPU
+            </button>
           </div>
         </div>
       </div>

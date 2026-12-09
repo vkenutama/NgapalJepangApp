@@ -35,7 +35,7 @@ export const metadata: Metadata = {
     "Aplikasi flashcard bahasa Jepang yang menggabungkan FSRS fleksibel ala Anki, mode belajar bebas ala Knowt, dan pustaka Bunpou terstruktur.",
 };
 
-const THEME_INIT_SCRIPT = `(function(){try{var t=localStorage.getItem('ngapal:theme');var d=t==='dark'||(!t&&window.matchMedia('(prefers-color-scheme: dark)').matches);document.documentElement.classList.add(d?'dark':'light');}catch(e){}})();`;
+const THEME_INIT_SCRIPT = `(function(){try{var t=localStorage.getItem('ngapal:theme');var d=t==='dark'||(!t&&window.matchMedia('(prefers-color-scheme: dark)').matches);document.documentElement.classList.add(d?'dark':'light');if(localStorage.getItem('ngapal:perf-mode')==='true'){document.documentElement.classList.add('perf-mode');}}catch(e){}})();`;
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (

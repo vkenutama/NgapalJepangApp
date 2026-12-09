@@ -10,7 +10,7 @@ interface MeaningTextProps {
   compact?: boolean;
 }
 
-export function MeaningText({
+export const MeaningText = React.memo(function MeaningText({
   text,
   furiganaMode,
   compact = false,
@@ -45,4 +45,4 @@ export function MeaningText({
       })}
     </div>
   );
-}
+});

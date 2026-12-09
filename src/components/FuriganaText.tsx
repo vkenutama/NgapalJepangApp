@@ -104,7 +104,7 @@ function renderInlineRichText(
 const HAS_BLOCK_MARKDOWN_RE = /(^|\n)\s*(#{2,4}\s+|[-*•]\s+)/;
 const HAS_INLINE_MARKDOWN_RE = /(\*\*[^*]+\*\*|\*[^*\n]+\*|`[^`]+`)/;
 
-export function FuriganaText({
+export const FuriganaText = React.memo(function FuriganaText({
   text,
   mode,
   showFurigana,
@@ -230,4 +230,4 @@ export function FuriganaText({
       })}
     </div>
   );
-}
+});

@@ -554,7 +554,7 @@ function BrowsePageInner() {
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Cari kata, pola bunpou, arti, contoh, atau tag..."
-                className="w-full pl-9 pr-4 py-2 rounded-full bg-white dark:bg-[#18181B] border border-stone-200 dark:border-stone-800 text-sm focus:outline-none focus:ring-2 focus:ring-amber-400"
+                className="w-full pl-9 pr-4 py-2 rounded-full bg-white dark:bg-[#18181B] border border-stone-200 dark:border-stone-800 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
               />
             </div>
 
@@ -573,7 +573,7 @@ function BrowsePageInner() {
                       }}
                       className="inline-flex items-center gap-1.5 px-3 py-2 rounded-full border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#18181B] text-xs font-medium"
                     >
-                      <CheckSquare className="w-3.5 h-3.5 text-amber-500" />
+                      <CheckSquare className="w-3.5 h-3.5 text-[var(--accent)]" />
                       {filteredNotes.every((n) => selectedIds.includes(n.id))
                         ? "Batal Semua"
                         : `Pilih Semua (${filteredNotes.length})`}
@@ -635,7 +635,7 @@ function BrowsePageInner() {
                     key={note.id}
                     className={`rounded-2xl bg-white dark:bg-[#18181B] border p-4 space-y-3 shadow-xs transition-colors ${
                       isSelected
-                        ? "border-amber-400 ring-1 ring-amber-400/50"
+                        ? "border-[var(--accent)] ring-1 ring-[var(--accent)]/40"
                         : "border-stone-200/90 dark:border-stone-800"
                     }`}
                   >
@@ -646,10 +646,10 @@ function BrowsePageInner() {
                           <button
                             type="button"
                             onClick={() => toggleSelect(note.id)}
-                            className="text-stone-400 hover:text-amber-500 dark:hover:text-amber-400"
+                            className="text-stone-400 hover:text-[var(--accent)]"
                           >
                             {isSelected ? (
-                              <CheckSquare className="w-4 h-4 text-amber-500" />
+                              <CheckSquare className="w-4 h-4 text-[var(--accent)]" />
                             ) : (
                               <Square className="w-4 h-4" />
                             )}
@@ -1032,7 +1032,7 @@ function BrowsePageInner() {
               type="button"
               disabled={bulkBusy || !bulkTargetDeckId}
               onClick={() => runBulkAction("move")}
-              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-stone-950 text-xs font-semibold disabled:opacity-50 shrink-0"
+              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-xs font-semibold disabled:opacity-50 transition-colors shrink-0"
             >
               <FolderInput className="w-3.5 h-3.5" />
               Pindahkan

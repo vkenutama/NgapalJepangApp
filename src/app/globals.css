@@ -150,17 +150,6 @@ ruby.ruby-hover:focus-within rt {
   animation-name: sakura-fall;
   animation-timing-function: linear;
   animation-iteration-count: infinite;
-  filter: drop-shadow(0 0 5px rgba(226, 134, 162, 0.32));
-}
-
-html.dark .sakura-petal {
-  filter: drop-shadow(0 0 7px rgba(244, 184, 204, 0.42));
-}
-
-@media (prefers-color-scheme: dark) {
-  :root:not(.light) .sakura-petal {
-    filter: drop-shadow(0 0 7px rgba(244, 184, 204, 0.42));
-  }
 }
 
 /* Seasonal backdrop scene animations */
@@ -390,11 +379,22 @@ html.dark .sakura-petal {
   animation-name: sakura-fall;
   animation-timing-function: linear;
   animation-iteration-count: infinite;
-  filter: drop-shadow(0 0 4px rgba(125, 190, 235, 0.45));
 }
 
-html.dark .seasonal-flake {
-  filter: drop-shadow(0 0 5px rgba(200, 225, 255, 0.55));
+html.page-hidden .sakura-petal,
+html.page-hidden .seasonal-flake,
+html.page-hidden .seasonal-twinkle,
+html.page-hidden .seasonal-glow,
+html.page-hidden .seasonal-bulb,
+html.page-hidden .seasonal-sway,
+html.page-hidden .seasonal-tree-sway,
+html.page-hidden .seasonal-aurora,
+html.page-hidden .seasonal-cloud,
+html.page-hidden .santa-sleigh-0,
+html.page-hidden .santa-sleigh-1,
+html.page-hidden .santa-sleigh-2,
+html.page-hidden .santa-sleigh-3 {
+  animation-play-state: paused !important;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -412,6 +412,13 @@ html.dark .seasonal-flake {
   .streak-fire-ring::before,
   .seasonal-tree-sway,
   .seasonal-sway,
+  .seasonal-twinkle,
+  .seasonal-glow,
+  .seasonal-bulb,
+  .seasonal-aurora,
+  .seasonal-cloud,
+  .sakura-petal,
+  .seasonal-flake,
   .santa-sleigh-0,
   .santa-sleigh-1,
   .santa-sleigh-2,
@@ -426,53 +433,18 @@ html.dark .seasonal-flake {
   }
 }
 
-/* Active Streak Fire Border Effect (Refined Warm Ember) */
-@property --streak-angle {
-  syntax: "<angle>";
-  initial-value: 0deg;
-  inherits: false;
-}
-
-@keyframes streak-fire-orbit {
-  from {
-    --streak-angle: 0deg;
-  }
-  to {
-    --streak-angle: 360deg;
-  }
-}
-
-@keyframes streak-ember-pulse {
-  0%,
-  100% {
-    box-shadow:
-      0 4px 18px -6px rgba(245, 158, 11, 0.2),
-      0 0 10px -4px rgba(249, 115, 22, 0.14);
-  }
-  50% {
-    box-shadow:
-      0 6px 24px -5px rgba(249, 115, 22, 0.3),
-      0 0 14px -4px rgba(245, 158, 11, 0.2);
-  }
-}
-
+/* Active Streak Fire Border Effect (Static GPU-friendly Warm Ember) */
 .streak-fire-ring {
   position: relative;
   padding: 1px;
   border-radius: 1rem;
-  background: conic-gradient(
-    from var(--streak-angle),
-    rgba(245, 158, 11, 0.16) 0deg,
-    rgba(245, 158, 11, 0.16) 210deg,
-    rgba(249, 115, 22, 0.55) 265deg,
-    rgba(251, 191, 36, 0.85) 300deg,
-    rgba(254, 240, 138, 0.9) 315deg,
-    rgba(249, 115, 22, 0.45) 335deg,
-    rgba(245, 158, 11, 0.16) 360deg
+  background: linear-gradient(
+    135deg,
+    rgba(251, 191, 36, 0.72),
+    rgba(249, 115, 22, 0.48),
+    rgba(245, 158, 11, 0.22)
   );
-  animation:
-    streak-fire-orbit 5.5s linear infinite,
-    streak-ember-pulse 3.6s ease-in-out infinite;
+  box-shadow: 0 4px 18px -6px rgba(245, 158, 11, 0.22);
 }
 
 .streak-fire-inner {
@@ -491,13 +463,14 @@ html.dark .seasonal-flake {
 /* Apple Liquid Glass Material */
 @layer components {
   .liquid-glass {
+    contain: layout paint;
     background: linear-gradient(
       180deg,
       rgba(255, 255, 255, 0.88) 0%,
       rgba(255, 255, 255, 0.74) 100%
     );
-    backdrop-filter: blur(28px) saturate(180%) brightness(1.03);
-    -webkit-backdrop-filter: blur(28px) saturate(180%) brightness(1.03);
+    backdrop-filter: blur(12px) saturate(135%);
+    -webkit-backdrop-filter: blur(12px) saturate(135%);
     border: 1px solid rgba(255, 255, 255, 0.82);
     box-shadow:
       inset 0 1px 0 0 rgba(255, 255, 255, 0.96),
@@ -513,8 +486,8 @@ html.dark .liquid-glass {
     rgba(32, 32, 38, 0.92) 0%,
     rgba(24, 24, 27, 0.86) 100%
   );
-  backdrop-filter: blur(28px) saturate(175%) brightness(1.04);
-  -webkit-backdrop-filter: blur(28px) saturate(175%) brightness(1.04);
+  backdrop-filter: blur(12px) saturate(135%);
+  -webkit-backdrop-filter: blur(12px) saturate(135%);
   border: 1px solid rgba(255, 255, 255, 0.16);
   box-shadow:
     inset 0 1px 0 0 rgba(255, 255, 255, 0.22),
@@ -530,8 +503,8 @@ html.dark .liquid-glass {
       rgba(32, 32, 38, 0.92) 0%,
       rgba(24, 24, 27, 0.86) 100%
     );
-    backdrop-filter: blur(28px) saturate(175%) brightness(1.04);
-    -webkit-backdrop-filter: blur(28px) saturate(175%) brightness(1.04);
+    backdrop-filter: blur(12px) saturate(135%);
+    -webkit-backdrop-filter: blur(12px) saturate(135%);
     border: 1px solid rgba(255, 255, 255, 0.16);
     box-shadow:
       inset 0 1px 0 0 rgba(255, 255, 255, 0.22),
@@ -641,6 +614,43 @@ html.dark .liquid-glass-pill-active {
   .liquid-glass-sheen {
     display: none;
   }
+}
+
+/* Mode Hemat GPU (Performa Maksimal) */
+html.perf-mode .liquid-glass {
+  background: var(--surface) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border-color: var(--border) !important;
+}
+
+html.perf-mode .liquid-glass-sheen {
+  display: none !important;
+}
+
+html.perf-mode .sakura-petal,
+html.perf-mode .seasonal-flake,
+html.perf-mode .seasonal-twinkle,
+html.perf-mode .seasonal-glow,
+html.perf-mode .seasonal-bulb,
+html.perf-mode .seasonal-sway,
+html.perf-mode .seasonal-tree-sway,
+html.perf-mode .seasonal-aurora,
+html.perf-mode .seasonal-cloud,
+html.perf-mode .santa-sleigh-0,
+html.perf-mode .santa-sleigh-1,
+html.perf-mode .santa-sleigh-2,
+html.perf-mode .santa-sleigh-3 {
+  animation: none !important;
+}
+
+html.perf-mode .sakura-petal,
+html.perf-mode .seasonal-flake,
+html.perf-mode .santa-sleigh-0,
+html.perf-mode .santa-sleigh-1,
+html.perf-mode .santa-sleigh-2,
+html.perf-mode .santa-sleigh-3 {
+  display: none !important;
 }
 
 /* 3D Flashcard Flip */

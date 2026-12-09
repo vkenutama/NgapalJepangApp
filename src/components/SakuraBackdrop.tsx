@@ -52,8 +52,8 @@ function buildFalling(
   });
 }
 
-const PETALS = buildFalling(18, 4242, 9, 17, 0.2, 0.38);
-const FLAKES = buildFalling(26, 9137, 7, 15, 0.3, 0.6);
+const PETALS = buildFalling(8, 4242, 9, 17, 0.2, 0.38);
+const FLAKES = buildFalling(12, 9137, 7, 15, 0.3, 0.6);
 
 interface StarConfig {
   x: number;
@@ -167,7 +167,7 @@ function fallingStyle(p: FlakeConfig, size: number): React.CSSProperties {
 }
 
 /* ───────────────────────────── Sakura (Dusk) ───────────────────────────── */
-function SakuraScene() {
+function SakuraScene({ performanceMode }: { performanceMode: boolean }) {
   return (
     <div
       aria-hidden="true"
@@ -176,28 +176,35 @@ function SakuraScene() {
       {/* Twilight sky wash */}
       <div className="absolute inset-x-0 top-0 h-[55vh] bg-gradient-to-b from-[#95a4e2]/12 via-[#f2b5c7]/8 to-transparent dark:from-[#95a4e2]/10 dark:via-[#f2b5c7]/6" />
 
-      {/* Moon with halo */}
+      {/* Moon with radial halo (no blur filter cost) */}
       <div className="absolute top-[7%] right-[10%]">
-        <div className="absolute -inset-10 rounded-full bg-[#f6d7c3]/40 dark:bg-[#c9d3ff]/15 blur-2xl" />
-        <div className="relative w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-gradient-to-br from-[#fff1e0] to-[#f7cfae] dark:from-[#f4f1ff] dark:to-[#c9d3ff] opacity-70 dark:opacity-55 shadow-[0_0_40px_rgba(247,207,174,0.55)] dark:shadow-[0_0_44px_rgba(201,211,255,0.4)]" />
+        <div
+          className="absolute -inset-12 rounded-full pointer-events-none"
+          style={{
+            background:
+              "radial-gradient(circle, rgba(246,215,195,0.42) 0%, rgba(246,215,195,0) 70%)",
+          }}
+        />
+        <div className="relative w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-gradient-to-br from-[#fff1e0] to-[#f7cfae] dark:from-[#f4f1ff] dark:to-[#c9d3ff] opacity-70 dark:opacity-55 shadow-[0_0_24px_rgba(247,207,174,0.35)] dark:shadow-[0_0_26px_rgba(201,211,255,0.28)]" />
       </div>
 
-      {/* Drifting clouds */}
+      {/* Lightweight static clouds */}
       {[
-        { top: "13%", w: 300, h: 26, d: "130s", delay: "-20s", o: 0.5 },
-        { top: "24%", w: 220, h: 20, d: "170s", delay: "-95s", o: 0.4 },
-        { top: "8%", w: 180, h: 16, d: "150s", delay: "-60s", o: 0.35 },
+        { top: "13%", left: "16%", w: 300, h: 36, o: 0.45 },
+        { top: "24%", left: "58%", w: 220, h: 28, o: 0.35 },
+        { top: "8%", left: "40%", w: 180, h: 22, o: 0.3 },
       ].map((c, i) => (
         <div
           key={i}
-          className="seasonal-cloud absolute left-0 rounded-full blur-xl bg-white/70 dark:bg-[#aab4e8]/20"
+          className="absolute rounded-full"
           style={{
             top: c.top,
+            left: c.left,
             width: c.w,
             height: c.h,
             opacity: c.o,
-            animationDuration: c.d,
-            animationDelay: c.delay,
+            background:
+              "radial-gradient(ellipse at center, rgba(255,255,255,0.65) 0%, rgba(255,255,255,0) 72%)",
           }}
         />
       ))}
@@ -282,8 +289,12 @@ function SakuraScene() {
         ].map((l, i) => (
           <g
             key={i}
-            className="seasonal-sway"
-            style={{ animationDelay: l.d, animationDuration: `${6 + i}s` }}
+            className={performanceMode ? undefined : "seasonal-sway"}
+            style={
+              performanceMode
+                ? undefined
+                : { animationDelay: l.d, animationDuration: `${6 + i}s` }
+            }
           >
             <line
               x1={l.x}
@@ -302,7 +313,7 @@ function SakuraScene() {
                 ry="34"
                 fill="#ff9aa8"
                 opacity="0.25"
-                className="seasonal-glow"
+                className={performanceMode ? undefined : "seasonal-glow"}
               />
               <rect x="-9" y="0" width="18" height="5" rx="2" fill="#5a3a44" />
               <ellipse cx="0" cy="22" rx="20" ry="22" fill="url(#sk-lantern)" />
@@ -324,10 +335,10 @@ function SakuraScene() {
       {/* Landscape: Fuji, hills, blossom trees, torii */}
       <div className="absolute inset-x-0 bottom-0 h-[46vh] min-h-[280px] max-h-[460px]">
         <div
-          className="absolute left-1/2 bottom-[22%] -translate-x-1/2 w-[560px] h-[260px] rounded-full blur-3xl opacity-50 dark:opacity-35"
+          className="absolute left-1/2 bottom-[22%] -translate-x-1/2 w-[560px] h-[260px] rounded-full opacity-55 dark:opacity-40"
           style={{
             background:
-              "radial-gradient(circle, rgba(149,164,226,0.24) 0%, rgba(242,181,199,0.16) 48%, transparent 72%)",
+              "radial-gradient(circle, rgba(149,164,226,0.22) 0%, rgba(242,181,199,0.14) 48%, transparent 72%)",
           }}
         />
 
@@ -413,49 +424,54 @@ function SakuraScene() {
       </div>
 
       {/* Falling petals & blossoms */}
-      {PETALS.map((p, idx) => (
-        <span
-          key={idx}
-          className="sakura-petal absolute -top-8"
-          style={fallingStyle(p, p.size)}
-        >
-          {p.kind === 0 ? (
-            <svg
-              viewBox="-12 -12 24 24"
-              className="w-full h-full text-[#f0a5bb] dark:text-[#f2b5c7]"
-            >
-              {[0, 72, 144, 216, 288].map((a) => (
-                <ellipse
-                  key={a}
-                  cx="0"
-                  cy="-5.6"
-                  rx="3.7"
-                  ry="5.2"
-                  transform={`rotate(${a})`}
-                  fill="currentColor"
-                />
-              ))}
-              <circle r="2" className="fill-[#fbe08a]" />
-            </svg>
-          ) : (
-            <svg
-              viewBox="0 0 24 24"
-              fill="currentColor"
-              className="w-full h-full text-[#e79ab0] dark:text-[#f2b5c7]"
-            >
-              <path d="M12 2C9.5 6 7 9.5 7 13.5C7 17 9.2 19.8 12 21C14.8 19.8 17 17 17 13.5C17 9.5 14.5 6 12 2ZM12 5.2C12.8 7.5 13.5 9.8 13.5 12.2C13.5 14.8 12.8 16.8 12 18.2C11.2 16.8 10.5 14.8 10.5 12.2C10.5 9.8 11.2 7.5 12 5.2Z" />
-            </svg>
-          )}
-        </span>
-      ))}
+      {!performanceMode &&
+        PETALS.map((p, idx) => (
+          <span
+            key={idx}
+            className="sakura-petal absolute -top-8"
+            style={fallingStyle(p, p.size)}
+          >
+            {p.kind === 0 ? (
+              <svg
+                viewBox="-12 -12 24 24"
+                className="w-full h-full text-[#f0a5bb] dark:text-[#f2b5c7]"
+              >
+                {[0, 72, 144, 216, 288].map((a) => (
+                  <ellipse
+                    key={a}
+                    cx="0"
+                    cy="-5.6"
+                    rx="3.7"
+                    ry="5.2"
+                    transform={`rotate(${a})`}
+                    fill="currentColor"
+                  />
+                ))}
+                <circle r="2" className="fill-[#fbe08a]" />
+              </svg>
+            ) : (
+              <svg
+                viewBox="0 0 24 24"
+                fill="currentColor"
+                className="w-full h-full text-[#e79ab0] dark:text-[#f2b5c7]"
+              >
+                <path d="M12 2C9.5 6 7 9.5 7 13.5C7 17 9.2 19.8 12 21C14.8 19.8 17 17 17 13.5C17 9.5 14.5 6 12 2ZM12 5.2C12.8 7.5 13.5 9.8 13.5 12.2C13.5 14.8 12.8 16.8 12 18.2C11.2 16.8 10.5 14.8 10.5 12.2C10.5 9.8 11.2 7.5 12 5.2Z" />
+              </svg>
+            )}
+          </span>
+        ))}
     </div>
   );
 }
 
 /* ─────────────────────────── Christmas (Winter Night / Day) ─────────────────────────── */
-function ChristmasScene({ isLight }: { isLight: boolean }) {
-  const [flightIdx, setFlightIdx] = React.useState(0);
-
+function ChristmasScene({
+  isLight,
+  performanceMode,
+}: {
+  isLight: boolean;
+  performanceMode: boolean;
+}) {
   return (
     <div
       aria-hidden="true"
@@ -464,27 +480,25 @@ function ChristmasScene({ isLight }: { isLight: boolean }) {
       {/* Night sky wash */}
       <div className="absolute inset-x-0 top-0 h-[60vh] bg-gradient-to-b from-[#3b6bd6]/10 via-[#8b5cf6]/6 to-transparent dark:from-[#4f7cff]/14 dark:via-[#7c5cff]/8" />
 
-      {/* Aurora ribbons */}
+      {/* Lightweight static aurora washes (no blur-3xl animation) */}
       <div className="absolute inset-x-0 top-0 h-[44vh] overflow-hidden">
         <div
-          className="seasonal-aurora absolute -left-[10%] top-[6%] w-[75%] h-[34%] blur-3xl opacity-40 dark:opacity-60"
+          className="absolute -left-[10%] top-[6%] w-[75%] h-[42%] opacity-40 dark:opacity-55"
           style={{
             background:
-              "linear-gradient(90deg, transparent 0%, rgba(52,211,153,0.55) 30%, rgba(56,189,248,0.5) 60%, transparent 100%)",
+              "radial-gradient(ellipse at 50% 50%, rgba(52,211,153,0.28) 0%, rgba(56,189,248,0.22) 45%, transparent 75%)",
           }}
         />
         <div
-          className="seasonal-aurora absolute -right-[8%] top-[16%] w-[65%] h-[30%] blur-3xl opacity-30 dark:opacity-50"
+          className="absolute -right-[8%] top-[16%] w-[65%] h-[38%] opacity-30 dark:opacity-45"
           style={{
-            animationDelay: "-7s",
-            animationDuration: "21s",
             background:
-              "linear-gradient(90deg, transparent 0%, rgba(167,139,250,0.55) 35%, rgba(244,114,182,0.4) 70%, transparent 100%)",
+              "radial-gradient(ellipse at 50% 50%, rgba(167,139,250,0.28) 0%, rgba(244,114,182,0.18) 50%, transparent 75%)",
           }}
         />
       </div>
 
-      {/* Twinkling stars */}
+      {/* Static stars */}
       <svg
         className="absolute inset-x-0 top-0 w-full h-[46vh]"
         preserveAspectRatio="none"
@@ -496,8 +510,7 @@ function ChristmasScene({ isLight }: { isLight: boolean }) {
             cx={s.x}
             cy={s.y}
             r={s.r * 0.22}
-            className="seasonal-twinkle fill-amber-400 dark:fill-amber-100"
-            style={{ animationDelay: s.delay, animationDuration: s.duration }}
+            className="fill-amber-400/80 dark:fill-amber-100/80"
           />
         ))}
       </svg>
@@ -506,11 +519,16 @@ function ChristmasScene({ isLight }: { isLight: boolean }) {
       <div className="absolute top-[8%] right-[9%]">
         {isLight ? (
           <>
-            <div className="absolute -inset-8 rounded-full bg-amber-300/35 blur-2xl" />
+            <div
+              className="absolute -inset-10 rounded-full pointer-events-none"
+              style={{
+                background:
+                  "radial-gradient(circle, rgba(252,211,77,0.38) 0%, rgba(252,211,77,0) 70%)",
+              }}
+            />
             <svg
               viewBox="0 0 64 64"
               className="relative w-14 h-14 sm:w-[72px] sm:h-[72px] text-amber-400 opacity-90"
-              style={{ filter: "drop-shadow(0 0 14px rgba(251,191,36,0.55))" }}
             >
               <circle cx="32" cy="32" r="14" fill="currentColor" />
               <g stroke="currentColor" strokeWidth="3" strokeLinecap="round">
@@ -527,11 +545,16 @@ function ChristmasScene({ isLight }: { isLight: boolean }) {
           </>
         ) : (
           <>
-            <div className="absolute -inset-8 rounded-full bg-amber-200/30 dark:bg-amber-100/15 blur-2xl" />
+            <div
+              className="absolute -inset-10 rounded-full pointer-events-none"
+              style={{
+                background:
+                  "radial-gradient(circle, rgba(253,230,138,0.22) 0%, rgba(253,230,138,0) 70%)",
+              }}
+            />
             <svg
               viewBox="0 0 64 64"
               className="relative w-14 h-14 sm:w-[72px] sm:h-[72px] text-amber-300 dark:text-amber-100 opacity-80 dark:opacity-70"
-              style={{ filter: "drop-shadow(0 0 10px rgba(253,224,130,0.55))" }}
             >
               <path
                 d="M44 6a26 26 0 1 0 14 40A22 22 0 0 1 44 6z"
@@ -542,17 +565,14 @@ function ChristmasScene({ isLight }: { isLight: boolean }) {
         )}
       </div>
 
-      {/* Santa Claus Sleigh & Reindeer Silhouette (alternates trajectories across the sky) */}
-      <div
-        key={flightIdx}
-        onAnimationIteration={() => setFlightIdx((i) => (i + 1) % 4)}
-        className={`santa-sleigh-${flightIdx} absolute top-0 left-0 pointer-events-none select-none`}
-      >
-        <svg
-          viewBox="0 0 210 48"
-          className="w-40 sm:w-52 h-auto text-slate-700/75 dark:text-slate-100/70 drop-shadow-[0_0_8px_rgba(253,224,71,0.28)]"
-          fill="currentColor"
-        >
+      {/* Santa Claus Sleigh & Reindeer Silhouette (CSS-only trajectory, zero React re-renders) */}
+      {!performanceMode && (
+        <div className="santa-sleigh-0 absolute top-0 left-0 pointer-events-none select-none">
+          <svg
+            viewBox="0 0 210 48"
+            className="w-40 sm:w-52 h-auto text-slate-700/75 dark:text-slate-100/70"
+            fill="currentColor"
+          >
           {/* Stardust trail behind sleigh */}
           <circle cx="6" cy="30" r="1.4" className="fill-amber-200/70" />
           <circle cx="16" cy="27" r="1.8" className="fill-amber-300/80" />
@@ -607,11 +627,11 @@ function ChristmasScene({ isLight }: { isLight: boolean }) {
               cy="6.2"
               r="1.7"
               className="fill-rose-400"
-              style={{ filter: "drop-shadow(0 0 5px rgba(251, 113, 133, 0.95))" }}
             />
           </g>
         </svg>
       </div>
+      )}
 
       {/* String-lights garland */}
       <svg
@@ -631,23 +651,20 @@ function ChristmasScene({ isLight }: { isLight: boolean }) {
             cx={b.x}
             cy={b.y}
             r="5"
-            className={`seasonal-bulb ${b.color}`}
-            style={{
-              animationDelay: b.delay,
-              filter: "drop-shadow(0 0 5px currentColor)",
-            }}
+            className={`${performanceMode ? "" : "seasonal-bulb "}${b.color}`}
+            style={performanceMode ? undefined : { animationDelay: b.delay }}
           />
         ))}
       </svg>
 
       {/* Winter village landscape */}
       <div className="absolute inset-x-0 bottom-0 h-[48vh] min-h-[290px] max-h-[480px]">
-        {/* Warm glow around the tree */}
+        {/* Warm glow around the tree (radial gradient, no blur-3xl) */}
         <div
-          className="absolute left-1/2 bottom-[20%] -translate-x-1/2 w-[600px] h-[300px] rounded-full blur-3xl opacity-50 dark:opacity-40"
+          className="absolute left-1/2 bottom-[20%] -translate-x-1/2 w-[600px] h-[300px] rounded-full opacity-55 dark:opacity-45"
           style={{
             background:
-              "radial-gradient(circle, rgba(245,158,11,0.24) 0%, rgba(16,185,129,0.14) 46%, rgba(244,63,94,0.08) 70%, transparent 82%)",
+              "radial-gradient(circle, rgba(245,158,11,0.22) 0%, rgba(16,185,129,0.12) 46%, rgba(244,63,94,0.06) 70%, transparent 82%)",
           }}
         />
 
@@ -678,19 +695,12 @@ function ChristmasScene({ isLight }: { isLight: boolean }) {
             className="text-sky-400 dark:text-slate-300"
           />
 
-          {/* Pine forest */}
+          {/* Pine forest (static for low GPU usage) */}
           <g fill="url(#xm-pine)" className="text-emerald-700 dark:text-emerald-400">
             {FOREST.map((p, i) => {
               const base = 352 + (i % 3) * 4;
               return (
-                <g
-                  key={i}
-                  className="seasonal-tree-sway"
-                  style={{
-                    animationDelay: `-${f((i * 0.65) % 6)}s`,
-                    animationDuration: `${5.5 + (i % 4) * 0.9}s`,
-                  }}
-                >
+                <g key={i}>
                   <polygon
                     points={`${p.x},${base - p.h} ${p.x - p.w / 2},${base - p.h * 0.34} ${p.x + p.w / 2},${base - p.h * 0.34}`}
                   />
@@ -709,14 +719,17 @@ function ChristmasScene({ isLight }: { isLight: boolean }) {
             <polygon points="-6,42 48,6 100,42 94,42 48,14 0,42" className="fill-white/70 dark:fill-slate-100/60" />
             <rect x="72" y="2" width="12" height="22" className="fill-[#5a3f35]/55 dark:fill-[#6d4d41]/60" />
             <rect x="70" y="-1" width="16" height="5" rx="2" className="fill-white/70 dark:fill-slate-100/60" />
-            <rect x="14" y="58" width="30" height="26" rx="2" fill="url(#xm-window)" className="seasonal-glow" />
+            <rect x="14" y="58" width="30" height="26" rx="2" fill="url(#xm-window)" />
             <path d="M29 58 V84 M14 71 H44" stroke="#5a3f35" strokeWidth="2" opacity="0.55" />
             <rect x="58" y="62" width="22" height="40" rx="2" className="fill-[#5a3f35]/60" />
           </g>
 
-          {/* Hero Christmas tree (gently swaying with its lights and star) */}
+          {/* Hero Christmas tree */}
           <rect x="708" y="372" width="24" height="26" className="fill-[#7a5a4a]/55" />
-          <g className="seasonal-tree-sway" style={{ animationDuration: "8s" }}>
+          <g
+            className={performanceMode ? undefined : "seasonal-tree-sway"}
+            style={performanceMode ? undefined : { animationDuration: "8s" }}
+          >
             <g fill="url(#xm-pine)" className="text-emerald-700 dark:text-emerald-400">
               <polygon points="720,128 676,222 764,222" />
               <polygon points="720,172 658,286 782,286" />
@@ -730,19 +743,17 @@ function ChristmasScene({ isLight }: { isLight: boolean }) {
                 cx={l.x}
                 cy={l.y}
                 r="4"
-                className={`seasonal-bulb ${l.color}`}
-                style={{
-                  animationDelay: `-${f((i * 0.43) % 2.4)}s`,
-                  filter: "drop-shadow(0 0 5px currentColor)",
-                }}
+                className={`${performanceMode ? "" : "seasonal-bulb "}${l.color}`}
+                style={
+                  performanceMode
+                    ? undefined
+                    : { animationDelay: `-${f((i * 0.43) % 2.4)}s` }
+                }
               />
             ))}
 
             {/* Star on top */}
-            <g
-              className="seasonal-glow"
-              style={{ filter: "drop-shadow(0 0 10px rgba(251,191,36,0.9))" }}
-            >
+            <g className={performanceMode ? undefined : "seasonal-glow"}>
               <polygon
                 points="720,96 727,114 746,115 731,127 736,146 720,135 704,146 709,127 694,115 713,114"
                 className="fill-amber-300"
@@ -793,52 +804,58 @@ function ChristmasScene({ isLight }: { isLight: boolean }) {
       </div>
 
       {/* Falling snow */}
-      {FLAKES.map((p, idx) => (
-        <span
-          key={idx}
-          className="seasonal-flake absolute -top-8"
-          style={fallingStyle(p, p.size)}
-        >
-          {p.kind === 0 ? (
-            <svg viewBox="0 0 24 24" className="w-full h-full">
-              <circle
-                cx="12"
-                cy="12"
-                r="7"
-                className="fill-sky-300 dark:fill-white"
-              />
-            </svg>
-          ) : (
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.8"
-              strokeLinecap="round"
-              className="w-full h-full text-sky-400/90 dark:text-sky-100/90"
-            >
-              <line x1="12" y1="2" x2="12" y2="22" />
-              <line x1="3.34" y1="7" x2="20.66" y2="17" />
-              <line x1="20.66" y1="7" x2="3.34" y2="17" />
-              <path d="M9 4.5 L12 7 L15 4.5 M9 19.5 L12 17 L15 19.5" />
-            </svg>
-          )}
-        </span>
-      ))}
+      {!performanceMode &&
+        FLAKES.map((p, idx) => (
+          <span
+            key={idx}
+            className="seasonal-flake absolute -top-8"
+            style={fallingStyle(p, p.size)}
+          >
+            {p.kind === 0 ? (
+              <svg viewBox="0 0 24 24" className="w-full h-full">
+                <circle
+                  cx="12"
+                  cy="12"
+                  r="7"
+                  className="fill-sky-300 dark:fill-white"
+                />
+              </svg>
+            ) : (
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                className="w-full h-full text-sky-400/90 dark:text-sky-100/90"
+              >
+                <line x1="12" y1="2" x2="12" y2="22" />
+                <line x1="3.34" y1="7" x2="20.66" y2="17" />
+                <line x1="20.66" y1="7" x2="3.34" y2="17" />
+                <path d="M9 4.5 L12 7 L15 4.5 M9 19.5 L12 17 L15 19.5" />
+              </svg>
+            )}
+          </span>
+        ))}
     </div>
   );
 }
 
 export function SakuraBackdrop() {
-  const { seasonalTheme, theme } = useTheme();
+  const { seasonalTheme, theme, performanceMode } = useTheme();
 
   if (seasonalTheme === "none") {
     return null;
   }
 
   if (seasonalTheme === "christmas") {
-    return <ChristmasScene isLight={theme === "light"} />;
+    return (
+      <ChristmasScene
+        isLight={theme === "light"}
+        performanceMode={performanceMode}
+      />
+    );
   }
 
-  return <SakuraScene />;
+  return <SakuraScene performanceMode={performanceMode} />;
 }

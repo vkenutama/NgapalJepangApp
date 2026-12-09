@@ -5,6 +5,7 @@ import React, {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useState,
 } from "react";
 
@@ -42,6 +43,8 @@ interface ThemeContextValue {
   accentPreset: AccentPreset;
   customAccentHex: string;
   setAccentTheme: (preset: AccentPreset, customHex?: string) => void;
+  performanceMode: boolean;
+  setPerformanceMode: (enabled: boolean) => void;
 }
 
 const ThemeContext = createContext<ThemeContextValue>({
@@ -53,6 +56,8 @@ const ThemeContext = createContext<ThemeContextValue>({
   accentPreset: "indigo",
   customAccentHex: "#5d6ca8",
   setAccentTheme: () => {},
+  performanceMode: false,
+  setPerformanceMode: () => {},
 });
 
 export function useTheme() {
@@ -63,6 +68,7 @@ const STORAGE_KEY = "ngapal:theme";
 const SEASONAL_STORAGE_KEY = "ngapal:seasonal-theme";
 const ACCENT_STORAGE_KEY = "ngapal:accent-theme";
 const CUSTOM_HEX_STORAGE_KEY = "ngapal:accent-custom";
+const PERF_MODE_STORAGE_KEY = "ngapal:perf-mode";
 
 function hexToRgb(hex: string): { r: number; g: number; b: number } | null {
   const clean = hex.replace("#", "").trim();
@@ -136,6 +142,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const [seasonalTheme, setSeasonalState] = useState<SeasonalTheme>("sakura");
   const [accentPreset, setAccentPresetState] = useState<AccentPreset>("indigo");
   const [customAccentHex, setCustomAccentHexState] = useState("#5d6ca8");
+  const [performanceMode, setPerformanceModeState] = useState(false);
 
   useEffect(() => {
     if (!themeHydratedRef.current) return;
@@ -179,9 +186,25 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
       ) {
         setAccentPresetState(savedAccent);
       }
+
+      const savedPerfMode =
+        window.localStorage.getItem(PERF_MODE_STORAGE_KEY) === "true";
+      setPerformanceModeState(savedPerfMode);
+      document.documentElement.classList.toggle("perf-mode", savedPerfMode);
     } catch {
       // ignore storage errors
     }
+  }, []);
+
+  useEffect(() => {
+    const syncVisibility = () => {
+      document.documentElement.classList.toggle("page-hidden", document.hidden);
+    };
+    syncVisibility();
+    document.addEventListener("visibilitychange", syncVisibility);
+    return () => {
+      document.removeEventListener("visibilitychange", syncVisibility);
+    };
   }, []);
 
   useEffect(() => {
@@ -234,19 +257,45 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     [customAccentHex, theme]
   );
 
+  const setPerformanceMode = useCallback((enabled: boolean) => {
+    setPerformanceModeState(enabled);
+    document.documentElement.classList.toggle("perf-mode", enabled);
+    try {
+      window.localStorage.setItem(PERF_MODE_STORAGE_KEY, String(enabled));
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const contextValue = useMemo(
+    () => ({
+      theme,
+      toggleTheme,
+      setTheme,
+      seasonalTheme,
+      setSeasonalTheme,
+      accentPreset,
+      customAccentHex,
+      setAccentTheme,
+      performanceMode,
+      setPerformanceMode,
+    }),
+    [
+      theme,
+      toggleTheme,
+      setTheme,
+      seasonalTheme,
+      setSeasonalTheme,
+      accentPreset,
+      customAccentHex,
+      setAccentTheme,
+      performanceMode,
+      setPerformanceMode,
+    ]
+  );
+
   return (
-    <ThemeContext.Provider
-      value={{
-        theme,
-        toggleTheme,
-        setTheme,
-        seasonalTheme,
-        setSeasonalTheme,
-        accentPreset,
-        customAccentHex,
-        setAccentTheme,
-      }}
-    >
+    <ThemeContext.Provider value={contextValue}>
       {children}
     </ThemeContext.Provider>
   );

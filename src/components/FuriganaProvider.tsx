@@ -1,6 +1,12 @@
 "use client";
 
-import React, { createContext, useContext, useEffect, useState } from "react";
+import React, {
+  createContext,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
 
 export type FuriganaMode = "hover" | "show" | "hide";
 
@@ -33,8 +39,13 @@ export function FuriganaProvider({
       .catch(() => {});
   }, []);
 
+  const contextValue = useMemo(
+    () => ({ furiganaMode, setFuriganaMode }),
+    [furiganaMode]
+  );
+
   return (
-    <FuriganaContext.Provider value={{ furiganaMode, setFuriganaMode }}>
+    <FuriganaContext.Provider value={contextValue}>
       {children}
     </FuriganaContext.Provider>
   );

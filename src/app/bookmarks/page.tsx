@@ -396,7 +396,7 @@ export default function BookmarksPage() {
                 placeholder={
                   addKind === "kotoba" ? "contoh: 覚える" : "contoh: ～てばかりいる"
                 }
-                className="w-full rounded-xl border border-stone-200 dark:border-stone-700/80 bg-stone-50/70 dark:bg-[#18181B] px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-amber-400"
+                className="w-full rounded-xl border border-stone-200 dark:border-stone-700/80 bg-stone-50/70 dark:bg-[#18181B] px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
               />
             </div>
 
@@ -413,7 +413,7 @@ export default function BookmarksPage() {
                     ? "contoh: おぼえる"
                     : "contoh: Vて + ばかりいる"
                 }
-                className="w-full rounded-xl border border-stone-200 dark:border-stone-700/80 bg-stone-50/70 dark:bg-[#18181B] px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-amber-400"
+                className="w-full rounded-xl border border-stone-200 dark:border-stone-700/80 bg-stone-50/70 dark:bg-[#18181B] px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
               />
             </div>
           </div>
@@ -445,7 +445,7 @@ export default function BookmarksPage() {
                     value={addMeaning}
                     onChange={(e) => setAddMeaning(e.target.value)}
                     placeholder="Arti dalam bahasa Indonesia / Inggris..."
-                    className="w-full rounded-xl border border-stone-200 dark:border-stone-700/80 bg-stone-50/70 dark:bg-[#18181B] px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-amber-400"
+                    className="w-full rounded-xl border border-stone-200 dark:border-stone-700/80 bg-stone-50/70 dark:bg-[#18181B] px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
                   />
                 </div>
 
@@ -473,7 +473,7 @@ export default function BookmarksPage() {
                     value={addExample}
                     onChange={(e) => setAddExample(e.target.value)}
                     placeholder="毎日[まいにち]単語[たんご]を覚[おぼ]えます。"
-                    className="w-full rounded-xl border border-stone-200 dark:border-stone-700/80 bg-stone-50/70 dark:bg-[#18181B] px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-amber-400"
+                    className="w-full rounded-xl border border-stone-200 dark:border-stone-700/80 bg-stone-50/70 dark:bg-[#18181B] px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
                   />
                 </div>
 
@@ -486,7 +486,7 @@ export default function BookmarksPage() {
                     value={addNotes}
                     onChange={(e) => setAddNotes(e.target.value)}
                     placeholder="Catatan penggunaan, perbedaan, mnemonic..."
-                    className="w-full rounded-xl border border-stone-200 dark:border-stone-700/80 bg-stone-50/70 dark:bg-[#18181B] px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-amber-400"
+                    className="w-full rounded-xl border border-stone-200 dark:border-stone-700/80 bg-stone-50/70 dark:bg-[#18181B] px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
                   />
                 </div>
               </div>
@@ -501,7 +501,7 @@ export default function BookmarksPage() {
                     value={addSourceUrl}
                     onChange={(e) => setAddSourceUrl(e.target.value)}
                     placeholder="https://jisho.org/..."
-                    className="w-full rounded-xl border border-stone-200 dark:border-stone-700/80 bg-stone-50/70 dark:bg-[#18181B] px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-amber-400"
+                    className="w-full rounded-xl border border-stone-200 dark:border-stone-700/80 bg-stone-50/70 dark:bg-[#18181B] px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
                   />
                 </div>
                 <div>
@@ -513,7 +513,7 @@ export default function BookmarksPage() {
                     value={addTags}
                     onChange={(e) => setAddTags(e.target.value)}
                     placeholder="mis. online, N3, anime"
-                    className="w-full rounded-xl border border-stone-200 dark:border-stone-700/80 bg-stone-50/70 dark:bg-[#18181B] px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-amber-400"
+                    className="w-full rounded-xl border border-stone-200 dark:border-stone-700/80 bg-stone-50/70 dark:bg-[#18181B] px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
                   />
                 </div>
               </div>
@@ -531,7 +531,7 @@ export default function BookmarksPage() {
             <button
               type="submit"
               disabled={savingAdd}
-              className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-stone-950 text-xs font-semibold disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-xs font-semibold transition-colors disabled:opacity-50"
             >
               <Plus className="w-4 h-4" />
               {savingAdd ? "Menyimpan..." : "Simpan ke Bookmark"}
@@ -809,11 +809,11 @@ export default function BookmarksPage() {
                       <button
                         type="button"
                         onClick={() => toggleSelect(item.id)}
-                        className="mt-1 text-stone-400 hover:text-amber-500 dark:hover:text-amber-400 shrink-0"
+                        className="mt-1 text-stone-400 hover:text-[var(--accent)] shrink-0"
                         aria-label="Pilih item"
                       >
                         {isSelected ? (
-                          <CheckSquare className="w-4 h-4 text-amber-500" />
+                          <CheckSquare className="w-4 h-4 text-[var(--accent)]" />
                         ) : (
                           <Square className="w-4 h-4" />
                         )}
@@ -858,7 +858,7 @@ export default function BookmarksPage() {
                           className={`p-1 rounded-md transition-colors ${
                             isSpeakingText(item.term)
                               ? "text-rose-500 bg-rose-50 dark:bg-rose-950/40"
-                              : "text-stone-400 hover:text-amber-500 dark:hover:text-amber-400 hover:bg-stone-100 dark:hover:bg-stone-800"
+                              : "text-stone-400 hover:text-[var(--accent)] hover:bg-stone-100 dark:hover:bg-stone-800"
                           }`}
                           title={
                             isSpeakingText(item.term)
@@ -927,7 +927,7 @@ export default function BookmarksPage() {
                           disabled={promoting || !targetDeckId}
                           onClick={() => handlePromote([item.id])}
                           title="Pindahkan ke deck terpilih"
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-400/15 hover:bg-amber-400/25 text-amber-700 dark:text-amber-300 text-xs font-semibold disabled:opacity-40 transition-colors"
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[var(--accent-soft)] hover:bg-[var(--accent)] hover:text-[var(--accent-fg)] text-[var(--accent)] text-xs font-semibold disabled:opacity-40 transition-colors"
                         >
                           <ArrowRightCircle className="w-3.5 h-3.5" />
                           <span className="hidden sm:inline">Ke Deck</span>

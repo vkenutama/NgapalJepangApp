@@ -1040,7 +1040,7 @@ export default function ImmersionPage() {
                       </>
                     ) : (
                       <>
-                        <Volume2 className="w-3.5 h-3.5 text-amber-500" />
+                        <Volume2 className="w-3.5 h-3.5 text-[var(--accent)]" />
                         TTS
                       </>
                     )}
@@ -1065,7 +1065,7 @@ export default function ImmersionPage() {
 
             {/* Text Selection Mining Bar */}
             {selectedText && (
-              <div className="flex items-center justify-between gap-2 rounded-xl bg-amber-400/15 border border-amber-400/40 px-3.5 py-2 text-xs">
+              <div className="flex items-center justify-between gap-2 rounded-xl bg-[var(--accent-soft)] border border-[var(--accent)]/30 px-3.5 py-2 text-xs">
                 <span className="truncate">
                   Teks dipilih: <strong>&ldquo;{selectedText}&rdquo;</strong>
                 </span>
@@ -1078,7 +1078,7 @@ export default function ImmersionPage() {
                       sourceUrl: activeItem.sourceUrl,
                     })
                   }
-                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-amber-400 text-stone-950 font-semibold shrink-0 hover:bg-amber-300"
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] font-semibold shrink-0 transition-colors"
                 >
                   <BookmarkPlus className="w-3.5 h-3.5" />
                   Simpan ke Bookmark
@@ -1107,7 +1107,7 @@ export default function ImmersionPage() {
                 <button
                   type="button"
                   onClick={() => setShowTranslation((v) => !v)}
-                  className="text-xs font-semibold text-amber-600 dark:text-amber-400 hover:underline"
+                  className="text-xs font-semibold text-[var(--accent)] hover:underline"
                 >
                   {showTranslation
                     ? "Sembunyikan Terjemahan"
@@ -1133,7 +1133,7 @@ export default function ImmersionPage() {
             {parseQuiz(activeItem.quizJson).length > 0 && (
               <div className="space-y-2 pt-2 border-t border-stone-100 dark:border-stone-800">
                 <div className="flex items-center gap-1.5 text-xs font-semibold">
-                  <HelpCircle className="w-4 h-4 text-amber-500" />
+                  <HelpCircle className="w-4 h-4 text-[var(--accent)]" />
                   Latihan Soal Pemahaman
                 </div>
                 {parseQuiz(activeItem.quizJson).map((q, idx) => (

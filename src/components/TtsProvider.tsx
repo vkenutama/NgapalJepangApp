@@ -5,6 +5,7 @@ import React, {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -230,18 +231,21 @@ export function TtsProvider({ children }: { children: React.ReactNode }) {
       ? Math.min(100, Math.round((charIndex / currentText.length) * 100))
       : 0;
 
+  const ttsContextValue = useMemo(
+    () => ({
+      speak,
+      toggleSpeak,
+      stop,
+      isSpeakingText,
+      isPlaying,
+      isPaused,
+      currentText,
+    }),
+    [speak, toggleSpeak, stop, isSpeakingText, isPlaying, isPaused, currentText]
+  );
+
   return (
-    <TtsContext.Provider
-      value={{
-        speak,
-        toggleSpeak,
-        stop,
-        isSpeakingText,
-        isPlaying,
-        isPaused,
-        currentText,
-      }}
-    >
+    <TtsContext.Provider value={ttsContextValue}>
       {children}
 
       {visible && (

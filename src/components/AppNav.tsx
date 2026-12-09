@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
@@ -30,12 +30,14 @@ const NAV_ITEMS = [
 export function AppNav() {
   const pathname = usePathname();
   const router = useRouter();
-  const { theme, toggleTheme, seasonalTheme } = useTheme();
+  const { theme, toggleTheme, seasonalTheme, performanceMode } = useTheme();
   const [pendingBookmarks, setPendingBookmarks] = useState(0);
   const [authEnabled, setAuthEnabled] = useState(false);
+  const isLoginRoute = pathname.startsWith("/login");
+  const sheenRectRef = useRef<DOMRect | null>(null);
 
   useEffect(() => {
-    if (pathname.startsWith("/login")) return;
+    if (isLoginRoute) return;
     let active = true;
     fetch("/api/auth/status")
       .then((r) => (r.ok ? r.json() : null))
@@ -45,9 +47,17 @@ export function AppNav() {
         }
       })
       .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [isLoginRoute]);
+
+  useEffect(() => {
+    if (isLoginRoute) return;
+    let active = true;
 
     function refreshCount() {
-      fetch("/api/inbox?status=pending")
+      fetch("/api/inbox?countsOnly=true")
         .then((r) => (r.ok ? r.json() : null))
         .then((data) => {
           if (active && data?.counts) {
@@ -65,9 +75,9 @@ export function AppNav() {
       window.removeEventListener("ngapal:bookmark-added", refreshCount);
       window.removeEventListener("ngapal:note-added", refreshCount);
     };
-  }, [pathname]);
+  }, [isLoginRoute]);
 
-  if (pathname.startsWith("/login")) {
+  if (isLoginRoute) {
     return null;
   }
 
@@ -77,14 +87,23 @@ export function AppNav() {
     router.refresh();
   }
 
+  function handlePointerEnter(e: React.PointerEvent<HTMLElement>) {
+    if (performanceMode) return;
+    sheenRectRef.current = e.currentTarget.getBoundingClientRect();
+  }
+
   function handlePointerMove(e: React.PointerEvent<HTMLElement>) {
-    const rect = e.currentTarget.getBoundingClientRect();
+    if (performanceMode) return;
+    const rect =
+      sheenRectRef.current ?? e.currentTarget.getBoundingClientRect();
+    sheenRectRef.current = rect;
     e.currentTarget.style.setProperty("--lg-x", `${e.clientX - rect.left}px`);
     e.currentTarget.style.setProperty("--lg-y", `${e.clientY - rect.top}px`);
     e.currentTarget.style.setProperty("--lg-active", "1");
   }
 
   function handlePointerLeave(e: React.PointerEvent<HTMLElement>) {
+    sheenRectRef.current = null;
     e.currentTarget.style.setProperty("--lg-active", "0");
   }
 
@@ -93,9 +112,18 @@ export function AppNav() {
       {/* Desktop Top Floating Liquid Glass Header */}
       <header className="sticky top-3 z-30 px-3 sm:px-4 pointer-events-none">
         <div className="relative max-w-5xl mx-auto pointer-events-auto">
-          <NavbarSeasonalAccent seasonalTheme={seasonalTheme} layer="back" />
-          <NavbarSeasonalAccent seasonalTheme={seasonalTheme} layer="front" />
+          <NavbarSeasonalAccent
+            seasonalTheme={seasonalTheme}
+            layer="back"
+            performanceMode={performanceMode}
+          />
+          <NavbarSeasonalAccent
+            seasonalTheme={seasonalTheme}
+            layer="front"
+            performanceMode={performanceMode}
+          />
           <div
+            onPointerEnter={handlePointerEnter}
             onPointerMove={handlePointerMove}
             onPointerLeave={handlePointerLeave}
             className="relative liquid-glass px-3 sm:px-4 h-14 rounded-full flex items-center justify-between gap-2 lg:gap-3 overflow-hidden"
@@ -195,9 +223,18 @@ export function AppNav() {
         className="md:hidden fixed bottom-[max(0.75rem,env(safe-area-inset-bottom))] inset-x-3 z-40"
       >
         <div className="relative">
-          <NavbarSeasonalAccent seasonalTheme={seasonalTheme} layer="back" />
-          <NavbarSeasonalAccent seasonalTheme={seasonalTheme} layer="front" />
+          <NavbarSeasonalAccent
+            seasonalTheme={seasonalTheme}
+            layer="back"
+            performanceMode={performanceMode}
+          />
+          <NavbarSeasonalAccent
+            seasonalTheme={seasonalTheme}
+            layer="front"
+            performanceMode={performanceMode}
+          />
           <div
+            onPointerEnter={handlePointerEnter}
             onPointerMove={handlePointerMove}
             onPointerLeave={handlePointerLeave}
             className="relative rounded-[28px] liquid-glass overflow-hidden"

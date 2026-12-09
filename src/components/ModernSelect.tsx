@@ -121,12 +121,12 @@ export function ModernSelect({
                 }}
                 className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-xs transition-colors ${
                   value === ""
-                    ? "bg-amber-400/15 text-amber-800 dark:text-amber-300 font-semibold"
+                    ? "bg-[var(--accent-soft)] text-[var(--accent)] font-semibold"
                     : "text-stone-500 dark:text-stone-400 hover:bg-stone-100 dark:hover:bg-stone-800/70"
                 }`}
               >
                 <span>{emptyLabel}</span>
-                {value === "" && <Check className="w-3.5 h-3.5 text-amber-500" />}
+                {value === "" && <Check className="w-3.5 h-3.5 text-[var(--accent)]" />}
               </button>
             )}
 

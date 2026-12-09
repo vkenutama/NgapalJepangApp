@@ -1,11 +1,12 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useRef } from "react";
 import type { SeasonalTheme } from "@/components/ThemeProvider";
 
 interface NavbarSeasonalAccentProps {
   seasonalTheme: SeasonalTheme;
   layer?: "back" | "front";
+  performanceMode?: boolean;
 }
 
 interface SwingingCharmProps {
@@ -14,13 +15,12 @@ interface SwingingCharmProps {
 }
 
 function SwingingCharm({ className, children }: SwingingCharmProps) {
-  const [angle, setAngle] = useState(0);
+  const containerRef = useRef<HTMLDivElement>(null);
   const angleRef = useRef(0);
   const velRef = useRef(0);
   const draggingRef = useRef(false);
   const startXRef = useRef(0);
   const baseAngleRef = useRef(0);
-  const lastXRef = useRef(0);
   const lastTRef = useRef(0);
   const rafRef = useRef<number | null>(null);
 
@@ -29,6 +29,12 @@ function SwingingCharm({ className, children }: SwingingCharmProps) {
       if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
     };
   }, []);
+
+  function applyTransform(deg: number) {
+    if (containerRef.current) {
+      containerRef.current.style.transform = `rotate(${deg.toFixed(2)}deg)`;
+    }
+  }
 
   function stopAnim() {
     if (rafRef.current !== null) {
@@ -52,18 +58,18 @@ function SwingingCharm({ className, children }: SwingingCharmProps) {
       velRef.current += acc * dt;
       angleRef.current += velRef.current * dt;
 
-      setAngle(angleRef.current);
-
       if (
         Math.abs(angleRef.current) < 0.08 &&
         Math.abs(velRef.current) < 0.35
       ) {
         angleRef.current = 0;
         velRef.current = 0;
-        setAngle(0);
+        applyTransform(0);
         rafRef.current = null;
         return;
       }
+
+      applyTransform(angleRef.current);
       rafRef.current = requestAnimationFrame(step);
     };
 
@@ -76,7 +82,6 @@ function SwingingCharm({ className, children }: SwingingCharmProps) {
     draggingRef.current = true;
     startXRef.current = e.clientX;
     baseAngleRef.current = angleRef.current;
-    lastXRef.current = e.clientX;
     lastTRef.current = performance.now();
     velRef.current = 0;
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -100,9 +105,8 @@ function SwingingCharm({ className, children }: SwingingCharmProps) {
     velRef.current = Math.max(-320, Math.min(320, dAngle / dt));
 
     angleRef.current = clamped;
-    lastXRef.current = e.clientX;
     lastTRef.current = now;
-    setAngle(clamped);
+    applyTransform(clamped);
   }
 
   function handlePointerUp(e: React.PointerEvent<HTMLDivElement>) {
@@ -117,6 +121,7 @@ function SwingingCharm({ className, children }: SwingingCharmProps) {
   function handlePointerEnter(e: React.PointerEvent<HTMLDivElement>) {
     if (draggingRef.current) return;
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    if (document.documentElement.classList.contains("perf-mode")) return;
     const rect = e.currentTarget.getBoundingClientRect();
     const dir = e.clientX < rect.left + rect.width / 2 ? -1 : 1;
     velRef.current += dir * 85;
@@ -127,13 +132,14 @@ function SwingingCharm({ className, children }: SwingingCharmProps) {
 
   return (
     <div
+      ref={containerRef}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
       onPointerCancel={handlePointerUp}
       onPointerEnter={handlePointerEnter}
       style={{
-        transform: `rotate(${angle.toFixed(2)}deg)`,
+        transform: "rotate(0deg)",
         transformOrigin: "top center",
       }}
       className={`${className} pointer-events-auto cursor-grab active:cursor-grabbing select-none touch-none`}
@@ -196,6 +202,7 @@ const BACK_COIL_PATHS =
 export function NavbarSeasonalAccent({
   seasonalTheme,
   layer = "front",
+  performanceMode = false,
 }: NavbarSeasonalAccentProps) {
   if (seasonalTheme !== "christmas") return null;
 
@@ -261,10 +268,10 @@ export function NavbarSeasonalAccent({
             left: b.left,
             top: b.top,
             backgroundColor: b.color,
-            boxShadow: `0 0 7px 2px ${b.color}`,
-            animationDelay: b.delay,
+            boxShadow: performanceMode ? undefined : `0 0 6px 1px ${b.color}`,
+            animationDelay: performanceMode ? undefined : b.delay,
           }}
-          className="seasonal-bulb absolute w-1.5 h-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full"
+          className={`${performanceMode ? "" : "seasonal-bulb "}absolute w-1.5 h-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full`}
         />
       ))}
 
@@ -326,15 +333,15 @@ export function NavbarSeasonalAccent({
       {/* 4-point golden sparkles */}
       <svg
         viewBox="0 0 16 16"
-        className="seasonal-twinkle absolute left-0.5 top-1 w-3.5 h-3.5 drop-shadow-[0_0_4px_rgba(251,191,36,0.8)]"
+        className={`${performanceMode ? "" : "seasonal-twinkle "}absolute left-0.5 top-1 w-3.5 h-3.5`}
         fill="#fcd34d"
       >
         <path d="M8 0 L9.6 6.4 L16 8 L9.6 9.6 L8 16 L6.4 9.6 L0 8 L6.4 6.4 Z" />
       </svg>
       <svg
         viewBox="0 0 16 16"
-        style={{ animationDelay: "1.1s" }}
-        className="seasonal-twinkle absolute right-4 -top-0.5 w-3.5 h-3.5 drop-shadow-[0_0_4px_rgba(251,191,36,0.8)]"
+        style={performanceMode ? undefined : { animationDelay: "1.1s" }}
+        className={`${performanceMode ? "" : "seasonal-twinkle "}absolute right-4 -top-0.5 w-3.5 h-3.5`}
         fill="#fcd34d"
       >
         <path d="M8 0 L9.6 6.4 L16 8 L9.6 9.6 L8 16 L6.4 9.6 L0 8 L6.4 6.4 Z" />
