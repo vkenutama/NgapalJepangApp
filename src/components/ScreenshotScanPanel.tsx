@@ -441,7 +441,7 @@ export function ScreenshotScanPanel({
                 onClick={() => setNoteTypeId(nt.id)}
                 className={`px-3 py-1.5 rounded-xl text-xs font-medium border transition-colors ${
                   nt.id === noteTypeId
-                    ? "bg-amber-400 text-stone-950 border-amber-400 font-semibold"
+                    ? "bg-[var(--accent)] text-[var(--accent-fg)] border-[var(--accent)] font-semibold"
                     : "border-stone-200 dark:border-stone-700 text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800"
                 }`}
               >
@@ -554,7 +554,7 @@ export function ScreenshotScanPanel({
               onClick={() => setScriptFilter(f.id)}
               className={`px-2 py-1 rounded-lg font-medium border transition-colors ${
                 scriptFilter === f.id
-                  ? "border-amber-400 bg-amber-400/20 text-amber-800 dark:text-amber-300"
+                  ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
                   : "border-stone-200 dark:border-stone-700 text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800"
               }`}
             >
@@ -573,7 +573,7 @@ export function ScreenshotScanPanel({
           const file = e.dataTransfer.files?.[0];
           if (file) loadImageFile(file);
         }}
-        className="rounded-xl border-2 border-dashed border-stone-300 dark:border-stone-700 p-4 text-center space-y-3 hover:border-amber-400 transition-colors"
+        className="rounded-xl border-2 border-dashed border-stone-300 dark:border-stone-700 p-4 text-center space-y-3 hover:border-[var(--accent)] transition-colors"
       >
         {imagePreviewUrl ? (
           <div className="space-y-3">
@@ -587,7 +587,7 @@ export function ScreenshotScanPanel({
                 type="button"
                 disabled={scanning}
                 onClick={() => void handleScan()}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-stone-950 text-xs font-semibold disabled:opacity-50 transition-colors"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-xs font-semibold disabled:opacity-50 transition-colors"
               >
                 {scanning ? (
                   <Loader2 className="w-4 h-4 animate-spin" />
@@ -615,7 +615,7 @@ export function ScreenshotScanPanel({
           </div>
         ) : (
           <label className="flex flex-col items-center justify-center gap-2 py-4 cursor-pointer">
-            <div className="w-10 h-10 rounded-full bg-amber-100 dark:bg-amber-500/15 text-amber-700 dark:text-amber-300 flex items-center justify-center">
+            <div className="w-10 h-10 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] flex items-center justify-center">
               <ClipboardPaste className="w-5 h-5" />
             </div>
             <div className="space-y-0.5">

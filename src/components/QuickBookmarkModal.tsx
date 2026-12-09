@@ -103,7 +103,7 @@ export function QuickBookmarkModal({
       >
         <div className="flex items-center justify-between gap-3 pb-2 border-b border-stone-100 dark:border-stone-800">
           <div className="flex items-center gap-2">
-            <Bookmark className="w-4 h-4 text-amber-500" />
+            <Bookmark className="w-4 h-4 text-[var(--accent)]" />
             <h2 className="text-base font-bold tracking-tight">
               Simpan ke Bookmark
             </h2>
@@ -143,7 +143,7 @@ export function QuickBookmarkModal({
                 }}
                 className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
                   kind === k
-                    ? "bg-amber-400 text-stone-950 shadow-xs"
+                    ? "bg-[var(--accent)] text-[var(--accent-fg)] shadow-xs"
                     : "text-stone-500 hover:text-stone-900 dark:text-stone-400 dark:hover:text-stone-100"
                 }`}
               >
@@ -167,7 +167,7 @@ export function QuickBookmarkModal({
                 placeholder={
                   kind === "kotoba" ? "contoh: 覚える" : "contoh: ～てばかりいる"
                 }
-                className="w-full rounded-xl border border-stone-200 dark:border-stone-700/80 bg-stone-50/70 dark:bg-[#18181B] focus:bg-white dark:focus:bg-[#18181B] px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-amber-400"
+                className="w-full rounded-xl border border-stone-200 dark:border-stone-700/80 bg-stone-50/70 dark:bg-[#18181B] focus:bg-white dark:focus:bg-[#18181B] px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
               />
             </div>
 
@@ -184,7 +184,7 @@ export function QuickBookmarkModal({
                     ? "contoh: おぼえる"
                     : "contoh: Vて + ばかりいる"
                 }
-                className="w-full rounded-xl border border-stone-200 dark:border-stone-700/80 bg-stone-50/70 dark:bg-[#18181B] focus:bg-white dark:focus:bg-[#18181B] px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-amber-400"
+                className="w-full rounded-xl border border-stone-200 dark:border-stone-700/80 bg-stone-50/70 dark:bg-[#18181B] focus:bg-white dark:focus:bg-[#18181B] px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
               />
             </div>
           </div>
@@ -216,7 +216,7 @@ export function QuickBookmarkModal({
                     value={meaning}
                     onChange={(e) => setMeaning(e.target.value)}
                     placeholder="Arti dalam bahasa Indonesia..."
-                    className="w-full rounded-xl border border-stone-200 dark:border-stone-700/80 bg-stone-50/70 dark:bg-[#18181B] focus:bg-white dark:focus:bg-[#18181B] px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-amber-400"
+                    className="w-full rounded-xl border border-stone-200 dark:border-stone-700/80 bg-stone-50/70 dark:bg-[#18181B] focus:bg-white dark:focus:bg-[#18181B] px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
                   />
                 </div>
 
@@ -243,13 +243,13 @@ export function QuickBookmarkModal({
                   value={example}
                   onChange={(e) => setExample(e.target.value)}
                   placeholder="毎日[まいにち]単語[たんご]を覚[おぼ]えます。"
-                  className="w-full rounded-xl border border-stone-200 dark:border-stone-700/80 bg-stone-50/70 dark:bg-[#18181B] focus:bg-white dark:focus:bg-[#18181B] px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-amber-400"
+                  className="w-full rounded-xl border border-stone-200 dark:border-stone-700/80 bg-stone-50/70 dark:bg-[#18181B] focus:bg-white dark:focus:bg-[#18181B] px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
                 />
               </div>
 
               {example && (
-                <div className="rounded-xl bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200/70 dark:border-amber-900/40 p-2.5 text-xs">
-                  <div className="text-[10px] font-semibold uppercase tracking-wider text-amber-700 dark:text-amber-400 mb-1">
+                <div className="rounded-xl bg-[var(--accent-soft)] border border-[var(--accent)]/25 p-2.5 text-xs">
+                  <div className="text-[10px] font-semibold uppercase tracking-wider text-[var(--accent)] mb-1">
                     Preview Furigana
                   </div>
                   <FuriganaText text={example} className="leading-relaxed text-sm" />
@@ -265,7 +265,7 @@ export function QuickBookmarkModal({
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
                   placeholder="Catatan tambahan (opsional)..."
-                  className="w-full rounded-xl border border-stone-200 dark:border-stone-700/80 bg-stone-50/70 dark:bg-[#18181B] focus:bg-white dark:focus:bg-[#18181B] px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-amber-400"
+                  className="w-full rounded-xl border border-stone-200 dark:border-stone-700/80 bg-stone-50/70 dark:bg-[#18181B] focus:bg-white dark:focus:bg-[#18181B] px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
                 />
               </div>
 
@@ -275,14 +275,14 @@ export function QuickBookmarkModal({
                   value={sourceUrl}
                   onChange={(e) => setSourceUrl(e.target.value)}
                   placeholder="URL sumber (opsional)"
-                  className="w-full rounded-xl border border-stone-200 dark:border-stone-700/80 bg-stone-50/70 dark:bg-[#18181B] px-3.5 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-amber-400"
+                  className="w-full rounded-xl border border-stone-200 dark:border-stone-700/80 bg-stone-50/70 dark:bg-[#18181B] px-3.5 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
                 />
                 <input
                   type="text"
                   value={tags}
                   onChange={(e) => setTags(e.target.value)}
                   placeholder="Tag (pisah koma, opsional)"
-                  className="w-full rounded-xl border border-stone-200 dark:border-stone-700/80 bg-stone-50/70 dark:bg-[#18181B] px-3.5 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-amber-400"
+                  className="w-full rounded-xl border border-stone-200 dark:border-stone-700/80 bg-stone-50/70 dark:bg-[#18181B] px-3.5 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
                 />
               </div>
             </div>
@@ -299,7 +299,7 @@ export function QuickBookmarkModal({
             <button
               type="submit"
               disabled={saving}
-              className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-stone-950 font-semibold text-xs shadow-xs disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] font-semibold text-xs shadow-xs transition-colors disabled:opacity-50"
             >
               <Plus className="w-4 h-4" />
               {saving ? "Menyimpan..." : "Simpan ke Bookmark"}

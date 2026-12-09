@@ -12,6 +12,7 @@ import {
   FileSpreadsheet,
   Plus,
   RotateCcw,
+  Scissors,
   Search,
   SlidersHorizontal,
   Square,
@@ -22,6 +23,7 @@ import {
 import { DeckSelect, type DeckSelectItem } from "@/components/DeckSelect";
 import { FuriganaText } from "@/components/FuriganaText";
 import { ModernSelect } from "@/components/ModernSelect";
+import { splitKanaAndMeaning } from "@/lib/deck-field-layout";
 import { parseFieldDefsJson, type FieldDef, type NoteFields } from "@/lib/types";
 
 interface NoteTypeOption {
@@ -41,15 +43,34 @@ interface PreviewItem {
   sourceFile: string;
 }
 
-function mapRawColumns(
+interface ExpandedSourceColumn {
+  key: string;
+  sourceIdx: number;
+  part: "whole" | "reading" | "meaning";
+  label: string;
+  sample: string;
+}
+
+function mapExpandedRawColumns(
   rawColumns: string[],
-  columnMapping: string[]
+  expandedColumns: ExpandedSourceColumn[],
+  mappingMap: Record<string, string>
 ): NoteFields {
   const fields: NoteFields = {};
-  for (let idx = 0; idx < rawColumns.length; idx++) {
-    const targetKey = columnMapping[idx];
+  for (const col of expandedColumns) {
+    const targetKey = mappingMap[col.key];
     if (!targetKey) continue;
-    const val = (rawColumns[idx] ?? "").trim();
+    const rawVal = (rawColumns[col.sourceIdx] ?? "").trim();
+    if (!rawVal) continue;
+    let val = rawVal;
+    if (col.part !== "whole") {
+      const split = splitKanaAndMeaning(rawVal);
+      if (split) {
+        val = col.part === "reading" ? split.reading : split.meaning;
+      } else {
+        val = col.part === "meaning" ? rawVal : "";
+      }
+    }
     if (!val) continue;
     fields[targetKey] = fields[targetKey] ? `${fields[targetKey]}\n${val}` : val;
   }
@@ -130,7 +151,12 @@ export function ImportBatchPanel({
   const [previewItems, setPreviewItems] = useState<PreviewItem[] | null>(null);
   const [sourceColumnLabels, setSourceColumnLabels] = useState<string[]>([]);
   const [defaultMapping, setDefaultMapping] = useState<string[]>([]);
-  const [columnMapping, setColumnMapping] = useState<string[]>([]);
+  const [columnMappingMap, setColumnMappingMap] = useState<
+    Record<string, string>
+  >({});
+  const [splitColumns, setSplitColumns] = useState<Set<number>>(
+    () => new Set()
+  );
   const [fileSummaries, setFileSummaries] = useState<FileSummary[]>([]);
   const [checkedIndices, setCheckedIndices] = useState<Set<number>>(new Set());
   const [previewQuery, setPreviewQuery] = useState("");
@@ -399,10 +425,15 @@ export function ImportBatchPanel({
 
       const items: PreviewItem[] = data.items ?? [];
       const nextDefaultMapping: string[] = data.defaultMapping ?? [];
+      const initialMap: Record<string, string> = {};
+      nextDefaultMapping.forEach((targetKey, idx) => {
+        initialMap[`${idx}:whole`] = targetKey;
+      });
       setPreviewItems(items);
       setSourceColumnLabels(data.sourceColumnLabels ?? []);
       setDefaultMapping(nextDefaultMapping);
-      setColumnMapping(nextDefaultMapping);
+      setColumnMappingMap(initialMap);
+      setSplitColumns(new Set());
       setFileSummaries(data.files ?? []);
       setCheckedIndices(new Set(items.map((_, idx) => idx)));
       setPreviewQuery("");
@@ -414,17 +445,6 @@ export function ImportBatchPanel({
     }
   }
 
-  const mappedPreviewItems = useMemo(() => {
-    if (!previewItems) return null;
-    if (columnMapping.length === 0) return previewItems;
-    return previewItems.map((item) => ({
-      ...item,
-      fields: item.rawColumns
-        ? mapRawColumns(item.rawColumns, columnMapping)
-        : item.fields,
-    }));
-  }, [previewItems, columnMapping]);
-
   const columnSamples = useMemo(() => {
     if (!previewItems || sourceColumnLabels.length === 0) return [];
     return sourceColumnLabels.map((_, colIdx) => {
@@ -435,6 +455,95 @@ export function ImportBatchPanel({
       return sample ?? "";
     });
   }, [previewItems, sourceColumnLabels]);
+
+  const splittableColumns = useMemo(() => {
+    const result = new Set<number>();
+    if (!previewItems || sourceColumnLabels.length === 0) return result;
+    for (let colIdx = 0; colIdx < sourceColumnLabels.length; colIdx++) {
+      const samples = previewItems
+        .slice(0, 30)
+        .map((it) => (it.rawColumns?.[colIdx] ?? "").trim())
+        .filter((v) => v.length > 0);
+      if (samples.length === 0) continue;
+      const matchCount = samples.filter((v) =>
+        Boolean(splitKanaAndMeaning(v))
+      ).length;
+      if (matchCount > 0 && matchCount / samples.length >= 0.3) {
+        result.add(colIdx);
+      }
+    }
+    return result;
+  }, [previewItems, sourceColumnLabels]);
+
+  const expandedColumns: ExpandedSourceColumn[] = useMemo(() => {
+    const list: ExpandedSourceColumn[] = [];
+    sourceColumnLabels.forEach((label, colIdx) => {
+      const sample = columnSamples[colIdx] ?? "";
+      if (splitColumns.has(colIdx)) {
+        const splitSample = splitKanaAndMeaning(sample);
+        list.push({
+          key: `${colIdx}:reading`,
+          sourceIdx: colIdx,
+          part: "reading",
+          label: `${label} — Bacaan`,
+          sample: splitSample?.reading ?? "",
+        });
+        list.push({
+          key: `${colIdx}:meaning`,
+          sourceIdx: colIdx,
+          part: "meaning",
+          label: `${label} — Arti`,
+          sample: splitSample?.meaning ?? sample,
+        });
+      } else {
+        list.push({
+          key: `${colIdx}:whole`,
+          sourceIdx: colIdx,
+          part: "whole",
+          label,
+          sample,
+        });
+      }
+    });
+    return list;
+  }, [columnSamples, sourceColumnLabels, splitColumns]);
+
+  const mappedPreviewItems = useMemo(() => {
+    if (!previewItems) return null;
+    if (expandedColumns.length === 0) return previewItems;
+    return previewItems.map((item) => ({
+      ...item,
+      fields: item.rawColumns
+        ? mapExpandedRawColumns(
+            item.rawColumns,
+            expandedColumns,
+            columnMappingMap
+          )
+        : item.fields,
+    }));
+  }, [previewItems, expandedColumns, columnMappingMap]);
+
+  function toggleSplitColumn(colIdx: number) {
+    setSplitColumns((prev) => {
+      const next = new Set(prev);
+      if (next.has(colIdx)) {
+        next.delete(colIdx);
+      } else {
+        next.add(colIdx);
+        const hasReadingDef = fieldDefs.some((d) => d.key === "reading");
+        const hasMeaningDef = fieldDefs.some((d) => d.key === "meaning");
+        setColumnMappingMap((prevMap) => ({
+          ...prevMap,
+          [`${colIdx}:reading`]:
+            prevMap[`${colIdx}:reading`] ?? (hasReadingDef ? "reading" : ""),
+          [`${colIdx}:meaning`]:
+            prevMap[`${colIdx}:meaning`] ??
+            (hasMeaningDef ? "meaning" : (selectedNt?.backField ?? "")),
+        }));
+      }
+      return next;
+    });
+  }
 
   async function handleConfirmImport() {
     if (!mappedPreviewItems || !deckId || !noteTypeId) return;
@@ -464,7 +573,8 @@ export function ImportBatchPanel({
       setPreviewItems(null);
       setSourceColumnLabels([]);
       setDefaultMapping([]);
-      setColumnMapping([]);
+      setColumnMappingMap({});
+      setSplitColumns(new Set());
       setFileSummaries([]);
       setFiles([]);
       setRawText("");
@@ -747,7 +857,7 @@ export function ImportBatchPanel({
                       type="button"
                       disabled={savingNt || !customTypeName.trim()}
                       onClick={(e) => void handleCreateNoteType(e)}
-                      className="px-3.5 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-stone-950 text-xs font-semibold disabled:opacity-40 transition-colors"
+                      className="px-3.5 py-1.5 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-xs font-semibold disabled:opacity-40 transition-colors"
                     >
                       {savingNt ? "Menyimpan..." : "Buat & Pilih"}
                     </button>
@@ -756,7 +866,7 @@ export function ImportBatchPanel({
                       type="button"
                       disabled={savingNt}
                       onClick={() => void handleSaveNoteType(false)}
-                      className="px-3.5 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-stone-950 text-xs font-semibold disabled:opacity-40 transition-colors"
+                      className="px-3.5 py-1.5 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-xs font-semibold disabled:opacity-40 transition-colors"
                     >
                       {savingNt ? "Menyimpan..." : "Simpan Fields"}
                     </button>
@@ -808,7 +918,7 @@ export function ImportBatchPanel({
                     key={`${f.name}-${idx}`}
                     className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-stone-100 dark:bg-stone-800 text-[11px] font-medium"
                   >
-                    <FileSpreadsheet className="w-3 h-3 text-amber-500" />
+                    <FileSpreadsheet className="w-3 h-3 text-[var(--accent)]" />
                     {f.name}
                     <button
                       type="button"
@@ -873,7 +983,11 @@ export function ImportBatchPanel({
         /* Step 2: Detailed Preview Table Before Saving */
         (() => {
           const PAGE_SIZE = 100;
-          const mappedKeys = new Set(columnMapping.filter(Boolean));
+          const mappedKeys = new Set(
+            expandedColumns
+              .map((c) => columnMappingMap[c.key])
+              .filter(Boolean)
+          );
           const visibleColumns = fieldDefs.filter(
             (def) =>
               def.required ||
@@ -987,7 +1101,14 @@ export function ImportBatchPanel({
 
                     <button
                       type="button"
-                      onClick={() => setColumnMapping(defaultMapping)}
+                      onClick={() => {
+                        const resetMap: Record<string, string> = {};
+                        defaultMapping.forEach((k, idx) => {
+                          resetMap[`${idx}:whole`] = k;
+                        });
+                        setSplitColumns(new Set());
+                        setColumnMappingMap(resetMap);
+                      }}
                       className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-stone-200 dark:border-stone-700 text-[11px] font-medium text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-zinc-800 transition-colors"
                     >
                       <RotateCcw className="w-3 h-3" />
@@ -995,28 +1116,64 @@ export function ImportBatchPanel({
                     </button>
                   </div>
 
+                  {splittableColumns.size > 0 && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-900/60 px-3 py-2 text-[11px] text-amber-900 dark:text-amber-200">
+                      <span>
+                        Terdeteksi kolom gabungan{" "}
+                        <strong>Bacaan + Arti</strong> (mis.{" "}
+                        <code className="font-mono">あいだ/ま Saat,sambil</code>
+                        ). Klik <strong>Pisah Bacaan &amp; Arti</strong> pada kolom di bawah jika ingin memisahkannya otomatis.
+                      </span>
+                    </div>
+                  )}
+
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-                    {sourceColumnLabels.map((colLabel, colIdx) => {
-                      const sample = columnSamples[colIdx] ?? "";
+                    {expandedColumns.map((col) => {
+                      const canSplit = splittableColumns.has(col.sourceIdx);
+                      const isSplit = splitColumns.has(col.sourceIdx);
+                      const showSplitBtn =
+                        (canSplit && !isSplit) ||
+                        (isSplit && col.part === "reading");
+
                       return (
                         <div
-                          key={`${colLabel}-${colIdx}`}
+                          key={col.key}
                           className="rounded-xl bg-white dark:bg-[#18181B] border border-stone-200/80 dark:border-stone-800 p-2.5 space-y-1.5"
                         >
                           <div className="flex items-center justify-between gap-2">
                             <span className="text-[11px] font-semibold text-stone-800 dark:text-stone-200 truncate">
-                              {colLabel}
+                              {col.label}
                             </span>
-                            <span className="text-[10px] font-mono text-stone-400 shrink-0">
-                              #{colIdx + 1}
-                            </span>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              {showSplitBtn && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    toggleSplitColumn(col.sourceIdx)
+                                  }
+                                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold transition-colors ${
+                                    isSplit
+                                      ? "bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-900/60"
+                                      : "bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-200 hover:bg-amber-200 dark:hover:bg-amber-900/70"
+                                  }`}
+                                >
+                                  <Scissors className="w-2.5 h-2.5" />
+                                  {isSplit
+                                    ? "Batal Pisah"
+                                    : "Pisah Bacaan & Arti"}
+                                </button>
+                              )}
+                              <span className="text-[10px] font-mono text-stone-400">
+                                #{col.sourceIdx + 1}
+                              </span>
+                            </div>
                           </div>
-                          {sample && (
+                          {col.sample && (
                             <div
-                              title={sample}
+                              title={col.sample}
                               className="text-[11px] text-stone-500 dark:text-stone-400 truncate"
                             >
-                              Contoh: {sample}
+                              Contoh: {col.sample}
                             </div>
                           )}
                           <ModernSelect
@@ -1024,14 +1181,12 @@ export function ImportBatchPanel({
                             emptyLabel="Lewati (Jangan impor)"
                             placeholder="Pilih field..."
                             options={fieldSelectOptions}
-                            value={columnMapping[colIdx] ?? ""}
+                            value={columnMappingMap[col.key] ?? ""}
                             onChange={(nextFieldKey) => {
-                              setColumnMapping((prev) => {
-                                const next = [...prev];
-                                while (next.length <= colIdx) next.push("");
-                                next[colIdx] = nextFieldKey;
-                                return next;
-                              });
+                              setColumnMappingMap((prev) => ({
+                                ...prev,
+                                [col.key]: nextFieldKey,
+                              }));
                             }}
                           />
                         </div>
@@ -1119,7 +1274,7 @@ export function ImportBatchPanel({
                         )}
                         {!hasAnyBack && (
                           <div>
-                            Field belakang / arti (<strong>{backLabel}</strong>) belum dipetakan atau kosong — mode Pilihan Ganda di Uji Sistem membutuhkan field ini.
+                            Field belakang / arti (<strong>{backLabel}</strong>) belum dipetakan atau kosong — mode Pilihan Ganda di Smart Review membutuhkan field ini.
                           </div>
                         )}
                       </div>
@@ -1152,7 +1307,7 @@ export function ImportBatchPanel({
                         setPreviewPage(0);
                       }}
                       placeholder="Cari di preview..."
-                      className="w-full pl-8 pr-2.5 py-1.5 rounded-lg bg-white dark:bg-[#18181B] border border-stone-200 dark:border-stone-800 text-xs focus:outline-none focus:ring-2 focus:ring-amber-400"
+                      className="w-full pl-8 pr-2.5 py-1.5 rounded-lg bg-white dark:bg-[#18181B] border border-stone-200 dark:border-stone-800 text-xs focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
                     />
                   </div>
                   <button
@@ -1164,7 +1319,7 @@ export function ImportBatchPanel({
                           : new Set(mappedPreviewItems.map((_, idx) => idx))
                       )
                     }
-                    className="shrink-0 text-xs font-semibold text-amber-600 dark:text-amber-400 hover:underline"
+                    className="shrink-0 text-xs font-semibold text-[var(--accent)] hover:underline"
                   >
                     {allChecked ? "Batal semua" : "Pilih semua"}
                   </button>
@@ -1191,7 +1346,7 @@ export function ImportBatchPanel({
                           className="inline-flex items-center justify-center"
                         >
                           {allChecked ? (
-                            <CheckSquare className="w-4 h-4 text-amber-500" />
+                            <CheckSquare className="w-4 h-4 text-[var(--accent)]" />
                           ) : (
                             <Square className="w-4 h-4 text-stone-400" />
                           )}
@@ -1240,7 +1395,7 @@ export function ImportBatchPanel({
                           >
                             <td className="px-3 py-2.5 text-center align-top">
                               {checked ? (
-                                <CheckSquare className="w-4 h-4 text-amber-500 inline-block" />
+                                <CheckSquare className="w-4 h-4 text-[var(--accent)] inline-block" />
                               ) : (
                                 <Square className="w-4 h-4 text-stone-400 inline-block" />
                               )}
@@ -1352,7 +1507,7 @@ export function ImportBatchPanel({
                   type="button"
                   disabled={saving || checkedIndices.size === 0}
                   onClick={handleConfirmImport}
-                  className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-stone-950 text-xs font-semibold disabled:opacity-40 transition-colors"
+                  className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-xs font-semibold disabled:opacity-40 transition-colors"
                 >
                   <CheckCircle2 className="w-4 h-4" />
                   {saving

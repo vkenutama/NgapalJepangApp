@@ -1,21 +1,54 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import dynamic from "next/dynamic";
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowUp,
   CheckCircle2,
+  Eye,
+  FileSpreadsheet,
   Plus,
   RotateCcw,
+  Save,
+  ScanLine,
   Sliders,
+  Sparkles,
   Trash2,
   X,
 } from "lucide-react";
+import { CardLivePreview } from "@/components/CardLivePreview";
 import { DeckSelect, type DeckSelectItem } from "@/components/DeckSelect";
-import { FuriganaText } from "@/components/FuriganaText";
-import { ImportBatchPanel } from "@/components/ImportBatchPanel";
 import { ModernSelect } from "@/components/ModernSelect";
-import { ScreenshotScanPanel } from "@/components/ScreenshotScanPanel";
+
+const ImportBatchPanel = dynamic(
+  () =>
+    import("@/components/ImportBatchPanel").then((m) => m.ImportBatchPanel),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="py-8 text-center text-xs text-[var(--muted)]">
+        Memuat panel import...
+      </div>
+    ),
+  }
+);
+
+const ScreenshotScanPanel = dynamic(
+  () =>
+    import("@/components/ScreenshotScanPanel").then(
+      (m) => m.ScreenshotScanPanel
+    ),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="py-8 text-center text-xs text-[var(--muted)]">
+        Memuat scanner OCR...
+      </div>
+    ),
+  }
+);
 import {
   parseFieldDefsJson,
   type FieldDef,
@@ -65,6 +98,8 @@ export function QuickAddModal({
 
   // Tab: Single Add vs Batch Import vs Screenshot OCR
   const [addTab, setAddTab] = useState<"single" | "import" | "screenshot">("single");
+  const [showSinglePreview, setShowSinglePreview] = useState(false);
+  const [showExitConfirm, setShowExitConfirm] = useState(false);
 
   // Anki-style Fields Editor for active NoteType
   const [panelMode, setPanelMode] = useState<"none" | "fields" | "newType">(
@@ -111,29 +146,71 @@ export function QuickAddModal({
     }
   }, [defaultDeckId, noteTypeId]);
 
+  const activeNoteType = useMemo(
+    () => noteTypes.find((nt) => nt.id === noteTypeId),
+    [noteTypes, noteTypeId]
+  );
+  const fieldDefs: FieldDef[] = useMemo(
+    () => (activeNoteType ? parseFieldDefsJson(activeNoteType.fieldsJson) : []),
+    [activeNoteType]
+  );
+
+  const hasUnsavedChanges = useMemo(() => {
+    if (addTab !== "single") return false;
+    if (tags.trim().length > 0 || panelMode !== "none") return true;
+    const defaults = buildInitialValues(fieldDefs);
+    const allKeys = new Set([...Object.keys(values), ...Object.keys(defaults)]);
+    for (const key of allKeys) {
+      if ((values[key] ?? "").trim() !== (defaults[key] ?? "").trim()) {
+        return true;
+      }
+    }
+    return false;
+  }, [addTab, fieldDefs, panelMode, tags, values]);
+
+  const canSaveCurrentCard = useMemo(() => {
+    if (!deckId || !noteTypeId) return false;
+    return fieldDefs
+      .filter((f) => f.required)
+      .every((f) => (values[f.key] ?? "").trim().length > 0);
+  }, [deckId, fieldDefs, noteTypeId, values]);
+
+  const requestClose = useCallback(() => {
+    if (saving) return;
+    if (hasUnsavedChanges) {
+      setShowExitConfirm(true);
+      return;
+    }
+    onClose();
+  }, [hasUnsavedChanges, onClose, saving]);
+
   useEffect(() => {
     if (!open) return;
     setSavedBanner(null);
     setError(null);
     setPanelMode("none");
+    setShowSinglePreview(false);
+    setShowExitConfirm(false);
     loadMeta();
   }, [open, loadMeta]);
 
   useEffect(() => {
     if (!open) return;
     function onKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") {
+        e.preventDefault();
+        if (showExitConfirm) {
+          setShowExitConfirm(false);
+        } else {
+          requestClose();
+        }
+      }
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, onClose]);
+  }, [open, requestClose, showExitConfirm]);
 
   if (!open) return null;
-
-  const activeNoteType = noteTypes.find((nt) => nt.id === noteTypeId);
-  const fieldDefs: FieldDef[] = activeNoteType
-    ? parseFieldDefsJson(activeNoteType.fieldsJson)
-    : [];
 
   function openFieldsEditor() {
     if (!activeNoteType) return;
@@ -207,9 +284,13 @@ export function QuickAddModal({
     }
   }
 
-  async function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    if (!deckId || !noteTypeId) return;
+  async function saveCurrentCard(closeAfter = false): Promise<boolean> {
+    if (!canSaveCurrentCard) {
+      setShowExitConfirm(false);
+      setShowSinglePreview(false);
+      setError("Lengkapi field wajib (*) terlebih dahulu sebelum menyimpan.");
+      return false;
+    }
     setSaving(true);
     setError(null);
     setSavedBanner(null);
@@ -233,15 +314,29 @@ export function QuickAddModal({
 
       const previewFront =
         values[activeNoteType?.frontField ?? ""] || "Catatan baru";
-      setSavedBanner(`Tersimpan: "${previewFront}"`);
       setValues(buildInitialValues(fieldDefs));
       setTags("");
       window.dispatchEvent(new CustomEvent("ngapal:note-added"));
+
+      if (closeAfter) {
+        setShowExitConfirm(false);
+        onClose();
+      } else {
+        setSavedBanner(`Tersimpan: "${previewFront}"`);
+      }
+      return true;
     } catch (err) {
+      setShowExitConfirm(false);
       setError(err instanceof Error ? err.message : "Terjadi kesalahan");
+      return false;
     } finally {
       setSaving(false);
     }
+  }
+
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    await saveCurrentCard(false);
   }
 
   async function handleCreateCustomType(e: React.FormEvent) {
@@ -283,94 +378,121 @@ export function QuickAddModal({
 
   return (
     <div
-      onClick={onClose}
+      onClick={requestClose}
       className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full sm:max-w-2xl max-h-[90vh] overflow-y-auto rounded-t-3xl sm:rounded-2xl bg-white dark:bg-[#18181B] border border-stone-200 dark:border-stone-800 shadow-2xl p-5 space-y-4"
+        className="w-full sm:max-w-2xl max-h-[90vh] flex flex-col overflow-hidden rounded-t-3xl sm:rounded-2xl bg-white dark:bg-[#18181B] border border-stone-200/90 dark:border-stone-800 shadow-2xl"
       >
-        {/* Modal Header */}
-        <div className="flex items-center justify-between gap-3 pb-2 border-b border-stone-100 dark:border-stone-800">
-          <div className="flex items-center gap-3">
-            <h2 className="text-base font-bold tracking-tight">
-              Tambah Kartu
-            </h2>
-            <div className="inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-stone-100 dark:bg-stone-800/80 text-xs">
+        {/* Sticky Modal Header */}
+        <div className="shrink-0 px-5 pt-4 pb-3 border-b border-stone-100 dark:border-stone-800 space-y-3 bg-white/95 dark:bg-[#18181B]/95 backdrop-blur-xs">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-8 h-8 rounded-xl bg-[var(--accent-soft)] text-[var(--accent)] flex items-center justify-center shrink-0">
+                <Sparkles className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <h2 className="text-base font-bold tracking-tight">
+                    Tambah Kartu
+                  </h2>
+                  {hasUnsavedChanges && (
+                    <span className="px-2 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent)] text-[10px] font-semibold">
+                      Draft belum disimpan
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              {addTab === "single" && (
+                <>
+                  <button
+                    type="button"
+                    onClick={openFieldsEditor}
+                    title="Atur Fields (ala Anki)"
+                    className={`inline-flex items-center gap-1.5 px-2.5 h-8 rounded-xl border text-xs font-medium transition-colors ${
+                      panelMode === "fields"
+                        ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
+                        : "border-stone-200 dark:border-stone-700 text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-zinc-800"
+                    }`}
+                  >
+                    <Sliders className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Fields</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPanelMode((p) => (p === "newType" ? "none" : "newType"))
+                    }
+                    title="Buat Tipe Catatan Baru"
+                    className={`inline-flex items-center gap-1 px-2.5 h-8 rounded-xl border text-xs font-medium transition-colors ${
+                      panelMode === "newType"
+                        ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
+                        : "border-stone-200 dark:border-stone-700 text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-zinc-800"
+                    }`}
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Tipe</span>
+                  </button>
+                </>
+              )}
               <button
                 type="button"
-                onClick={() => setAddTab("single")}
-                className={`px-2.5 py-1 rounded-md font-semibold transition-colors ${
-                  addTab === "single"
-                    ? "bg-white dark:bg-[#18181B] text-stone-900 dark:text-stone-100 shadow-xs"
-                    : "text-stone-500 hover:text-stone-800 dark:text-stone-400 dark:hover:text-stone-200"
-                }`}
+                onClick={requestClose}
+                title="Tutup"
+                aria-label="Tutup"
+                className="w-8 h-8 rounded-xl border border-stone-200 dark:border-stone-700 flex items-center justify-center text-stone-500 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-100 hover:bg-stone-100 dark:hover:bg-zinc-800 transition-colors"
               >
-                Satuan
-              </button>
-              <button
-                type="button"
-                onClick={() => setAddTab("import")}
-                className={`px-2.5 py-1 rounded-md font-semibold transition-colors ${
-                  addTab === "import"
-                    ? "bg-white dark:bg-[#18181B] text-stone-900 dark:text-stone-100 shadow-xs"
-                    : "text-stone-500 hover:text-stone-800 dark:text-stone-400 dark:hover:text-stone-200"
-                }`}
-              >
-                Import / Batch
-              </button>
-              <button
-                type="button"
-                onClick={() => setAddTab("screenshot")}
-                className={`px-2.5 py-1 rounded-md font-semibold transition-colors ${
-                  addTab === "screenshot"
-                    ? "bg-white dark:bg-[#18181B] text-stone-900 dark:text-stone-100 shadow-xs"
-                    : "text-stone-500 hover:text-stone-800 dark:text-stone-400 dark:hover:text-stone-200"
-                }`}
-              >
-                Scan Screenshot
+                <X className="w-4 h-4" />
               </button>
             </div>
           </div>
-          <div className="flex items-center gap-1.5">
+
+          <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-stone-100 dark:bg-zinc-900/80 border border-stone-200/70 dark:border-stone-800 text-xs">
             <button
               type="button"
-              onClick={openFieldsEditor}
-              title="Atur Fields (ala Anki)"
-              className={`inline-flex items-center gap-1.5 px-2.5 h-8 rounded-lg border text-xs font-medium transition-colors ${
-                panelMode === "fields"
-                  ? "border-amber-400 bg-amber-400/15 text-amber-700 dark:text-amber-300"
-                  : "border-stone-200 dark:border-stone-700 text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800"
-              }`}
-            >
-              <Sliders className="w-3.5 h-3.5" />
-              Fields
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                setPanelMode((p) => (p === "newType" ? "none" : "newType"))
-              }
-              title="Buat Tipe Catatan Baru"
-              className={`inline-flex items-center gap-1 px-2.5 h-8 rounded-lg border text-xs font-medium transition-colors ${
-                panelMode === "newType"
-                  ? "border-amber-400 bg-amber-400/15 text-amber-700 dark:text-amber-300"
-                  : "border-stone-200 dark:border-stone-700 text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800"
+              onClick={() => setAddTab("single")}
+              className={`inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg font-semibold transition-all ${
+                addTab === "single"
+                  ? "bg-white dark:bg-[#18181B] text-stone-900 dark:text-stone-100 shadow-xs"
+                  : "text-stone-500 hover:text-stone-800 dark:text-stone-400 dark:hover:text-stone-200"
               }`}
             >
               <Plus className="w-3.5 h-3.5" />
-              Tipe
+              <span>Satuan</span>
             </button>
             <button
               type="button"
-              onClick={onClose}
-              title="Tutup"
-              className="w-8 h-8 rounded-lg border border-stone-200 dark:border-stone-700 flex items-center justify-center text-stone-500 hover:bg-stone-100 dark:hover:bg-stone-800"
+              onClick={() => setAddTab("import")}
+              className={`inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg font-semibold transition-all ${
+                addTab === "import"
+                  ? "bg-white dark:bg-[#18181B] text-stone-900 dark:text-stone-100 shadow-xs"
+                  : "text-stone-500 hover:text-stone-800 dark:text-stone-400 dark:hover:text-stone-200"
+              }`}
             >
-              <X className="w-4 h-4" />
+              <FileSpreadsheet className="w-3.5 h-3.5" />
+              <span>Import / Batch</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setAddTab("screenshot")}
+              className={`inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg font-semibold transition-all ${
+                addTab === "screenshot"
+                  ? "bg-white dark:bg-[#18181B] text-stone-900 dark:text-stone-100 shadow-xs"
+                  : "text-stone-500 hover:text-stone-800 dark:text-stone-400 dark:hover:text-stone-200"
+              }`}
+            >
+              <ScanLine className="w-3.5 h-3.5" />
+              <span>Scan OCR</span>
             </button>
           </div>
         </div>
+
+        {/* Scrollable Modal Body */}
+        <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
 
         {/* Anki-style Fields Editor Panel */}
         {panelMode === "fields" && activeNoteType && (
@@ -563,7 +685,7 @@ export function QuickAddModal({
                   type="button"
                   disabled={savingFields}
                   onClick={() => saveDraftFields(false)}
-                  className="px-3.5 py-1.5 rounded-lg bg-amber-400 text-stone-950 text-xs font-semibold disabled:opacity-50"
+                  className="px-3.5 py-1.5 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-xs font-semibold transition-colors disabled:opacity-50"
                 >
                   {savingFields ? "Menyimpan..." : "Simpan Fields"}
                 </button>
@@ -609,7 +731,7 @@ export function QuickAddModal({
               </button>
               <button
                 type="submit"
-                className="px-3 py-1 rounded-lg bg-amber-400 text-stone-950 text-xs font-semibold"
+                className="px-3 py-1 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-xs font-semibold transition-colors"
               >
                 Simpan Tipe
               </button>
@@ -676,8 +798,53 @@ export function QuickAddModal({
             }}
           />
         ) : (
-        <form onSubmit={handleSubmit} className="space-y-3.5">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <form id="quick-add-single-form" onSubmit={handleSubmit} className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[11px] font-medium text-stone-500 dark:text-stone-400">
+              {showSinglePreview
+                ? "Tinjau tampilan kartu sebelum disimpan"
+                : "Isi detail kartu lalu preview atau simpan"}
+            </span>
+            <div className="inline-flex items-center gap-0.5 p-0.5 rounded-xl bg-stone-100 dark:bg-zinc-900 border border-stone-200/80 dark:border-stone-800 text-xs">
+              <button
+                type="button"
+                onClick={() => setShowSinglePreview(false)}
+                className={`px-3 py-1 rounded-lg font-semibold transition-colors ${
+                  !showSinglePreview
+                    ? "bg-white dark:bg-[#18181B] text-stone-900 dark:text-stone-100 shadow-xs"
+                    : "text-stone-500 hover:text-stone-800 dark:text-stone-400 dark:hover:text-stone-200"
+                }`}
+              >
+                Form
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowSinglePreview(true)}
+                className={`inline-flex items-center gap-1 px-3 py-1 rounded-lg font-semibold transition-colors ${
+                  showSinglePreview
+                    ? "bg-white dark:bg-[#18181B] text-stone-900 dark:text-stone-100 shadow-xs"
+                    : "text-stone-500 hover:text-stone-800 dark:text-stone-400 dark:hover:text-stone-200"
+                }`}
+              >
+                <Eye className="w-3.5 h-3.5" />
+                Preview Kartu
+              </button>
+            </div>
+          </div>
+
+          {showSinglePreview ? (
+            <CardLivePreview
+              fields={values}
+              fieldDefs={fieldDefs}
+              frontField={activeNoteType?.frontField ?? "word"}
+              backField={activeNoteType?.backField ?? "meaning"}
+              deckName={decks.find((d) => d.id === deckId)?.name ?? "Deck"}
+              noteTypeName={activeNoteType?.name ?? "Kotoba"}
+              createReverse={createReverse}
+            />
+          ) : (
+          <>
+          <div className="rounded-2xl bg-stone-50/80 dark:bg-zinc-900/60 border border-stone-200/80 dark:border-stone-800 p-3.5 grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-[11px] font-medium text-stone-500 mb-1">
                 Deck Tujuan
@@ -715,7 +882,7 @@ export function QuickAddModal({
                     }}
                     className={`px-3 py-1.5 rounded-xl text-xs font-medium border transition-colors ${
                       nt.id === noteTypeId
-                        ? "bg-amber-400 text-stone-950 border-amber-400 font-semibold"
+                        ? "bg-[var(--accent)] text-[var(--accent-fg)] border-[var(--accent)] font-semibold"
                         : "border-stone-200 dark:border-stone-700 text-stone-600 dark:text-stone-300 hover:bg-stone-50 dark:hover:bg-stone-800"
                     }`}
                   >
@@ -755,7 +922,7 @@ export function QuickAddModal({
                       setValues((p) => ({ ...p, [field.key]: e.target.value }))
                     }
                     placeholder={field.placeholder}
-                    className="w-full rounded-xl border border-stone-200 dark:border-stone-700/80 bg-stone-50/70 dark:bg-[#18181B] focus:bg-white dark:focus:bg-[#18181B] px-3.5 py-2.5 text-sm placeholder:text-stone-400 dark:placeholder:text-stone-500 focus:outline-none focus:ring-2 focus:ring-amber-400 focus:border-amber-400 transition-colors"
+                    className="w-full rounded-xl border border-stone-200 dark:border-stone-700/80 bg-stone-50/70 dark:bg-[#18181B] focus:bg-white dark:focus:bg-[#18181B] px-3.5 py-2.5 text-sm placeholder:text-stone-400 dark:placeholder:text-stone-500 focus:outline-none focus:ring-2 focus:ring-[var(--accent)] focus:border-[var(--accent)] transition-colors"
                   />
                 ) : (
                   <input
@@ -766,23 +933,11 @@ export function QuickAddModal({
                       setValues((p) => ({ ...p, [field.key]: e.target.value }))
                     }
                     placeholder={field.placeholder}
-                    className="w-full rounded-xl border border-stone-200 dark:border-stone-700/80 bg-stone-50/70 dark:bg-[#18181B] focus:bg-white dark:focus:bg-[#18181B] px-3.5 py-2.5 text-sm placeholder:text-stone-400 dark:placeholder:text-stone-500 focus:outline-none focus:ring-2 focus:ring-amber-400 focus:border-amber-400 transition-colors"
+                    className="w-full rounded-xl border border-stone-200 dark:border-stone-700/80 bg-stone-50/70 dark:bg-[#18181B] focus:bg-white dark:focus:bg-[#18181B] px-3.5 py-2.5 text-sm placeholder:text-stone-400 dark:placeholder:text-stone-500 focus:outline-none focus:ring-2 focus:ring-[var(--accent)] focus:border-[var(--accent)] transition-colors"
                   />
                 )}
               </div>
             ))}
-
-            {(values.examples || values.contextSentence) && (
-              <div className="rounded-xl bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200/70 dark:border-amber-900/40 p-3 text-xs">
-                <div className="text-[10px] font-semibold uppercase tracking-wider text-amber-700 dark:text-amber-400 mb-1">
-                  Preview Furigana
-                </div>
-                <FuriganaText
-                  text={values.examples || values.contextSentence}
-                  className="leading-relaxed text-sm"
-                />
-              </div>
-            )}
 
             <div className="grid sm:grid-cols-2 gap-3 pt-1 items-center">
               <input
@@ -790,40 +945,129 @@ export function QuickAddModal({
                 value={tags}
                 onChange={(e) => setTags(e.target.value)}
                 placeholder="Tag (pisah koma, opsional)"
-                className="w-full rounded-xl border border-stone-200 dark:border-stone-700/80 bg-stone-50/70 dark:bg-[#18181B] focus:bg-white dark:focus:bg-[#18181B] px-3.5 py-2 text-xs placeholder:text-stone-400 dark:placeholder:text-stone-500 focus:outline-none focus:ring-2 focus:ring-amber-400 focus:border-amber-400 transition-colors"
+                className="w-full rounded-xl border border-stone-200 dark:border-stone-700/80 bg-stone-50/70 dark:bg-[#18181B] focus:bg-white dark:focus:bg-[#18181B] px-3.5 py-2 text-xs placeholder:text-stone-400 dark:placeholder:text-stone-500 focus:outline-none focus:ring-2 focus:ring-[var(--accent)] focus:border-[var(--accent)] transition-colors"
               />
               <label className="flex items-center gap-2.5 rounded-xl border border-stone-200 dark:border-stone-700/80 bg-stone-50/70 dark:bg-[#18181B] px-3.5 py-2 text-xs text-stone-700 dark:text-stone-200 cursor-pointer hover:border-stone-300 dark:hover:border-stone-600 transition-colors">
                 <input
                   type="checkbox"
                   checked={createReverse}
                   onChange={(e) => setCreateReverse(e.target.checked)}
-                  className="rounded border-stone-300 text-amber-500 focus:ring-amber-400"
+                  className="rounded border-stone-300 accent-[var(--accent)] focus:ring-[var(--accent)]"
                 />
                 <span className="font-medium">Kartu bolak-balik</span>
               </label>
             </div>
           </div>
-
-          <div className="flex justify-end gap-2 pt-3 border-t border-stone-100 dark:border-stone-800">
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-4 py-2 rounded-xl text-xs font-medium text-stone-500 hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors"
-            >
-              Tutup
-            </button>
-            <button
-              type="submit"
-              disabled={saving}
-              className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-stone-950 font-semibold text-xs shadow-xs transition-colors disabled:opacity-50"
-            >
-              <Plus className="w-4 h-4" />
-              {saving ? "Menyimpan..." : "Simpan Kartu"}
-            </button>
-          </div>
+          </>
+          )}
         </form>
         )}
+        </div>
+
+        {/* Sticky Modal Footer for Single Add */}
+        {addTab === "single" && (
+          <div className="shrink-0 px-5 py-3.5 border-t border-stone-100 dark:border-stone-800 bg-white/95 dark:bg-[#18181B]/95 backdrop-blur-xs flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[11px] text-stone-500 dark:text-stone-400">
+              {canSaveCurrentCard ? "Siap disimpan" : "Field bertanda * wajib diisi"}
+            </span>
+            <div className="flex items-center gap-2 ml-auto">
+              <button
+                type="button"
+                onClick={requestClose}
+                className="px-4 py-2 rounded-xl text-xs font-medium text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-zinc-800 transition-colors"
+              >
+                Tutup
+              </button>
+              <button
+                type="submit"
+                form="quick-add-single-form"
+                disabled={saving}
+                className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] font-semibold text-xs shadow-xs transition-colors disabled:opacity-50"
+              >
+                <Save className="w-3.5 h-3.5" />
+                {saving ? "Menyimpan..." : "Simpan Kartu"}
+              </button>
+            </div>
+          </div>
+        )}
       </div>
+
+      {/* Unsaved Changes Exit Confirmation Modal (matches ConfirmDialogProvider) */}
+      {showExitConfirm && (
+        <div
+          onClick={(e) => {
+            e.stopPropagation();
+            setShowExitConfirm(false);
+          }}
+          className="fixed inset-0 z-[70] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="quick-add-exit-title"
+            className="w-full max-w-sm rounded-2xl bg-white dark:bg-[#18181B] border border-stone-200 dark:border-stone-800 shadow-2xl p-5 space-y-4"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <div className="w-9 h-9 rounded-xl bg-[var(--accent-soft)] text-[var(--accent)] flex items-center justify-center shrink-0">
+                  <AlertTriangle className="w-4 h-4" />
+                </div>
+                <div className="space-y-1">
+                  <h3
+                    id="quick-add-exit-title"
+                    className="text-sm font-bold text-stone-900 dark:text-stone-100"
+                  >
+                    Simpan kartu sebelum keluar?
+                  </h3>
+                  <p className="text-xs text-stone-600 dark:text-stone-300 leading-relaxed">
+                    Anda memiliki draft kartu yang belum disimpan.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowExitConfirm(false)}
+                aria-label="Tutup konfirmasi"
+                className="text-stone-400 hover:text-stone-700 dark:hover:text-stone-200 transition-colors"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 pt-2 border-t border-stone-100 dark:border-stone-800">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowExitConfirm(false);
+                  onClose();
+                }}
+                className="px-3 py-2 rounded-xl text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50 transition-colors"
+              >
+                Buang
+              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowExitConfirm(false)}
+                  className="px-3.5 py-2 rounded-xl border border-stone-200 dark:border-stone-700 text-xs font-semibold text-stone-700 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-zinc-800 transition-colors"
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => void saveCurrentCard(true)}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-xs font-semibold transition-colors disabled:opacity-50"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  {saving ? "Menyimpan..." : "Simpan & Tutup"}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

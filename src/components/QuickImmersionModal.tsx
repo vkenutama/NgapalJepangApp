@@ -108,7 +108,7 @@ export function QuickImmersionModal({
         <div className="flex items-center justify-between gap-3 pb-2 border-b border-stone-100 dark:border-stone-800">
           <div className="flex items-center gap-2">
             {kind === "dokkai" ? (
-              <BookOpen className="w-4 h-4 text-amber-500" />
+              <BookOpen className="w-4 h-4 text-[var(--accent)]" />
             ) : (
               <Video className="w-4 h-4 text-rose-500" />
             )}
@@ -146,7 +146,7 @@ export function QuickImmersionModal({
               onClick={() => setKind("dokkai")}
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
                 kind === "dokkai"
-                  ? "bg-amber-400 text-stone-950 shadow-xs"
+                  ? "bg-[var(--accent)] text-[var(--accent-fg)] shadow-xs"
                   : "text-stone-500 hover:text-stone-900 dark:text-stone-400 dark:hover:text-stone-100"
               }`}
             >
@@ -158,7 +158,7 @@ export function QuickImmersionModal({
               onClick={() => setKind("douga")}
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
                 kind === "douga"
-                  ? "bg-amber-400 text-stone-950 shadow-xs"
+                  ? "bg-[var(--accent)] text-[var(--accent-fg)] shadow-xs"
                   : "text-stone-500 hover:text-stone-900 dark:text-stone-400 dark:hover:text-stone-100"
               }`}
             >
@@ -182,7 +182,7 @@ export function QuickImmersionModal({
                     ? "contoh: NHK Easy News - Berita..."
                     : "contoh: JLPT N3 Choukai Practice #1"
                 }
-                className="w-full rounded-xl border border-stone-200 dark:border-stone-700/80 bg-stone-50/70 dark:bg-[#18181B] px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-amber-400"
+                className="w-full rounded-xl border border-stone-200 dark:border-stone-700/80 bg-stone-50/70 dark:bg-[#18181B] px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
               />
             </div>
 
@@ -214,7 +214,7 @@ export function QuickImmersionModal({
                     ? "https://www3.nhk.or.jp/news/easy/..."
                     : "https://www.youtube.com/watch?v=..."
                 }
-                className="w-full rounded-xl border border-stone-200 dark:border-stone-700/80 bg-stone-50/70 dark:bg-[#18181B] px-3.5 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-amber-400"
+                className="w-full rounded-xl border border-stone-200 dark:border-stone-700/80 bg-stone-50/70 dark:bg-[#18181B] px-3.5 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
               />
             </div>
 
@@ -226,7 +226,7 @@ export function QuickImmersionModal({
                 type="date"
                 value={scheduledDate}
                 onChange={(e) => setScheduledDate(e.target.value)}
-                className="w-full rounded-xl border border-stone-200 dark:border-stone-700/80 bg-stone-50/70 dark:bg-[#18181B] px-3.5 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-amber-400"
+                className="w-full rounded-xl border border-stone-200 dark:border-stone-700/80 bg-stone-50/70 dark:bg-[#18181B] px-3.5 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
               />
             </div>
           </div>
@@ -246,7 +246,7 @@ export function QuickImmersionModal({
                   ? "Tempel teks artikel bahasa Jepang di sini..."
                   : "Tempel transkrip audio/video di sini (bisa disembunyikan saat latihan dengar)..."
               }
-              className="w-full rounded-xl border border-stone-200 dark:border-stone-700/80 bg-stone-50/70 dark:bg-[#18181B] px-3.5 py-2.5 text-sm leading-relaxed focus:outline-none focus:ring-2 focus:ring-amber-400"
+              className="w-full rounded-xl border border-stone-200 dark:border-stone-700/80 bg-stone-50/70 dark:bg-[#18181B] px-3.5 py-2.5 text-sm leading-relaxed focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
             />
           </div>
 
@@ -260,7 +260,7 @@ export function QuickImmersionModal({
                 value={translation}
                 onChange={(e) => setTranslation(e.target.value)}
                 placeholder="Terjemahan atau inti isi materi..."
-                className="w-full rounded-xl border border-stone-200 dark:border-stone-700/80 bg-stone-50/70 dark:bg-[#18181B] px-3.5 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-amber-400"
+                className="w-full rounded-xl border border-stone-200 dark:border-stone-700/80 bg-stone-50/70 dark:bg-[#18181B] px-3.5 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
               />
             </div>
             <div>
@@ -272,7 +272,7 @@ export function QuickImmersionModal({
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
                 placeholder="Poin penting, kecepatan bicara, dll..."
-                className="w-full rounded-xl border border-stone-200 dark:border-stone-700/80 bg-stone-50/70 dark:bg-[#18181B] px-3.5 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-amber-400"
+                className="w-full rounded-xl border border-stone-200 dark:border-stone-700/80 bg-stone-50/70 dark:bg-[#18181B] px-3.5 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
               />
             </div>
           </div>
@@ -288,7 +288,7 @@ export function QuickImmersionModal({
                 onClick={() =>
                   setQuizItems((prev) => [...prev, { question: "", answer: "" }])
                 }
-                className="inline-flex items-center gap-1 text-xs font-semibold text-amber-600 dark:text-amber-400 hover:underline"
+                className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--accent)] hover:underline"
               >
                 <Plus className="w-3.5 h-3.5" />
                 Tambah Soal
@@ -345,7 +345,7 @@ export function QuickImmersionModal({
             value={tags}
             onChange={(e) => setTags(e.target.value)}
             placeholder="Tag (pisah koma, opsional: nhk, berita, jlpt)"
-            className="w-full rounded-xl border border-stone-200 dark:border-stone-700/80 bg-stone-50/70 dark:bg-[#18181B] px-3.5 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-amber-400"
+            className="w-full rounded-xl border border-stone-200 dark:border-stone-700/80 bg-stone-50/70 dark:bg-[#18181B] px-3.5 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
           />
 
           <div className="flex justify-end gap-2 pt-2 border-t border-stone-100 dark:border-stone-800">
@@ -359,7 +359,7 @@ export function QuickImmersionModal({
             <button
               type="submit"
               disabled={saving}
-              className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-stone-950 font-semibold text-xs shadow-xs disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] font-semibold text-xs shadow-xs transition-colors disabled:opacity-50"
             >
               <Plus className="w-4 h-4" />
               {saving ? "Menyimpan..." : "Simpan Materi"}

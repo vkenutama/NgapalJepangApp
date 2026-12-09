@@ -2,8 +2,8 @@
 
 import React, { Suspense, useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { CheckCircle2, Plus, Sparkles, Sliders } from "lucide-react";
-import { FuriganaText } from "@/components/FuriganaText";
+import { CheckCircle2, Eye, Plus, Sparkles, Sliders } from "lucide-react";
+import { CardLivePreview } from "@/components/CardLivePreview";
 import { DeckSelect } from "@/components/DeckSelect";
 import { ModernSelect } from "@/components/ModernSelect";
 import { parseFieldDefsJson, type FieldDef } from "@/lib/types";
@@ -42,6 +42,7 @@ function QuickAddForm() {
 
   // Custom NoteType builder
   const [showCustomType, setShowCustomType] = useState(false);
+  const [showMobilePreview, setShowMobilePreview] = useState(false);
   const [customTypeName, setCustomTypeName] = useState("");
   const [customFieldsRaw, setCustomFieldsRaw] = useState(
     "Kanji, Reading, Meaning, Contoh Kalimat"
@@ -80,6 +81,19 @@ function QuickAddForm() {
   useEffect(() => {
     loadMeta();
   }, [loadMeta]);
+
+  useEffect(() => {
+    const hasDraft =
+      Object.values(values).some((v) => v.trim().length > 0) ||
+      tags.trim().length > 0;
+    if (!hasDraft) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [tags, values]);
 
   const activeNoteType = noteTypes.find((nt) => nt.id === noteTypeId);
   const fieldDefs: FieldDef[] = activeNoteType
@@ -164,22 +178,36 @@ function QuickAddForm() {
   }
 
   return (
-    <div className="max-w-2xl mx-auto space-y-5">
-      <div className="flex items-center justify-between">
+    <div className="max-w-5xl mx-auto space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h1 className="text-xl font-bold tracking-tight">Quick Add</h1>
           <p className="text-xs sm:text-sm text-stone-500 dark:text-stone-400">
             Tambah Kotoba atau Bunpou dari HP, langsung tersinkron ke PC.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => setShowCustomType((v) => !v)}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-stone-200 dark:border-stone-700 text-xs font-medium hover:bg-stone-50 dark:hover:bg-stone-800"
-        >
-          <Sliders className="w-3.5 h-3.5" />
-          Custom Field
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowMobilePreview((v) => !v)}
+            className={`lg:hidden inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-medium transition-colors ${
+              showMobilePreview
+                ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
+                : "border-stone-200 dark:border-stone-700 hover:bg-stone-50 dark:hover:bg-stone-800"
+            }`}
+          >
+            <Eye className="w-3.5 h-3.5" />
+            Preview
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowCustomType((v) => !v)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-stone-200 dark:border-stone-700 text-xs font-medium hover:bg-stone-50 dark:hover:bg-stone-800"
+          >
+            <Sliders className="w-3.5 h-3.5" />
+            Custom Field
+          </button>
+        </div>
       </div>
 
       {showCustomType && (
@@ -250,9 +278,10 @@ function QuickAddForm() {
         </div>
       )}
 
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
       <form
         onSubmit={handleSubmit}
-        className="rounded-2xl bg-white dark:bg-[#18181B] border border-stone-200/80 dark:border-stone-800 p-5 space-y-4 shadow-xs"
+        className="lg:col-span-7 rounded-2xl bg-white dark:bg-[#18181B] border border-stone-200/80 dark:border-stone-800 p-5 space-y-4 shadow-xs"
       >
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
@@ -299,7 +328,7 @@ function QuickAddForm() {
                   }}
                   className={`px-3 py-2 rounded-xl text-xs font-medium border transition-colors ${
                     nt.id === noteTypeId
-                      ? "bg-amber-400 text-stone-950 border-amber-400 font-semibold"
+                      ? "bg-[var(--accent)] text-[var(--accent-fg)] border-[var(--accent)] font-semibold"
                       : "border-stone-200 dark:border-stone-700 text-stone-600 dark:text-stone-300 hover:bg-stone-50 dark:hover:bg-stone-800"
                   }`}
                 >
@@ -334,7 +363,7 @@ function QuickAddForm() {
                   value={values[field.key] ?? ""}
                   onChange={(e) => handleFieldChange(field.key, e.target.value)}
                   placeholder={field.placeholder}
-                  className="w-full rounded-xl border border-stone-200 dark:border-stone-700/80 bg-stone-50/70 dark:bg-[#18181B] focus:bg-white dark:focus:bg-[#18181B] px-3.5 py-2.5 text-sm placeholder:text-stone-400 dark:placeholder:text-stone-500 focus:outline-none focus:ring-2 focus:ring-amber-400 focus:border-amber-400 transition-colors"
+                  className="w-full rounded-xl border border-stone-200 dark:border-stone-700/80 bg-stone-50/70 dark:bg-[#18181B] focus:bg-white dark:focus:bg-[#18181B] px-3.5 py-2.5 text-sm placeholder:text-stone-400 dark:placeholder:text-stone-500 focus:outline-none focus:ring-2 focus:ring-[var(--accent)] focus:border-[var(--accent)] transition-colors"
                 />
               ) : (
                 <input
@@ -343,24 +372,11 @@ function QuickAddForm() {
                   value={values[field.key] ?? ""}
                   onChange={(e) => handleFieldChange(field.key, e.target.value)}
                   placeholder={field.placeholder}
-                  className="w-full rounded-xl border border-stone-200 dark:border-stone-700/80 bg-stone-50/70 dark:bg-[#18181B] focus:bg-white dark:focus:bg-[#18181B] px-3.5 py-2.5 text-sm placeholder:text-stone-400 dark:placeholder:text-stone-500 focus:outline-none focus:ring-2 focus:ring-amber-400 focus:border-amber-400 transition-colors"
+                  className="w-full rounded-xl border border-stone-200 dark:border-stone-700/80 bg-stone-50/70 dark:bg-[#18181B] focus:bg-white dark:focus:bg-[#18181B] px-3.5 py-2.5 text-sm placeholder:text-stone-400 dark:placeholder:text-stone-500 focus:outline-none focus:ring-2 focus:ring-[var(--accent)] focus:border-[var(--accent)] transition-colors"
                 />
               )}
             </div>
           ))}
-
-          {/* Live Furigana Preview if examples or contextSentence has [...] */}
-          {(values.examples || values.contextSentence) && (
-            <div className="rounded-xl bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200/70 dark:border-amber-900/40 p-3 text-sm">
-              <div className="text-[10px] font-semibold uppercase tracking-wider text-amber-700 dark:text-amber-400 mb-1">
-                Preview Furigana (format: 漢字[かんじ])
-              </div>
-              <FuriganaText
-                text={values.examples || values.contextSentence}
-                className="leading-relaxed"
-              />
-            </div>
-          )}
 
           <div>
             <label className="block text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-stone-400 mb-1.5">
@@ -371,7 +387,7 @@ function QuickAddForm() {
               value={tags}
               onChange={(e) => setTags(e.target.value)}
               placeholder="mis. N3, kerja, percakapan"
-              className="w-full rounded-xl border border-stone-200 dark:border-stone-700/80 bg-stone-50/70 dark:bg-[#18181B] focus:bg-white dark:focus:bg-[#18181B] px-3.5 py-2.5 text-sm placeholder:text-stone-400 dark:placeholder:text-stone-500 focus:outline-none focus:ring-2 focus:ring-amber-400 focus:border-amber-400 transition-colors"
+              className="w-full rounded-xl border border-stone-200 dark:border-stone-700/80 bg-stone-50/70 dark:bg-[#18181B] focus:bg-white dark:focus:bg-[#18181B] px-3.5 py-2.5 text-sm placeholder:text-stone-400 dark:placeholder:text-stone-500 focus:outline-none focus:ring-2 focus:ring-[var(--accent)] focus:border-[var(--accent)] transition-colors"
             />
           </div>
 
@@ -380,7 +396,7 @@ function QuickAddForm() {
               type="checkbox"
               checked={createReverse}
               onChange={(e) => setCreateReverse(e.target.checked)}
-              className="rounded border-stone-300 text-amber-500 focus:ring-amber-400"
+              className="rounded border-stone-300 accent-[var(--accent)] focus:ring-[var(--accent)]"
             />
             <span className="font-medium">
               Buat kartu bolak-balik (Depan→Belakang &amp; Belakang→Depan)
@@ -391,12 +407,29 @@ function QuickAddForm() {
         <button
           type="submit"
           disabled={saving}
-          className="w-full flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-medium text-sm shadow-xs transition-colors disabled:opacity-50"
+          className="w-full flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] font-semibold text-sm shadow-xs transition-colors disabled:opacity-50"
         >
           <Plus className="w-4 h-4" />
           {saving ? "Menyimpan..." : "Simpan Kartu"}
         </button>
       </form>
+
+      <div
+        className={`lg:col-span-5 lg:sticky lg:top-20 ${
+          showMobilePreview ? "block" : "hidden lg:block"
+        }`}
+      >
+        <CardLivePreview
+          fields={values}
+          fieldDefs={fieldDefs}
+          frontField={activeNoteType?.frontField ?? "word"}
+          backField={activeNoteType?.backField ?? "meaning"}
+          deckName={decks.find((d) => d.id === deckId)?.name ?? "Deck"}
+          noteTypeName={activeNoteType?.name ?? "Kotoba"}
+          createReverse={createReverse}
+        />
+      </div>
+      </div>
     </div>
   );
 }

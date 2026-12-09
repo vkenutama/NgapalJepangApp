@@ -33,6 +33,7 @@ function normalizeInboxInput(raw: InboxInput) {
 export async function GET(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
+    const countsOnly = searchParams.get("countsOnly") === "true";
     const kind = searchParams.get("kind") ?? "all"; // "all" | "kotoba" | "bunpou"
     const status = searchParams.get("status") ?? "pending"; // "pending" | "promoted" | "all"
     const q = req.nextUrl ? req.nextUrl.searchParams.get("q")?.trim().toLowerCase() ?? "" : "";
@@ -40,28 +41,30 @@ export async function GET(req: NextRequest) {
 
     const [items, pendingKotoba, pendingBunpou, promotedTotal] =
       await Promise.all([
-        prisma.inboxItem.findMany({
-          where: {
-            ...(kind === "kotoba" || kind === "bunpou" ? { kind } : {}),
-            ...(status === "pending" || status === "promoted"
-              ? { status }
-              : {}),
-            ...(qVariants.length > 0
-              ? {
-                  OR: qVariants.flatMap((variant) => [
-                    { term: { contains: variant } },
-                    { reading: { contains: variant } },
-                    { meaning: { contains: variant } },
-                    { example: { contains: variant } },
-                    { notes: { contains: variant } },
-                    { tags: { contains: variant } },
-                  ]),
-                }
-              : {}),
-          },
-          orderBy: { createdAt: "desc" },
-          take: 500,
-        }),
+        countsOnly
+          ? Promise.resolve([])
+          : prisma.inboxItem.findMany({
+              where: {
+                ...(kind === "kotoba" || kind === "bunpou" ? { kind } : {}),
+                ...(status === "pending" || status === "promoted"
+                  ? { status }
+                  : {}),
+                ...(qVariants.length > 0
+                  ? {
+                      OR: qVariants.flatMap((variant) => [
+                        { term: { contains: variant } },
+                        { reading: { contains: variant } },
+                        { meaning: { contains: variant } },
+                        { example: { contains: variant } },
+                        { notes: { contains: variant } },
+                        { tags: { contains: variant } },
+                      ]),
+                    }
+                  : {}),
+              },
+              orderBy: { createdAt: "desc" },
+              take: 500,
+            }),
         prisma.inboxItem.count({
           where: { kind: "kotoba", status: "pending" },
         }),
