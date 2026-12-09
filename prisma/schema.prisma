@@ -14,6 +14,7 @@ model Deck {
   category         String   @default("mixed") // "bunpou" | "kotoba" | "mixed"
   parentId         String?
   dailyReviewLimit Int?     // Optional per-deck max FSRS reviews per day (null = global AppSettings)
+  cardTemplateJson String?  // Optional per-deck Anki-style Front/Back & StudyFieldRoles override JSON
   pinned           Boolean  @default(false)
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
@@ -88,6 +89,7 @@ model Card {
   reviewLogs ReviewLog[]
 
   @@index([deckId, due])
+  @@index([suspended, deckId, state, due])
   @@index([state])
 }
 
@@ -110,6 +112,7 @@ model ReviewLog {
 
   @@index([cardId])
   @@index([reviewedAt])
+  @@index([fsrsApplied, reviewedAt])
 }
 
 model AppSettings {

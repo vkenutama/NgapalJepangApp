@@ -1,10 +1,14 @@
+import type { StudyFieldRoles } from "@/lib/deck-field-layout";
+import { stripFurigana } from "@/lib/furigana";
 import type { NoteFields } from "@/lib/types";
 
 export type ChallengeType =
   | "quiz_meaning"
   | "type_reading"
   | "quiz_setsuzoku"
-  | "type_meaning";
+  | "type_meaning"
+  | "cloze_context"
+  | "produce_japanese";
 
 export interface SystemJudgmentInput {
   accuracyScore: number; // 0..1
@@ -26,6 +30,7 @@ export interface SystemJudgmentResult {
   masteryDelta: number;
   readingHitDelta: number;
   recallHitDelta: number;
+  shouldRequeue: boolean;
 }
 
 const ROMAJI_TABLE: [string, string][] = [
@@ -138,24 +143,149 @@ export function gradeReadingAnswer(
   };
 }
 
+export interface ClozePrompt {
+  maskedSentence: string;
+  targetWord: string;
+}
+
+const JAPANESE_CHAR_RE = /[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF]/;
+
+export function buildClozePrompt(
+  fields: NoteFields,
+  frontText?: string,
+  roles?: Partial<StudyFieldRoles>
+): ClozePrompt | null {
+  const source = (
+    roles?.contextField !== undefined
+      ? roles.contextField
+        ? (fields[roles.contextField] ?? "")
+        : ""
+      : fields.contextSentence || fields.examples || ""
+  ).trim();
+  const rawTarget = stripFurigana(
+    frontText ||
+      (roles?.frontField ? fields[roles.frontField] : "") ||
+      fields.word ||
+      fields.pattern ||
+      ""
+  )
+    .replace(/^[〜～~\s]+|[〜～~\s]+$/g, "")
+    .trim();
+
+  if (!source || !rawTarget) return null;
+
+  const candidates = [rawTarget];
+  if (rawTarget.endsWith("する") && rawTarget.length >= 3) {
+    candidates.push(rawTarget.slice(0, -2));
+  }
+
+  const lines = source
+    .split(/\r?\n/)
+    .map((l) =>
+      stripFurigana(l)
+        .replace(/\*\*/g, "")
+        .replace(/^\s*(?:例[:：]?|[①②③④⑤]|\d+[.)])\s*/, "")
+        .trim()
+    )
+    .filter((l) => l.length > 0 && JAPANESE_CHAR_RE.test(l));
+
+  for (const line of lines) {
+    for (const cand of candidates) {
+      if (!cand || !line.includes(cand)) continue;
+      const maskedSentence = line.split(cand).join("＿＿＿");
+      if (maskedSentence !== line && maskedSentence.replace(/＿＿＿/g, "").trim().length >= 3) {
+        return { maskedSentence, targetWord: cand };
+      }
+    }
+  }
+
+  return null;
+}
+
+export function gradeJapaneseProduction(
+  userInput: string,
+  targetWord: string,
+  targetReading?: string
+): { score: number; normalizedInput: string; normalizedTarget: string } {
+  const cleanIn = stripFurigana(userInput).replace(/\s+/g, "").trim();
+  const cleanWord = stripFurigana(targetWord)
+    .replace(/^[〜～~\s]+|[〜～~\s]+$/g, "")
+    .replace(/\s+/g, "")
+    .trim();
+
+  if (!cleanIn) {
+    return { score: 0, normalizedInput: "", normalizedTarget: cleanWord };
+  }
+
+  if (cleanWord && cleanIn === cleanWord) {
+    return { score: 1, normalizedInput: cleanIn, normalizedTarget: cleanWord };
+  }
+
+  const readingRes = targetReading?.trim()
+    ? gradeReadingAnswer(userInput, targetReading)
+    : { score: 0, normalizedInput: toHiragana(userInput), normalizedTarget: "" };
+
+  const wordAsKanaRes = cleanWord
+    ? gradeReadingAnswer(userInput, cleanWord)
+    : { score: 0, normalizedInput: toHiragana(userInput), normalizedTarget: "" };
+
+  return readingRes.score >= wordAsKanaRes.score ? readingRes : wordAsKanaRes;
+}
+
 export function selectNextChallenge(
   masteryStage: number,
   noteTypeKind: string,
-  fields: NoteFields
+  fields: NoteFields,
+  frontText?: string,
+  roles?: Partial<StudyFieldRoles>
 ): ChallengeType {
   if (masteryStage <= 0) {
     return "quiz_meaning";
   }
 
+  const wordVal =
+    frontText ||
+    (roles?.frontField ? fields[roles.frontField] : "") ||
+    fields.word ||
+    fields.pattern ||
+    "";
+  const readingVal =
+    roles?.readingField !== undefined
+      ? roles.readingField
+        ? (fields[roles.readingField] ?? "")
+        : ""
+      : (fields.reading ?? "");
+  const setsuzokuVal =
+    roles?.setsuzokuField !== undefined
+      ? roles.setsuzokuField
+        ? (fields[roles.setsuzokuField] ?? "")
+        : ""
+      : (fields.setsuzoku ?? "");
+
   if (masteryStage === 1) {
-    const hasKanji = /[\u4E00-\u9FFF]/.test(fields.word ?? "");
-    if (noteTypeKind === "kotoba" && fields.reading && hasKanji) {
+    const hasKanji = /[\u4E00-\u9FFF]/.test(wordVal);
+    if (readingVal.trim() && hasKanji) {
       return "type_reading";
     }
-    if (noteTypeKind === "bunpou" && fields.setsuzoku) {
+    if (
+      (noteTypeKind === "bunpou" || Boolean(roles?.setsuzokuField)) &&
+      setsuzokuVal.trim()
+    ) {
       return "quiz_setsuzoku";
     }
     return "type_meaning";
+  }
+
+  if (masteryStage === 2) {
+    return "type_meaning";
+  }
+
+  if (buildClozePrompt(fields, frontText, roles)) {
+    return "cloze_context";
+  }
+
+  if (readingVal.trim() || wordVal.trim()) {
+    return "produce_japanese";
   }
 
   return "type_meaning";
@@ -183,13 +313,18 @@ export function computeSystemJudgment(
   let readingHitDelta = 0;
   let recallHitDelta = 0;
 
+  const isRecallChallenge =
+    challengeType === "type_meaning" ||
+    challengeType === "cloze_context" ||
+    challengeType === "produce_japanese";
+
   if (accuracyScore < 0.52) {
     rating = 1;
     ratingLabel = "Again";
     verdict = "wrong";
     masteryDelta = -25;
     nextStage = Math.max(0, masteryStage - 1);
-    reason = "Jawaban belum tepat → diulang lagi (Again).";
+    reason = "Jawaban belum tepat → akan diulang otomatis dalam sesi ini (Again).";
   } else if (accuracyScore < 0.82) {
     rating = 2;
     ratingLabel = "Hard";
@@ -202,7 +337,7 @@ export function computeSystemJudgment(
     verdict = "peeked";
     masteryDelta = 5;
     reason =
-      "Jawaban benar, tetapi Anda mengintip furigana/hint → dibatasi ke Hard.";
+      "Jawaban benar, tetapi menggunakan hint bacaan → dibatasi ke Hard.";
   } else if (sprintMode && responseTimeMs > 10000) {
     rating = 2;
     ratingLabel = "Hard";
@@ -220,8 +355,8 @@ export function computeSystemJudgment(
     masteryDelta = 25;
     nextStage = Math.min(3, masteryStage + 1);
     if (challengeType === "type_reading") readingHitDelta = 1;
-    if (challengeType === "type_meaning") recallHitDelta = 1;
-    reason = `Tepat & cepat (${(responseTimeMs / 1000).toFixed(1)} dtk) tanpa intip → Easy!`;
+    if (isRecallChallenge) recallHitDelta = 1;
+    reason = `Tepat & cepat (${(responseTimeMs / 1000).toFixed(1)} dtk) → Easy!`;
   } else {
     rating = 3;
     ratingLabel = "Good";
@@ -229,8 +364,8 @@ export function computeSystemJudgment(
     masteryDelta = 20;
     nextStage = Math.min(3, masteryStage + 1);
     if (challengeType === "type_reading") readingHitDelta = 1;
-    if (challengeType === "type_meaning") recallHitDelta = 1;
-    reason = "Jawaban akurat tanpa intip furigana → Good!";
+    if (isRecallChallenge) recallHitDelta = 1;
+    reason = "Jawaban akurat → Good!";
   }
 
   const nextScore = Math.max(0, Math.min(100, masteryScore + masteryDelta));
@@ -245,5 +380,6 @@ export function computeSystemJudgment(
     masteryDelta,
     readingHitDelta,
     recallHitDelta,
+    shouldRequeue: rating === 1,
   };
 }
