@@ -2,18 +2,26 @@
   "name": "ngapal-jepang",
   "version": "0.1.0",
   "private": true,
+  "main": "electron/main.cjs",
   "scripts": {
     "dev": "next dev",
     "build": "next build",
+    "vercel-build": "prisma generate && next build",
     "start": "next start",
     "lint": "eslint",
     "mcp": "tsx mcp/server.ts",
-    "enrich:n2-n3": "tsx scripts/enrich-n2-n3.ts"
+    "db:migrate:turso": "tsx scripts/migrate-to-turso.ts",
+    "enrich:n2-n3": "tsx scripts/enrich-n2-n3.ts",
+    "electron:prepare": "node scripts/prepare-electron.mjs",
+    "electron:dev": "npm run electron:prepare && electron .",
+    "dist:win": "npm run electron:prepare && electron-builder --win"
   },
   "dependencies": {
     "@google/genai": "^3.8.0",
     "@huggingface/transformers": "^4.3.2",
+    "@libsql/client": "^0.18.0",
     "@modelcontextprotocol/sdk": "^1.32.2",
+    "@prisma/adapter-libsql": "^6.19.3",
     "@prisma/client": "^6.19.3",
     "jszip": "^3.10.2",
     "lucide-react": "^1.88.0",
@@ -33,10 +41,70 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "@types/sql.js": "^1.16.1",
+    "electron": "^45.6.2",
+    "electron-builder": "^26.18.0",
     "eslint": "^10",
     "eslint-config-next": "16.5.1",
     "tailwindcss": "4.3.3",
     "tsx": "^4.23.15",
     "typescript": "^5"
+  },
+  "build": {
+    "appId": "com.ngapaljepang.app",
+    "productName": "Ngapal Jepang",
+    "directories": {
+      "output": "dist-electron",
+      "buildResources": "build-resources"
+    },
+    "asar": true,
+    "afterPack": "scripts/after-pack.cjs",
+    "files": [
+      "electron/**/*",
+      "package.json",
+      "!node_modules/**/*"
+    ],
+    "extraResources": [
+      {
+        "from": ".next/standalone",
+        "to": "standalone"
+      },
+      {
+        "from": "build-resources/template.db",
+        "to": "template.db"
+      },
+      {
+        "from": "build-resources/icon.png",
+        "to": "build-resources/icon.png"
+      },
+      {
+        "from": "chrome-extension",
+        "to": "chrome-extension"
+      },
+      {
+        "from": "mcp",
+        "to": "mcp"
+      }
+    ],
+    "win": {
+      "icon": "build-resources/icon.png",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "artifactName": "${productName}-Setup-${version}.${ext}"
+    },
+    "portable": {
+      "artifactName": "${productName}-Portable-${version}.${ext}"
+    }
   }
 }

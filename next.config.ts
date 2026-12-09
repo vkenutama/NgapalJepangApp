@@ -2,7 +2,13 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   /* config options here */
-  serverExternalPackages: ["@huggingface/transformers", "onnxruntime-node"],
+  output: process.env.VERCEL ? undefined : "standalone",
+  serverExternalPackages: [
+    "@huggingface/transformers",
+    "onnxruntime-node",
+    "@libsql/client",
+    "@prisma/adapter-libsql",
+  ],
   experimental: {
     optimizePackageImports: ["lucide-react"],
   },

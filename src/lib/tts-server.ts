@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import fs from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { MsEdgeTTS, OUTPUT_FORMAT } from "msedge-tts";
 
@@ -54,7 +55,10 @@ export function getVoicevoxBaseUrl(): string {
 }
 
 export function getTtsCacheDir(): string {
-  return path.join(process.cwd(), "data", "tts-cache");
+  const baseDir =
+    process.env.NGAPAL_DATA_DIR?.trim() ||
+    (process.env.VERCEL ? path.join(os.tmpdir(), "ngapal-jepang") : process.cwd());
+  return path.join(baseDir, "data", "tts-cache");
 }
 
 function getCacheFilePath(

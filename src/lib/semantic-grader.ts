@@ -1,4 +1,5 @@
 import fs from "fs";
+import os from "os";
 import path from "path";
 import {
   extractCandidateMeanings,
@@ -25,11 +26,16 @@ export const DEFAULT_SEMANTIC_TUNING: SemanticTuningConfig = {
   timeoutMs: 8000,
 };
 
-const TUNING_FILE_PATH = path.join(
-  process.cwd(),
-  ".cache",
-  "semantic-tuning.json"
-);
+function getCacheBaseDir(): string {
+  return (
+    process.env.NGAPAL_DATA_DIR?.trim() ||
+    (process.env.VERCEL ? path.join(os.tmpdir(), "ngapal-jepang") : process.cwd())
+  );
+}
+
+function getTuningFilePath(): string {
+  return path.join(getCacheBaseDir(), ".cache", "semantic-tuning.json");
+}
 
 type FeatureExtractorFn = (
   text: string,
@@ -95,8 +101,9 @@ export function getSemanticTuningConfig(): SemanticTuningConfig {
   const s = getState();
   if (s.tuningConfig) return s.tuningConfig;
   try {
-    if (fs.existsSync(TUNING_FILE_PATH)) {
-      const parsed = JSON.parse(fs.readFileSync(TUNING_FILE_PATH, "utf8")) as Partial<SemanticTuningConfig>;
+    const tuningFilePath = getTuningFilePath();
+    if (fs.existsSync(tuningFilePath)) {
+      const parsed = JSON.parse(fs.readFileSync(tuningFilePath, "utf8")) as Partial<SemanticTuningConfig>;
       s.tuningConfig = sanitizeTuningConfig(parsed);
       return s.tuningConfig;
     }
@@ -113,8 +120,9 @@ export function saveSemanticTuningConfig(
   const sanitized = sanitizeTuningConfig(next);
   const s = getState();
   s.tuningConfig = sanitized;
-  fs.mkdirSync(path.dirname(TUNING_FILE_PATH), { recursive: true });
-  fs.writeFileSync(TUNING_FILE_PATH, JSON.stringify(sanitized, null, 2), "utf8");
+  const tuningFilePath = getTuningFilePath();
+  fs.mkdirSync(path.dirname(tuningFilePath), { recursive: true });
+  fs.writeFileSync(tuningFilePath, JSON.stringify(sanitized, null, 2), "utf8");
   return sanitized;
 }
 
@@ -122,8 +130,9 @@ export function resetSemanticTuningConfig(): SemanticTuningConfig {
   const s = getState();
   s.tuningConfig = { ...DEFAULT_SEMANTIC_TUNING };
   try {
-    if (fs.existsSync(TUNING_FILE_PATH)) {
-      fs.unlinkSync(TUNING_FILE_PATH);
+    const tuningFilePath = getTuningFilePath();
+    if (fs.existsSync(tuningFilePath)) {
+      fs.unlinkSync(tuningFilePath);
     }
   } catch {
     // Ignore unlink failure
@@ -153,7 +162,7 @@ async function getExtractor(): Promise<FeatureExtractorFn> {
   s.extractorPromise = (async () => {
     try {
       const { pipeline, env } = await import("@huggingface/transformers");
-      env.cacheDir = path.join(process.cwd(), ".cache", "huggingface");
+      env.cacheDir = path.join(getCacheBaseDir(), ".cache", "huggingface");
       env.allowLocalModels = true;
 
       const extractor = (await pipeline(

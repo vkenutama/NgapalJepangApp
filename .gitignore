@@ -57,3 +57,7 @@ next-env.d.ts
 # enrichment backups & checkpoint
 /prisma/backups/
 /data/enrich-n2-n3-checkpoint.json
+
+# electron packaging outputs
+/dist-electron/
+/build-resources/template.db*
