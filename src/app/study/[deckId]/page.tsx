@@ -2,7 +2,7 @@
 
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { useParams, useSearchParams } from "next/navigation";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 import {
   ArrowLeft,
   ArrowLeftRight,
@@ -12,6 +12,7 @@ import {
   Eye,
   EyeOff,
   HelpCircle,
+  History,
   Keyboard,
   Layers,
   Pencil,
@@ -23,6 +24,8 @@ import {
   Sparkles,
   Timer,
   Undo2,
+  Volume2,
+  VolumeX,
   X,
   Zap,
 } from "lucide-react";
@@ -30,11 +33,20 @@ import { FuriganaText } from "@/components/FuriganaText";
 import { MeaningText } from "@/components/MeaningText";
 import { ModernSelect } from "@/components/ModernSelect";
 import { useFurigana, type FuriganaMode } from "@/components/FuriganaProvider";
+import { useTts } from "@/components/TtsProvider";
 import {
   gradeTypedAnswer,
   type AnswerGradeResult,
 } from "@/lib/answer-grader";
 import {
+  mergeNoteFieldDefs,
+  parseDeckCardTemplate,
+  resolveCardFieldGroups,
+  resolveStudyFieldRoles,
+} from "@/lib/deck-field-layout";
+import {
+  buildClozePrompt,
+  gradeJapaneseProduction,
   gradeReadingAnswer,
   selectNextChallenge,
   toHiragana,
@@ -71,7 +83,8 @@ interface StudyCard {
   readingHits: number;
   recallHits: number;
   avgResponseMs: number;
-  deck: { id: string; name: string };
+  sessionRetryNum?: number;
+  deck: { id: string; name: string; cardTemplateJson?: string | null };
   note: {
     id: string;
     fieldsJson: string;
@@ -92,10 +105,20 @@ interface DeckInfo {
   name: string;
   description: string | null;
   category: string;
+  cardTemplateJson?: string | null;
   totalCards: number;
   newCount: number;
   learningCount: number;
   reviewDueCount: number;
+}
+
+interface QueueMeta {
+  effectiveDailyReviewLimit: number;
+  reviewedTodayCount: number;
+  remainingToday: number;
+  totalEligibleDueNow: number;
+  hasMoreDueInDeck: boolean;
+  dailyLimitReached: boolean;
 }
 
 interface HistoryEntry {
@@ -106,6 +129,8 @@ interface HistoryEntry {
   applyFsrs: boolean;
   logId: string;
   requeued: boolean;
+  requeuedAtIndex?: number;
+  requeuedCard?: StudyCard;
   beforeSnapshot: {
     due: string;
     stability: number;
@@ -138,18 +163,38 @@ function shuffleArray<T>(arr: T[]): T[] {
 
 function StudyPageInner() {
   const params = useParams<{ deckId: string }>();
+  const router = useRouter();
   const searchParams = useSearchParams();
   const initialMode = (searchParams.get("mode") as StudyMode) || "fsrs";
   const deckIdsParam = searchParams.get("deckIds") || "";
+  const cardIdsParam = searchParams.get("cardIds") || "";
+  const { speak } = useTts();
 
   const [mode, setMode] = useState<StudyMode>(initialMode);
-  const [cardStyle, setCardStyle] = useState<CardStyle>("flip");
+  const [cardStyle, setCardStyle] = useState<CardStyle>("system");
   const [aheadDays, setAheadDays] = useState(3);
   const [applyFsrsInFree, setApplyFsrsInFree] = useState(false);
+  const [autoPlayTts, setAutoPlayTts] = useState(false);
   const { furiganaMode: globalFuriganaMode } = useFurigana();
   const [furiganaOverride, setFuriganaOverride] =
     useState<FuriganaMode | null>(null);
   const activeFuriganaMode = furiganaOverride ?? globalFuriganaMode;
+
+  useEffect(() => {
+    try {
+      setAutoPlayTts(localStorage.getItem("ngapal:study-autoplay-tts") === "true");
+    } catch {}
+  }, []);
+
+  function toggleAutoPlayTts() {
+    setAutoPlayTts((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem("ngapal:study-autoplay-tts", String(next));
+      } catch {}
+      return next;
+    });
+  }
 
   function cycleFuriganaMode() {
     const order: FuriganaMode[] = ["hover", "show", "hide"];
@@ -191,10 +236,38 @@ function StudyPageInner() {
   const [systemJudgment, setSystemJudgment] =
     useState<SystemJudgmentResult | null>(null);
   const [systemSubmitting, setSystemSubmitting] = useState(false);
+  const [sessionMissCounts, setSessionMissCounts] = useState<
+    Record<string, number>
+  >({});
+  const [relearnedCardIds, setRelearnedCardIds] = useState<Set<string>>(
+    () => new Set()
+  );
+  const [lastRequeueLag, setLastRequeueLag] = useState<number | null>(null);
+  const [queueError, setQueueError] = useState<string | null>(null);
+  const [queueMeta, setQueueMeta] = useState<QueueMeta | null>(null);
+  const [gradeSubmitting, setGradeSubmitting] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [sessionResults, setSessionResults] = useState<
+    {
+      cardId: string;
+      card: StudyCard;
+      front: string;
+      back: string;
+      reading: string;
+      rating: number;
+      responseTimeMs: number;
+    }[]
+  >([]);
   const questionStartMsRef = useRef<number>(Date.now());
+  const lastAutoSpokenKeyRef = useRef<string>("");
+  const cardsRef = useRef<StudyCard[]>(cards);
+  cardsRef.current = cards;
 
   const loadQueue = useCallback(async () => {
     setLoading(true);
+    setQueueError(null);
+    setActionError(null);
+    setQueueMeta(null);
     setIndex(0);
     setFlipped(false);
     setSelectedChoice(null);
@@ -202,6 +275,11 @@ function StudyPageInner() {
     setWriteResult(null);
     setPeekedFurigana(false);
     setSystemJudgment(null);
+    setSessionMissCounts({});
+    setRelearnedCardIds(new Set());
+    setLastRequeueLag(null);
+    setSessionResults([]);
+    lastAutoSpokenKeyRef.current = "";
     questionStartMsRef.current = Date.now();
     setCompletedCount(0);
     setUndoStack([]);
@@ -212,18 +290,31 @@ function StudyPageInner() {
         deckId: params.deckId,
         mode,
         aheadDays: String(aheadDays),
-        limit: mode === "free" ? "100" : "50",
+        limit: mode === "fsrs" ? "all" : "100",
         ...(deckIdsParam ? { deckIds: deckIdsParam } : {}),
+        ...(cardIdsParam ? { cardIds: cardIdsParam } : {}),
       });
       const res = await fetch(`/api/study/queue?${qs.toString()}`);
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setQueueError(data.error || "Gagal memuat antrean belajar.");
+        setDeckInfo(null);
+        setQueueMeta(null);
+        setCards([]);
+        return;
+      }
       const loaded: StudyCard[] = data.cards ?? [];
       setDeckInfo(data.deckInfo ?? null);
+      setQueueMeta(data.queueMeta ?? null);
       setCards(mode === "free" ? shuffleArray(loaded) : loaded);
+    } catch {
+      setQueueError("Gagal terhubung ke server saat memuat antrean belajar.");
+      setQueueMeta(null);
+      setCards([]);
     } finally {
       setLoading(false);
     }
-  }, [params.deckId, deckIdsParam, mode, aheadDays]);
+  }, [params.deckId, deckIdsParam, cardIdsParam, mode, aheadDays]);
 
   useEffect(() => {
     loadQueue();
@@ -290,29 +381,66 @@ function StudyPageInner() {
   const getFrontBack = useCallback(
     (card: StudyCard) => {
       const fields = parseFieldsJson(card.note.fieldsJson);
-      const defs = parseFieldDefsJson(card.note.noteType.fieldsJson);
-      const rawFront = fields[card.note.noteType.frontField] ?? "";
-      const rawBack = fields[card.note.noteType.backField] ?? "";
+      const rawDefs = parseFieldDefsJson(card.note.noteType.fieldsJson);
+      const defs = mergeNoteFieldDefs(rawDefs, fields);
+      const template = parseDeckCardTemplate(
+        card.deck.cardTemplateJson ?? deckInfo?.cardTemplateJson
+      );
+      const roles = resolveStudyFieldRoles(card.note.noteType, fields, template);
+      const { frontDefs, backDefs } = resolveCardFieldGroups(
+        defs,
+        fields,
+        roles.frontField,
+        roles.meaningField,
+        template.fieldLayout
+      );
+      const rawFront = fields[roles.frontField] ?? "";
+      const rawBack = fields[roles.meaningField] ?? "";
+      const readingVal = roles.readingField
+        ? (fields[roles.readingField] ?? "")
+        : "";
+      const setsuzokuVal = roles.setsuzokuField
+        ? (fields[roles.setsuzokuField] ?? "")
+        : "";
+      const contextVal = roles.contextField
+        ? (fields[roles.contextField] ?? "")
+        : "";
       const isReverse = (card.direction === "reverse") !== swapFrontBack;
       return {
         fields,
         defs,
+        roles,
+        readingVal,
+        setsuzokuVal,
+        contextVal,
+        frontDefs,
+        backDefs,
         front: isReverse ? rawBack : rawFront,
         back: isReverse ? rawFront : rawBack,
       };
     },
-    [swapFrontBack]
+    [deckInfo?.cardTemplateJson, swapFrontBack]
   );
 
   const activeChallenge: ChallengeType | null = useMemo(() => {
     if (!currentCard || cardStyle !== "system") return null;
-    const fields = parseFieldsJson(currentCard.note.fieldsJson);
+    const { fields, front, roles } = getFrontBack(currentCard);
     return selectNextChallenge(
       currentCard.masteryStage ?? 0,
       currentCard.note.noteType.kind,
-      fields
+      fields,
+      front,
+      roles
     );
-  }, [cardStyle, currentCard]);
+  }, [cardStyle, currentCard, getFrontBack]);
+
+  const clozePrompt = useMemo(() => {
+    if (!currentCard || cardStyle !== "system" || activeChallenge !== "cloze_context") {
+      return null;
+    }
+    const { fields, front, roles } = getFrontBack(currentCard);
+    return buildClozePrompt(fields, front, roles);
+  }, [activeChallenge, cardStyle, currentCard, getFrontBack]);
 
   const quizOptions = useMemo(() => {
     const isQuiz =
@@ -323,11 +451,10 @@ function StudyPageInner() {
     if (!currentCard || !isQuiz) return [];
 
     if (cardStyle === "system" && activeChallenge === "quiz_setsuzoku") {
-      const target =
-        parseFieldsJson(currentCard.note.fieldsJson).setsuzoku ?? "";
-      const others = cards
+      const target = getFrontBack(currentCard).setsuzokuVal;
+      const others = cardsRef.current
         .filter((c) => c.id !== currentCard.id)
-        .map((c) => parseFieldsJson(c.note.fieldsJson).setsuzoku ?? "")
+        .map((c) => getFrontBack(c).setsuzokuVal)
         .filter((s) => s && s !== target);
       const uniqueOthers = Array.from(new Set(others));
       const distractors = shuffleArray(uniqueOthers).slice(0, 3);
@@ -335,7 +462,7 @@ function StudyPageInner() {
     }
 
     const { back } = getFrontBack(currentCard);
-    const others = cards
+    const others = cardsRef.current
       .filter((c) => c.id !== currentCard.id)
       .map((c) => getFrontBack(c).back)
       .filter((b) => b && b !== back);
@@ -343,11 +470,11 @@ function StudyPageInner() {
     const uniqueOthers = Array.from(new Set(others));
     const distractors = shuffleArray(uniqueOthers).slice(0, 3);
     return shuffleArray([back, ...distractors]);
-  }, [activeChallenge, cardStyle, cards, currentCard, getFrontBack]);
+  }, [activeChallenge, cardStyle, currentCard, getFrontBack]);
 
   const submitGrade = useCallback(
     async (rating: number) => {
-      if (!currentCard || historyBusy) return;
+      if (!currentCard || historyBusy || gradeSubmitting) return;
 
       const shouldApplyFsrs =
         mode === "fsrs" || mode === "extra_ahead" || applyFsrsInFree;
@@ -371,63 +498,108 @@ function StudyPageInner() {
         lastReview: currentCard.lastReview,
       };
 
-      const res = await fetch("/api/study/review", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          cardId: currentCard.id,
-          rating,
-          mode: logMode,
-          applyFsrs: shouldApplyFsrs,
-        }),
-      });
-      const data = await res.json().catch(() => ({}));
-      const logId = data?.log?.id ?? "";
+      setGradeSubmitting(true);
+      setActionError(null);
+      try {
+        const res = await fetch("/api/study/review", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            cardId: currentCard.id,
+            rating,
+            mode: logMode,
+            applyFsrs: shouldApplyFsrs,
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          setActionError(
+            data.error || "Gagal menyimpan hasil review. Silakan coba lagi."
+          );
+          return;
+        }
+        const logId = data?.log?.id ?? "";
 
-      const requeued = mode === "free" && rating === 1;
-      if (requeued) {
-        setCards((prev) => [...prev, currentCard]);
+        const requeued = mode === "free" && rating === 1;
+        if (requeued) {
+          setCards((prev) => [...prev, currentCard]);
+        }
+
+        setUndoStack((prev) => [
+          ...prev,
+          {
+            cardId: currentCard.id,
+            cardIndex: index,
+            rating,
+            logMode,
+            applyFsrs: shouldApplyFsrs,
+            logId,
+            requeued,
+            beforeSnapshot,
+          },
+        ]);
+        const snap = getFrontBack(currentCard);
+        const responseTimeMs = Math.max(
+          100,
+          Date.now() - questionStartMsRef.current
+        );
+        setSessionResults((prev) => [
+          ...prev,
+          {
+            cardId: currentCard.id,
+            card: currentCard,
+            front: snap.front,
+            back: snap.back,
+            reading: snap.readingVal,
+            rating,
+            responseTimeMs,
+          },
+        ]);
+        setRedoStack([]);
+
+        setCompletedCount((c) => c + 1);
+        setIndex((i) => i + 1);
+        setFlipped(false);
+        setCardSeconds(0);
+        setSelectedChoice(null);
+        setTypedAnswer("");
+        setWriteResult(null);
+        setPeekedFurigana(false);
+        setSystemJudgment(null);
+        questionStartMsRef.current = Date.now();
+      } catch {
+        setActionError(
+          "Gagal terhubung ke server saat menyimpan hasil review."
+        );
+      } finally {
+        setGradeSubmitting(false);
       }
-
-      setUndoStack((prev) => [
-        ...prev,
-        {
-          cardId: currentCard.id,
-          cardIndex: index,
-          rating,
-          logMode,
-          applyFsrs: shouldApplyFsrs,
-          logId,
-          requeued,
-          beforeSnapshot,
-        },
-      ]);
-      setRedoStack([]);
-
-      setCompletedCount((c) => c + 1);
-      setIndex((i) => i + 1);
-      setFlipped(false);
-      setCardSeconds(0);
-      setSelectedChoice(null);
-      setTypedAnswer("");
-      setWriteResult(null);
-      setPeekedFurigana(false);
-      setSystemJudgment(null);
-      questionStartMsRef.current = Date.now();
     },
-    [applyFsrsInFree, cardStyle, currentCard, historyBusy, index, mode]
+    [
+      applyFsrsInFree,
+      cardStyle,
+      currentCard,
+      getFrontBack,
+      gradeSubmitting,
+      historyBusy,
+      index,
+      mode,
+    ]
   );
 
   const submitSystemAttempt = useCallback(
     async (accuracyScore: number, challengeType: ChallengeType) => {
       if (!currentCard || systemSubmitting || systemJudgment) return;
       setSystemSubmitting(true);
+      setActionError(null);
       const responseTimeMs = Math.max(
         100,
         Date.now() - questionStartMsRef.current
       );
+      const isSessionRetry = Boolean(currentCard.sessionRetryNum);
       const shouldApplyFsrs =
-        mode === "fsrs" || mode === "extra_ahead" || applyFsrsInFree;
+        !isSessionRetry &&
+        (mode === "fsrs" || mode === "extra_ahead" || applyFsrsInFree);
       const logMode =
         mode === "free"
           ? `free_system_${challengeType}`
@@ -460,6 +632,7 @@ function StudyPageInner() {
             cardId: currentCard.id,
             mode: logMode,
             applyFsrs: shouldApplyFsrs,
+            isSessionRetry,
             systemJudged: true,
             systemTelemetry: {
               accuracyScore,
@@ -472,32 +645,99 @@ function StudyPageInner() {
         });
         const data = await res.json();
         if (res.ok && data.judgment) {
-          setSystemJudgment(data.judgment as SystemJudgmentResult);
+          const judgment = data.judgment as SystemJudgmentResult;
+          setSystemJudgment(judgment);
+
+          let requeued = false;
+          let requeuedAtIndex: number | undefined;
+          let requeuedCard: StudyCard | undefined;
+
+          if (judgment.shouldRequeue) {
+            const nextMissCount = (sessionMissCounts[currentCard.id] ?? 0) + 1;
+            const lag = nextMissCount === 1 ? 3 : 5;
+            const insertIdx = Math.min(index + 1 + lag, cards.length);
+            requeued = true;
+            requeuedAtIndex = insertIdx;
+            requeuedCard = {
+              ...currentCard,
+              masteryStage: judgment.nextStage,
+              masteryScore: judgment.nextScore,
+              sessionRetryNum: nextMissCount,
+            };
+            const cardToInsert = requeuedCard;
+            setSessionMissCounts((prev) => ({
+              ...prev,
+              [currentCard.id]: nextMissCount,
+            }));
+            setCards((prev) => {
+              const copy = [...prev];
+              const safeIdx = Math.min(insertIdx, copy.length);
+              copy.splice(safeIdx, 0, cardToInsert);
+              return copy;
+            });
+            setLastRequeueLag(Math.max(1, insertIdx - index));
+          } else {
+            setLastRequeueLag(null);
+            if (isSessionRetry && judgment.rating >= 3) {
+              setRelearnedCardIds((prev) => {
+                const next = new Set(prev);
+                next.add(currentCard.id);
+                return next;
+              });
+            }
+          }
+
           setUndoStack((prev) => [
             ...prev,
             {
               cardId: currentCard.id,
               cardIndex: index,
-              rating: data.judgment.rating,
+              rating: judgment.rating,
               logMode,
               applyFsrs: shouldApplyFsrs,
               logId: data.log?.id ?? "",
-              requeued: false,
+              requeued,
+              requeuedAtIndex,
+              requeuedCard,
               beforeSnapshot,
             },
           ]);
+          const snap = getFrontBack(currentCard);
+          setSessionResults((prev) => [
+            ...prev,
+            {
+              cardId: currentCard.id,
+              card: currentCard,
+              front: snap.front,
+              back: snap.back,
+              reading: snap.readingVal,
+              rating: judgment.rating,
+              responseTimeMs,
+            },
+          ]);
           setRedoStack([]);
+        } else {
+          setSelectedChoice(null);
+          setActionError(
+            data?.error || "Gagal menyimpan penilaian sistem. Silakan coba lagi."
+          );
         }
+      } catch {
+        setSelectedChoice(null);
+        setActionError("Gagal terhubung ke server saat menilai jawaban.");
       } finally {
         setSystemSubmitting(false);
       }
     },
     [
       applyFsrsInFree,
+      cards.length,
       currentCard,
+      getFrontBack,
       index,
       mode,
       peekedFurigana,
+      sessionMissCounts,
       sprintMode,
       systemJudgment,
       systemSubmitting,
@@ -514,6 +754,7 @@ function StudyPageInner() {
     setWriteResult(null);
     setPeekedFurigana(false);
     setSystemJudgment(null);
+    setLastRequeueLag(null);
     questionStartMsRef.current = Date.now();
   }, []);
 
@@ -534,21 +775,66 @@ function StudyPageInner() {
       });
       if (res.ok) {
         if (entry.requeued) {
-          setCards((prev) => prev.slice(0, -1));
+          if (entry.requeuedAtIndex !== undefined) {
+            const removeIdx = entry.requeuedAtIndex;
+            setCards((prev) => prev.filter((_, idx) => idx !== removeIdx));
+          } else {
+            setCards((prev) => prev.slice(0, -1));
+          }
         }
         setUndoStack((prev) => prev.slice(0, -1));
+        setSessionResults((prev) => prev.slice(0, -1));
         setRedoStack((prev) => [...prev, entry]);
         setIndex(entry.cardIndex);
         setCompletedCount((c) => Math.max(0, c - 1));
-        setFlipped(true);
+        setFlipped(cardStyle === "flip");
         setCardSeconds(0);
         setSelectedChoice(null);
+        setTypedAnswer("");
         setWriteResult(null);
+        setPeekedFurigana(false);
+        setSystemJudgment(null);
+        setLastRequeueLag(null);
       }
     } finally {
       setHistoryBusy(false);
     }
-  }, [historyBusy, undoStack]);
+  }, [cardStyle, historyBusy, undoStack]);
+
+  // Auto-play Japanese TTS when card answer is revealed
+  useEffect(() => {
+    if (!autoPlayTts || !currentCard || editing) return;
+    const isRevealed =
+      (cardStyle === "flip" && flipped) ||
+      (cardStyle === "quiz" && selectedChoice !== null) ||
+      (cardStyle === "write" && writeResult !== null) ||
+      (cardStyle === "system" && systemJudgment !== null);
+    if (!isRevealed) return;
+
+    const key = `${currentCard.id}:${index}:${cardStyle}`;
+    if (lastAutoSpokenKeyRef.current === key) return;
+    lastAutoSpokenKeyRef.current = key;
+
+    const { front, back } = getFrontBack(currentCard);
+    const isReverse = (currentCard.direction === "reverse") !== swapFrontBack;
+    const jpText = isReverse ? back : front;
+    if (jpText.trim()) {
+      speak(jpText, "Kotoba");
+    }
+  }, [
+    autoPlayTts,
+    cardStyle,
+    currentCard,
+    editing,
+    flipped,
+    getFrontBack,
+    index,
+    selectedChoice,
+    speak,
+    swapFrontBack,
+    systemJudgment,
+    writeResult,
+  ]);
 
   const handleRedo = useCallback(async () => {
     if (redoStack.length === 0 || historyBusy) return;
@@ -569,8 +855,18 @@ function StudyPageInner() {
       const newLogId = data?.log?.id ?? "";
       if (res.ok) {
         if (entry.requeued) {
-          const targetCard = cards[entry.cardIndex];
-          if (targetCard) setCards((prev) => [...prev, targetCard]);
+          if (entry.requeuedAtIndex !== undefined && entry.requeuedCard) {
+            const insertAt = entry.requeuedAtIndex;
+            const cardToInsert = entry.requeuedCard;
+            setCards((prev) => {
+              const copy = [...prev];
+              copy.splice(Math.min(insertAt, copy.length), 0, cardToInsert);
+              return copy;
+            });
+          } else {
+            const targetCard = cards[entry.cardIndex];
+            if (targetCard) setCards((prev) => [...prev, targetCard]);
+          }
         }
         setRedoStack((prev) => prev.slice(0, -1));
         setUndoStack((prev) => [...prev, { ...entry, logId: newLogId }]);
@@ -580,6 +876,8 @@ function StudyPageInner() {
         setCardSeconds(0);
         setSelectedChoice(null);
         setWriteResult(null);
+        setSystemJudgment(null);
+        setLastRequeueLag(null);
       }
     } finally {
       setHistoryBusy(false);
@@ -606,9 +904,15 @@ function StudyPageInner() {
     function onKeyDown(e: KeyboardEvent) {
       if (editing) return;
       if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const target = e.target;
       if (
-        (e.target instanceof HTMLInputElement && !e.target.disabled) ||
-        (e.target instanceof HTMLTextAreaElement && !e.target.disabled)
+        (target instanceof HTMLInputElement &&
+          !target.disabled &&
+          !["checkbox", "radio", "button", "submit", "reset"].includes(
+            target.type
+          )) ||
+        (target instanceof HTMLTextAreaElement && !target.disabled) ||
+        (target instanceof HTMLElement && target.isContentEditable)
       ) {
         return;
       }
@@ -625,7 +929,12 @@ function StudyPageInner() {
           }
           return;
         }
-        if (isSystemQuiz && selectedChoice === null && activeChallenge) {
+        if (
+          isSystemQuiz &&
+          selectedChoice === null &&
+          !systemSubmitting &&
+          activeChallenge
+        ) {
           const idx = resolveChoiceIndex(e);
           if (idx !== -1 && quizOptions[idx] !== undefined) {
             e.preventDefault();
@@ -633,7 +942,7 @@ function StudyPageInner() {
             setSelectedChoice(chosen);
             const expected =
               activeChallenge === "quiz_setsuzoku"
-                ? (parseFieldsJson(currentCard.note.fieldsJson).setsuzoku ?? "")
+                ? getFrontBack(currentCard).setsuzokuVal
                 : getFrontBack(currentCard).back;
             submitSystemAttempt(chosen === expected ? 1 : 0, activeChallenge);
           }
@@ -700,6 +1009,7 @@ function StudyPageInner() {
     submitGrade,
     submitSystemAttempt,
     systemJudgment,
+    systemSubmitting,
     writeResult,
   ]);
 
@@ -719,9 +1029,16 @@ function StudyPageInner() {
             <ArrowLeft className="w-4 h-4" />
           </Link>
           <div className="min-w-0">
-            <h1 className="text-sm sm:text-base font-bold tracking-tight truncate">
-              {deckInfo?.name ?? "Memuat..."}
-            </h1>
+            <div className="flex items-center gap-2">
+              <h1 className="text-sm sm:text-base font-bold tracking-tight truncate">
+                {deckInfo?.name ?? "Memuat..."}
+              </h1>
+              {cardIdsParam && (
+                <span className="px-2 py-0.5 rounded-full bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-900 text-[10px] font-semibold text-rose-700 dark:text-rose-300 shrink-0">
+                  Fokus Kartu Sulit
+                </span>
+              )}
+            </div>
             {deckInfo?.description && (
               <p className="text-[11px] text-stone-500 dark:text-stone-400 truncate">
                 {deckInfo.description}
@@ -794,11 +1111,11 @@ function StudyPageInner() {
           ))}
         </div>
 
-        {/* Center: Card Style (Uji Sistem / Flashcard / Pilihan Ganda / Ketik) */}
+        {/* Center: Card Style (Smart Review / Flashcard / Pilihan Ganda / Ketik) */}
         <div className="inline-flex items-center gap-0.5 p-1 rounded-xl bg-stone-100 dark:bg-stone-800/70 border border-stone-200/80 dark:border-stone-800">
           {(
             [
-              { id: "system", label: "Uji Sistem", icon: ShieldCheck },
+              { id: "system", label: "Smart Review", icon: ShieldCheck },
               { id: "flip", label: "Flashcard", icon: Layers },
               { id: "quiz", label: "Pilihan Ganda", icon: HelpCircle },
               { id: "write", label: "Ketik", icon: Keyboard },
@@ -842,7 +1159,7 @@ function StudyPageInner() {
               title="Sprint Mode: jawaban >10 detik dinilai Hard"
               className={`inline-flex items-center gap-1 px-2 h-7 rounded-lg border text-[11px] font-semibold transition-colors ${
                 sprintMode
-                  ? "border-amber-400 bg-amber-400/20 text-amber-700 dark:text-amber-300"
+                  ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
                   : "border-stone-200 dark:border-stone-700 text-stone-500 hover:bg-stone-50 dark:hover:bg-stone-800"
               }`}
             >
@@ -854,7 +1171,7 @@ function StudyPageInner() {
             className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-stone-100 dark:bg-stone-800/80 text-[11px] font-mono tabular-nums text-stone-700 dark:text-stone-300"
             title="Waktu kartu saat ini / Total waktu sesi"
           >
-            <Clock className="w-3 h-3 text-amber-500" />
+            <Clock className="w-3 h-3 text-[var(--accent)]" />
             <span>{formatTimer(cardSeconds)}</span>
             <span className="text-stone-400 hidden sm:inline">/</span>
             <span className="text-stone-500 dark:text-stone-400 hidden sm:inline">
@@ -892,7 +1209,7 @@ function StudyPageInner() {
             }}
             className={`w-7 h-7 rounded-lg border flex items-center justify-center transition-colors ${
               swapFrontBack
-                ? "border-amber-400 bg-amber-400/15 text-amber-600 dark:text-amber-300"
+                ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
                 : "border-stone-200 dark:border-stone-700 hover:bg-stone-50 dark:hover:bg-stone-800"
             }`}
             title={
@@ -930,6 +1247,28 @@ function StudyPageInner() {
               <Pencil className="w-3.5 h-3.5" />
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={toggleAutoPlayTts}
+            className={`w-7 h-7 rounded-lg border flex items-center justify-center transition-colors ${
+              autoPlayTts
+                ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
+                : "border-stone-200 dark:border-stone-700 hover:bg-stone-50 dark:hover:bg-stone-800 text-stone-500 dark:text-stone-400"
+            }`}
+            title={
+              autoPlayTts
+                ? "Auto-Audio saat jawaban terbuka: AKTIF"
+                : "Auto-Audio saat jawaban terbuka: NONAKTIF"
+            }
+            aria-label="Toggle Auto-Audio"
+          >
+            {autoPlayTts ? (
+              <Volume2 className="w-3.5 h-3.5" />
+            ) : (
+              <VolumeX className="w-3.5 h-3.5" />
+            )}
+          </button>
 
           <button
             type="button"
@@ -1003,7 +1342,7 @@ function StudyPageInner() {
         </div>
         <div className="h-2 w-full rounded-full bg-stone-200/80 dark:bg-stone-800 overflow-hidden">
           <div
-            className="h-full rounded-full bg-amber-400 transition-all duration-300"
+            className="h-full rounded-full bg-[var(--accent)] transition-all duration-300"
             style={{
               width: `${
                 cards.length > 0
@@ -1015,61 +1354,303 @@ function StudyPageInner() {
         </div>
       </div>
 
+      {/* Action Error Banner */}
+      {actionError && (
+        <div className="rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-900 px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs text-rose-700 dark:text-rose-300">
+          <span>{actionError}</span>
+          <button
+            type="button"
+            onClick={() => setActionError(null)}
+            aria-label="Tutup pesan error"
+            className="shrink-0 p-1 rounded-lg hover:bg-rose-100 dark:hover:bg-rose-900/60 transition-colors"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
       {/* Main Study Card */}
       {loading ? (
         <div className="h-72 rounded-2xl bg-stone-200/60 dark:bg-stone-800/50 animate-pulse" />
-      ) : !currentCard ? (
-        <div className="rounded-2xl bg-white dark:bg-[#18181B] border border-stone-200 dark:border-stone-800 p-8 text-center space-y-4 shadow-xs">
-          <CheckCircle2 className="w-12 h-12 mx-auto text-emerald-500" />
-          <div>
-            <h2 className="text-lg font-bold">Sesi Selesai!</h2>
-            <p className="text-sm text-stone-500 dark:text-stone-400 mt-1">
-              {mode === "fsrs"
-                ? "Semua kartu yang jatuh tempo sudah direview. Mau tambah porsi review?"
-                : "Semua kartu dalam sesi ini telah dipelajari."}
-            </p>
+      ) : queueError ? (
+        <div className="rounded-2xl bg-white dark:bg-[#18181B] border border-rose-200 dark:border-rose-900/70 p-8 text-center space-y-4 shadow-xs">
+          <div className="text-base font-bold text-rose-700 dark:text-rose-300">
+            Gagal Memuat Sesi Belajar
           </div>
-          <div className="flex flex-wrap justify-center gap-2 pt-2">
-            {mode === "fsrs" && (
-              <button
-                onClick={() => setMode("extra_ahead")}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-semibold"
-              >
-                <Zap className="w-4 h-4" />
-                Lanjut Extra Review / Ahead
-              </button>
-            )}
+          <p className="text-xs sm:text-sm text-stone-600 dark:text-stone-300">
+            {queueError}
+          </p>
+          <div className="flex justify-center gap-2">
             <button
-              onClick={() => setMode("free")}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold"
-            >
-              <Sparkles className="w-4 h-4" />
-              Latihan Bebas (Knowt Mode)
-            </button>
-            <button
+              type="button"
               onClick={loadQueue}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-stone-200 dark:border-stone-700 text-xs font-semibold"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-xs font-semibold transition-colors"
             >
               <RotateCcw className="w-4 h-4" />
-              Muat Ulang
+              Coba Lagi
             </button>
           </div>
         </div>
+      ) : !currentCard ? (
+        (() => {
+          const totalAnswered = sessionResults.length;
+          const againCnt = sessionResults.filter((r) => r.rating === 1).length;
+          const hardCnt = sessionResults.filter((r) => r.rating === 2).length;
+          const goodCnt = sessionResults.filter((r) => r.rating === 3).length;
+          const easyCnt = sessionResults.filter((r) => r.rating === 4).length;
+          const accuracyPct =
+            totalAnswered > 0
+              ? Math.round(((goodCnt + easyCnt) / totalAnswered) * 100)
+              : 0;
+          const missedMap = new Map<
+            string,
+            {
+              cardId: string;
+              front: string;
+              back: string;
+              reading: string;
+              rating: number;
+              missCount: number;
+            }
+          >();
+          for (const r of sessionResults) {
+            if (r.rating <= 2) {
+              const prev = missedMap.get(r.cardId);
+              if (prev) {
+                prev.missCount++;
+                if (r.rating < prev.rating) prev.rating = r.rating;
+              } else {
+                missedMap.set(r.cardId, {
+                  cardId: r.cardId,
+                  front: r.front,
+                  back: r.back,
+                  reading: r.reading,
+                  rating: r.rating,
+                  missCount: 1,
+                });
+              }
+            }
+          }
+          const missedList = Array.from(missedMap.values());
+          const reviewLogHref =
+            params.deckId === "all"
+              ? "/reviews/today"
+              : `/reviews/today?deckId=${params.deckId}`;
+
+          return (
+            <div className="rounded-2xl bg-white dark:bg-[#18181B] border border-stone-200 dark:border-stone-800 p-6 sm:p-8 space-y-6 shadow-xs">
+              <div className="text-center space-y-2">
+                <CheckCircle2 className="w-12 h-12 mx-auto text-emerald-500" />
+                <h2 className="text-lg font-bold">
+                  {mode === "fsrs" && queueMeta?.dailyLimitReached
+                    ? "Batas Review Harian Tercapai"
+                    : mode === "fsrs" && queueMeta?.hasMoreDueInDeck
+                      ? "Batch Sesi Selesai!"
+                      : "Sesi Selesai!"}
+                </h2>
+                <p className="text-sm text-stone-500 dark:text-stone-400">
+                  {mode === "fsrs" && queueMeta?.dailyLimitReached
+                    ? `Anda sudah menyelesaikan batas harian ${queueMeta.effectiveDailyReviewLimit} kartu hari ini. Masih ada ${queueMeta.totalEligibleDueNow} kartu jatuh tempo untuk besok atau bisa dilanjut lewat Extra Review.`
+                    : mode === "fsrs" && queueMeta?.hasMoreDueInDeck
+                      ? `Batch ini selesai, dan masih ada kartu jatuh tempo yang siap direview hari ini.`
+                      : mode === "fsrs"
+                        ? "Semua kartu yang jatuh tempo sudah direview. Mau tambah porsi review?"
+                        : "Semua kartu dalam sesi ini telah dipelajari."}
+                </p>
+                {relearnedCardIds.size > 0 && (
+                  <div className="pt-1 inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-900 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+                    <Sparkles className="w-3.5 h-3.5" />
+                    Dikuasai ulang (Successive Relearning): {relearnedCardIds.size} kartu
+                  </div>
+                )}
+              </div>
+
+              {/* Session Statistics Strip */}
+              {totalAnswered > 0 && (
+                <div className="rounded-2xl bg-stone-50 dark:bg-stone-900/60 border border-stone-200/80 dark:border-stone-800 p-4 space-y-3">
+                  <div className="grid grid-cols-3 gap-3 text-center">
+                    <div>
+                      <div className="text-[11px] text-stone-500 dark:text-stone-400">
+                        Akurasi Sesi
+                      </div>
+                      <div className="text-xl font-bold font-editorial text-emerald-600 dark:text-emerald-400 tabular-nums">
+                        {accuracyPct}%
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[11px] text-stone-500 dark:text-stone-400">
+                        Kartu Selesai
+                      </div>
+                      <div className="text-xl font-bold font-editorial tabular-nums">
+                        {totalAnswered}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[11px] text-stone-500 dark:text-stone-400">
+                        Durasi Sesi
+                      </div>
+                      <div className="text-xl font-bold font-editorial tabular-nums">
+                        {formatTimer(sessionSeconds)}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-center gap-1.5 text-[11px] font-semibold tabular-nums pt-2 border-t border-stone-200/70 dark:border-stone-800">
+                    <span className="px-2.5 py-0.5 rounded-full bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300">
+                      Again {againCnt}
+                    </span>
+                    <span className="px-2.5 py-0.5 rounded-full bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300">
+                      Hard {hardCnt}
+                    </span>
+                    <span className="px-2.5 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300">
+                      Good {goodCnt}
+                    </span>
+                    <span className="px-2.5 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300">
+                      Easy {easyCnt}
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {/* Missed / Hard Card Recommendations */}
+              {missedList.length > 0 && (
+                <div className="rounded-2xl bg-rose-50/70 dark:bg-rose-950/25 border border-rose-200 dark:border-rose-900/60 p-4 space-y-3 text-left">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-xs font-bold text-rose-800 dark:text-rose-200">
+                        Saran Pengulangan ({missedList.length} kartu perlu diperkuat)
+                      </h3>
+                      <p className="text-[11px] text-rose-700/80 dark:text-rose-300/80">
+                        Kartu di bawah ini mendapat rating Again atau Hard pada sesi ini.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const ids = missedList.map((m) => m.cardId).join(",");
+                        router.push(
+                          `/study/${params.deckId}?mode=free&cardIds=${encodeURIComponent(ids)}`
+                        );
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 dark:bg-rose-500 dark:hover:bg-rose-600 text-white text-xs font-semibold transition-colors"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      Ulangi Kartu Sulit Ini ({missedList.length})
+                    </button>
+                  </div>
+
+                  <div className="grid sm:grid-cols-2 gap-2">
+                    {missedList.slice(0, 8).map((item) => (
+                      <div
+                        key={item.cardId}
+                        className="rounded-xl bg-white dark:bg-[#18181B] border border-rose-200/70 dark:border-rose-900/50 px-3 py-2 flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-sm font-bold text-stone-900 dark:text-stone-100 truncate">
+                            <FuriganaText text={item.front} mode="hover" />
+                          </div>
+                          <div className="text-[11px] text-stone-500 dark:text-stone-400 truncate">
+                            {item.reading ? `${item.reading} • ` : ""}
+                            {item.back}
+                          </div>
+                        </div>
+                        <span
+                          className={`shrink-0 px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                            item.rating === 1
+                              ? "bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300"
+                              : "bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300"
+                          }`}
+                        >
+                          {item.rating === 1 ? "Again" : "Hard"}
+                          {item.missCount > 1 ? ` ×${item.missCount}` : ""}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                  {missedList.length > 8 && (
+                    <div className="text-[11px] text-rose-700 dark:text-rose-300">
+                      +{missedList.length - 8} kartu lainnya ikut masuk saat klik Ulangi.
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div className="flex flex-wrap justify-center gap-2 pt-1">
+                {mode === "fsrs" && queueMeta?.hasMoreDueInDeck && (
+                  <button
+                    type="button"
+                    onClick={loadQueue}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-xs font-semibold transition-colors"
+                  >
+                    <RotateCcw className="w-4 h-4" />
+                    Lanjut Sesi Berikutnya
+                  </button>
+                )}
+                {mode === "fsrs" && (
+                  <button
+                    type="button"
+                    onClick={() => setMode("extra_ahead")}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-xs font-semibold transition-colors"
+                  >
+                    <Zap className="w-4 h-4" />
+                    Lanjut Extra Review / Ahead
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setMode("free")}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold"
+                >
+                  <Sparkles className="w-4 h-4" />
+                  Latihan Bebas (Knowt Mode)
+                </button>
+                <Link
+                  href={reviewLogHref}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#18181B] hover:bg-stone-100 dark:hover:bg-zinc-800 text-stone-700 dark:text-stone-200 text-xs font-semibold transition-colors"
+                >
+                  <History className="w-4 h-4" />
+                  Lihat Log Review Hari Ini
+                </Link>
+                {params.deckId !== "all" && (
+                  <Link
+                    href={`/learn/${params.deckId}`}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#18181B] hover:bg-stone-100 dark:hover:bg-zinc-800 text-stone-700 dark:text-stone-200 text-xs font-semibold transition-colors"
+                  >
+                    Mode Belajar
+                  </Link>
+                )}
+                <button
+                  type="button"
+                  onClick={loadQueue}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-stone-200 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-zinc-800 text-xs font-semibold transition-colors"
+                >
+                  <RotateCcw className="w-4 h-4" />
+                  Muat Ulang
+                </button>
+              </div>
+            </div>
+          );
+        })()
       ) : (
         (() => {
-          const { fields, defs, front, back } = getFrontBack(currentCard);
-          const extraDefs = defs.filter(
+          const {
+            fields,
+            roles,
+            readingVal,
+            setsuzokuVal,
+            frontDefs,
+            backDefs,
+            front,
+            back,
+          } = getFrontBack(currentCard);
+          const contextDefs = backDefs.filter(
             (d) =>
-              d.key !== currentCard.note.noteType.frontField &&
-              d.key !== currentCard.note.noteType.backField &&
-              fields[d.key]
-          );
-          const contextDefs = extraDefs.filter(
-            (d) =>
-              d.key !== "reading" &&
+              d.key !== roles.frontField &&
+              d.key !== roles.meaningField &&
+              d.key !== roles.readingField &&
+              d.key !== roles.setsuzokuField &&
               d.key !== "jlptLevel" &&
               d.key !== "partOfSpeech" &&
-              d.key !== "setsuzoku"
+              fields[d.key]
           );
 
           // SYSTEM-JUDGED MASTERY MODE (Uji Sistem)
@@ -1078,9 +1659,7 @@ function StudyPageInner() {
               activeChallenge === "quiz_meaning" ||
               activeChallenge === "quiz_setsuzoku";
             const expectedQuizAnswer =
-              activeChallenge === "quiz_setsuzoku"
-                ? (fields.setsuzoku ?? "")
-                : back;
+              activeChallenge === "quiz_setsuzoku" ? setsuzokuVal : back;
 
             const challengePrompt =
               activeChallenge === "quiz_meaning"
@@ -1089,7 +1668,16 @@ function StudyPageInner() {
                   ? "Tahap 2 (Baca Kanji) • Ketik cara baca (Hiragana / Romaji)"
                   : activeChallenge === "quiz_setsuzoku"
                     ? "Tahap 2 (Setsuzoku) • Pilih koneksi tata bahasa yang tepat"
-                    : "Tahap 3 (Recall Aktif) • Ketik arti dengan tepat";
+                    : activeChallenge === "cloze_context"
+                      ? "Tahap 3 (Konteks Cloze) • Lengkapi kata/pola Jepang yang hilang"
+                      : activeChallenge === "produce_japanese"
+                        ? "Tahap 3 (Produksi L1 → L2) • Ketik kata/bacaan Jepang"
+                        : "Tahap 2 (Recall Aktif) • Ketik arti dengan tepat";
+
+            const isJapaneseInputChallenge =
+              activeChallenge === "type_reading" ||
+              activeChallenge === "cloze_context" ||
+              activeChallenge === "produce_japanese";
 
             const numColors = [
               "bg-sky-100 text-sky-700 dark:bg-sky-500/20 dark:text-sky-300",
@@ -1119,10 +1707,15 @@ function StudyPageInner() {
                   <div className="flex items-center gap-2 text-stone-400">
                     <span>{currentCard.deck.name}</span>
                     <span>•</span>
-                    <span className="inline-flex items-center gap-1 text-amber-600 dark:text-amber-400 font-semibold">
+                    <span className="inline-flex items-center gap-1 text-[var(--accent)] font-semibold">
                       <ShieldCheck className="w-3.5 h-3.5" />
-                      Uji Sistem{sprintMode ? " (Sprint)" : ""}
+                      Smart Review{sprintMode ? " (Sprint)" : ""}
                     </span>
+                    {currentCard.sessionRetryNum && (
+                      <span className="px-2 py-0.5 rounded-full bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-900 text-rose-600 dark:text-rose-300 font-semibold tabular-nums">
+                        Ulang #{currentCard.sessionRetryNum}
+                      </span>
+                    )}
                   </div>
 
                   <div className="flex items-center gap-1.5">
@@ -1135,29 +1728,112 @@ function StudyPageInner() {
                   </div>
                 </div>
 
-                {/* Front Word / Pattern */}
-                <div className="text-center py-3 space-y-1.5">
-                  <div className="text-2xl sm:text-3xl font-bold">
-                    <FuriganaText
-                      text={front}
-                      mode={
-                        systemJudgment
-                          ? activeFuriganaMode
-                          : activeFuriganaMode === "show"
-                            ? "hover"
-                            : activeFuriganaMode
-                      }
-                      onPeek={() => setPeekedFurigana(true)}
-                    />
-                  </div>
-                  {systemJudgment && fields.reading && (
-                    <div className="text-sm text-[var(--accent)] font-medium">
-                      {fields.reading}
+                {/* Front Prompt Area */}
+                <div className="text-center py-3 space-y-2">
+                  {activeChallenge === "cloze_context" && clozePrompt ? (
+                    <div className="space-y-2">
+                      <div className="text-lg sm:text-xl font-bold leading-relaxed text-stone-900 dark:text-stone-100">
+                        {clozePrompt.maskedSentence
+                          .split("＿＿＿")
+                          .map((part, partIdx, arr) => (
+                            <React.Fragment key={partIdx}>
+                              <span>{part}</span>
+                              {partIdx < arr.length - 1 && (
+                                <span className="inline-block mx-1 px-2.5 py-0.5 rounded-lg bg-amber-100 dark:bg-amber-950/60 border border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-200 font-mono text-base align-baseline">
+                                  {systemJudgment
+                                    ? clozePrompt.targetWord
+                                    : "＿＿＿"}
+                                </span>
+                              )}
+                            </React.Fragment>
+                          ))}
+                      </div>
+                      <div className="text-xs text-stone-500 dark:text-stone-400">
+                        Petunjuk arti:{" "}
+                        <span className="font-medium text-stone-700 dark:text-stone-200">
+                          <MeaningText
+                            text={back}
+                            furiganaMode={
+                              systemJudgment
+                                ? activeFuriganaMode
+                                : activeFuriganaMode === "show"
+                                  ? "hover"
+                                  : activeFuriganaMode
+                            }
+                            compact
+                          />
+                        </span>
+                      </div>
                     </div>
+                  ) : activeChallenge === "produce_japanese" ? (
+                    <div className="space-y-1.5">
+                      <div className="text-xl sm:text-2xl font-bold text-stone-900 dark:text-stone-100">
+                        <MeaningText
+                          text={back}
+                          furiganaMode={
+                            systemJudgment
+                              ? activeFuriganaMode
+                              : activeFuriganaMode === "show"
+                                ? "hover"
+                                : activeFuriganaMode
+                          }
+                          compact
+                        />
+                      </div>
+                      {systemJudgment && (
+                        <div className="text-lg font-bold text-amber-600 dark:text-amber-400">
+                          <FuriganaText text={front} mode={activeFuriganaMode} />
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    (() => {
+                      const frontHasRuby = /\[[^\]]+\]|<ruby>/i.test(front);
+                      const canPeekReading =
+                        !systemJudgment &&
+                        activeChallenge !== "type_reading" &&
+                        activeChallenge !== "cloze_context" &&
+                        (Boolean(readingVal.trim()) || frontHasRuby);
+                      return (
+                        <>
+                          <div className="text-2xl sm:text-3xl font-bold">
+                            <FuriganaText
+                              text={front}
+                              mode={
+                                systemJudgment
+                                  ? activeFuriganaMode
+                                  : activeChallenge === "type_reading"
+                                    ? "hide"
+                                    : peekedFurigana
+                                      ? "show"
+                                      : "hide"
+                              }
+                            />
+                          </div>
+                          {canPeekReading && !peekedFurigana && (
+                            <div>
+                              <button
+                                type="button"
+                                onClick={() => setPeekedFurigana(true)}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-stone-200 dark:border-stone-700 text-[11px] font-medium text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800 hover:text-stone-900 dark:hover:text-stone-100 transition-colors"
+                              >
+                                <Eye className="w-3.5 h-3.5" />
+                                Intip Bacaan (maks. Hard)
+                              </button>
+                            </div>
+                          )}
+                          {!systemJudgment && peekedFurigana && (
+                            <div className="text-[11px] text-amber-600 dark:text-amber-400">
+                              Hint bacaan digunakan (nilai maksimal: Hard)
+                            </div>
+                          )}
+                        </>
+                      );
+                    })()
                   )}
-                  {!systemJudgment && peekedFurigana && (
-                    <div className="text-[11px] text-amber-600 dark:text-amber-400">
-                      Mengintip furigana terdeteksi (nilai maksimal: Hard)
+                  {(systemJudgment || peekedFurigana) && readingVal && (
+                    <div className="text-sm text-[var(--accent)] font-medium">
+                      {readingVal}
                     </div>
                   )}
                 </div>
@@ -1230,9 +1906,23 @@ function StudyPageInner() {
                         if (activeChallenge === "type_reading") {
                           const res = gradeReadingAnswer(
                             typedAnswer,
-                            fields.reading ?? ""
+                            readingVal
                           );
                           submitSystemAttempt(res.score, "type_reading");
+                        } else if (activeChallenge === "cloze_context") {
+                          const res = gradeJapaneseProduction(
+                            typedAnswer,
+                            clozePrompt?.targetWord || front,
+                            readingVal
+                          );
+                          submitSystemAttempt(res.score, "cloze_context");
+                        } else if (activeChallenge === "produce_japanese") {
+                          const res = gradeJapaneseProduction(
+                            typedAnswer,
+                            front,
+                            readingVal
+                          );
+                          submitSystemAttempt(res.score, "produce_japanese");
                         } else {
                           const res = gradeTypedAnswer(typedAnswer, back);
                           submitSystemAttempt(res.score, "type_meaning");
@@ -1248,31 +1938,46 @@ function StudyPageInner() {
                         placeholder={
                           activeChallenge === "type_reading"
                             ? "Ketik bacaan hiragana atau romaji (mis. tekisei)..."
-                            : "Ketik arti kata / pola kalimat..."
+                            : activeChallenge === "cloze_context" ||
+                                activeChallenge === "produce_japanese"
+                              ? "Ketik Kanji, Hiragana, atau Romaji..."
+                              : "Ketik arti kata / pola kalimat..."
                         }
                         autoFocus
-                        className="w-full rounded-xl border border-stone-200 dark:border-stone-700 bg-transparent px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-amber-400 disabled:opacity-70"
+                        className="w-full rounded-xl border border-stone-200 dark:border-stone-700 bg-transparent px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--accent)] disabled:opacity-70"
                       />
-                      {activeChallenge === "type_reading" &&
+                      {isJapaneseInputChallenge &&
                         typedAnswer.trim() &&
                         !systemJudgment && (
-                          <div className="text-xs text-stone-500">
+                          <div className="text-xs text-stone-500 dark:text-stone-400">
                             Preview Hiragana:{" "}
-                            <span className="font-semibold text-indigo-500">
+                            <span className="font-semibold text-indigo-500 dark:text-indigo-400">
                               {toHiragana(typedAnswer)}
                             </span>
                           </div>
                         )}
                       {!systemJudgment && (
-                        <button
-                          type="submit"
-                          disabled={!typedAnswer.trim() || systemSubmitting}
-                          className="w-full py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-stone-950 text-sm font-semibold disabled:opacity-40 transition-colors"
-                        >
-                          {systemSubmitting
-                            ? "Sistem Menilai..."
-                            : "Nilai Jawaban"}
-                        </button>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="submit"
+                            disabled={!typedAnswer.trim() || systemSubmitting}
+                            className="flex-1 py-2.5 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-sm font-semibold disabled:opacity-40 transition-colors"
+                          >
+                            {systemSubmitting
+                              ? "Sistem Menilai..."
+                              : "Nilai Jawaban"}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={systemSubmitting}
+                            onClick={() =>
+                              submitSystemAttempt(0, activeChallenge)
+                            }
+                            className="px-4 py-2.5 rounded-xl border border-stone-200 dark:border-stone-700 text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-zinc-800 hover:text-stone-900 dark:hover:text-stone-100 text-xs font-semibold disabled:opacity-40 transition-colors shrink-0"
+                          >
+                            Tidak Tahu
+                          </button>
+                        </div>
                       )}
                     </form>
                   )}
@@ -1299,21 +2004,33 @@ function StudyPageInner() {
                       <div className="text-xs opacity-90">
                         {systemJudgment.reason}
                       </div>
+                      {systemJudgment.shouldRequeue && lastRequeueLag !== null && (
+                        <div className="text-[11px] font-semibold pt-0.5">
+                          Micro-spacing aktif: akan diulang otomatis{" "}
+                          {lastRequeueLag} kartu ke depan sampai berhasil.
+                        </div>
+                      )}
                     </div>
 
                     <div className="rounded-xl bg-stone-50 dark:bg-stone-900/60 p-3.5 space-y-1.5">
                       <div className="text-[11px] font-semibold uppercase tracking-wider text-stone-400">
                         Jawaban Referensi
                       </div>
+                      {(activeChallenge === "produce_japanese" ||
+                        activeChallenge === "cloze_context") && (
+                        <div className="text-base font-bold text-stone-900 dark:text-stone-100">
+                          <FuriganaText text={front} mode={activeFuriganaMode} />
+                        </div>
+                      )}
                       <MeaningText
                         text={back}
                         furiganaMode={activeFuriganaMode}
                         compact
                       />
-                      {fields.setsuzoku && (
+                      {setsuzokuVal && (
                         <div className="text-xs text-rose-600 dark:text-rose-400 pt-1">
                           <span className="font-semibold">Setsuzoku: </span>
-                          {fields.setsuzoku}
+                          {setsuzokuVal}
                         </div>
                       )}
                     </div>
@@ -1355,7 +2072,7 @@ function StudyPageInner() {
                       <button
                         type="button"
                         onClick={advanceSystemCard}
-                        className="ml-auto px-5 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-stone-950 text-xs font-semibold transition-colors"
+                        className="ml-auto px-5 py-2.5 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-xs font-semibold transition-colors"
                       >
                         Lanjut →
                       </button>
@@ -1395,9 +2112,9 @@ function StudyPageInner() {
                       }
                     />
                   </div>
-                  {selectedChoice !== null && fields.reading && (
+                  {selectedChoice !== null && readingVal && (
                     <div className="text-sm text-[var(--accent)] font-medium mt-1">
-                      {fields.reading}
+                      {readingVal}
                     </div>
                   )}
                 </div>
@@ -1486,7 +2203,7 @@ function StudyPageInner() {
                         onClick={() =>
                           submitGrade(selectedChoice === back ? 3 : 1)
                         }
-                        className="ml-auto px-5 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-stone-950 text-xs font-semibold transition-colors"
+                        className="ml-auto px-5 py-2.5 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-xs font-semibold transition-colors"
                       >
                         Lanjut →
                       </button>
@@ -1540,9 +2257,9 @@ function StudyPageInner() {
                       }
                     />
                   </div>
-                  {writeResult && fields.reading && (
+                  {writeResult && readingVal && (
                     <div className="text-sm text-[var(--accent)] font-medium mt-1">
-                      {fields.reading}
+                      {readingVal}
                     </div>
                   )}
                 </div>
@@ -1562,13 +2279,13 @@ function StudyPageInner() {
                     disabled={Boolean(writeResult)}
                     placeholder="Ketik arti atau jawaban..."
                     autoFocus
-                    className="w-full rounded-xl border border-stone-200 dark:border-stone-700 bg-transparent px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-amber-400 disabled:opacity-70"
+                    className="w-full rounded-xl border border-stone-200 dark:border-stone-700 bg-transparent px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--accent)] disabled:opacity-70"
                   />
                   {!writeResult && (
                     <button
                       type="submit"
                       disabled={!typedAnswer.trim()}
-                      className="w-full py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-stone-950 text-sm font-semibold disabled:opacity-40 transition-colors"
+                      className="w-full py-2.5 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-sm font-semibold disabled:opacity-40 transition-colors"
                     >
                       Periksa Jawaban
                     </button>
@@ -1641,7 +2358,7 @@ function StudyPageInner() {
                       <button
                         type="button"
                         onClick={() => submitGrade(writeResult.suggestedRating)}
-                        className="ml-auto py-2.5 px-5 rounded-xl bg-amber-400 hover:bg-amber-300 text-stone-950 text-xs sm:text-sm font-semibold transition-colors"
+                        className="ml-auto py-2.5 px-5 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-xs sm:text-sm font-semibold transition-colors"
                       >
                         Lanjut — {writeResult.suggestedLabel}
                         {showInterval && suggestedPreview
@@ -1714,6 +2431,29 @@ function StudyPageInner() {
                       <div className="text-3xl sm:text-4xl font-bold tracking-tight">
                         <FuriganaText text={front} mode={activeFuriganaMode} />
                       </div>
+                      {frontDefs
+                        .filter(
+                          (d) =>
+                            d.key !== roles.frontField &&
+                            d.key !== "partOfSpeech" &&
+                            d.key !== "jlptLevel" &&
+                            fields[d.key]
+                        )
+                        .map((d) => (
+                          <div
+                            key={d.key}
+                            className="text-sm sm:text-base text-stone-600 dark:text-stone-300 font-medium"
+                          >
+                            {d.key === roles.readingField ? (
+                              fields[d.key]
+                            ) : (
+                              <FuriganaText
+                                text={fields[d.key]}
+                                mode={activeFuriganaMode}
+                              />
+                            )}
+                          </div>
+                        ))}
                     </div>
 
                     <div className="text-center text-xs text-stone-400 pt-2">
@@ -1739,9 +2479,9 @@ function StudyPageInner() {
                         <div className="text-2xl sm:text-3xl font-bold tracking-tight">
                           <FuriganaText text={front} mode={activeFuriganaMode} />
                         </div>
-                        {fields.reading && (
+                        {readingVal && (
                           <div className="text-base text-[var(--accent)] font-medium">
-                            {fields.reading}
+                            {readingVal}
                           </div>
                         )}
                       </div>
@@ -1757,24 +2497,16 @@ function StudyPageInner() {
                           />
                         </div>
 
-                        {fields.setsuzoku && (
+                        {setsuzokuVal && (
                           <div className="rounded-xl bg-rose-50/70 dark:bg-rose-950/30 border border-rose-200/70 dark:border-rose-900/50 px-3.5 py-2 text-xs">
                             <span className="font-semibold text-rose-700 dark:text-rose-300">
                               Koneksi (Setsuzoku):{" "}
                             </span>
-                            <span>{fields.setsuzoku}</span>
+                            <span>{setsuzokuVal}</span>
                           </div>
                         )}
 
-                        {extraDefs
-                          .filter(
-                            (d) =>
-                              d.key !== "reading" &&
-                              d.key !== "jlptLevel" &&
-                              d.key !== "partOfSpeech" &&
-                              d.key !== "setsuzoku"
-                          )
-                          .map((d) => (
+                        {contextDefs.map((d) => (
                             <div
                               key={d.key}
                               className="rounded-xl bg-stone-50 dark:bg-stone-900/60 px-3.5 py-2.5 text-base"
@@ -1933,7 +2665,7 @@ function StudyPageInner() {
               <button
                 type="submit"
                 disabled={savingEdit}
-                className="px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-stone-950 text-xs font-semibold disabled:opacity-50"
+                className="px-4 py-2 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-xs font-semibold disabled:opacity-50 transition-colors"
               >
                 {savingEdit ? "Menyimpan..." : "Simpan"}
               </button>

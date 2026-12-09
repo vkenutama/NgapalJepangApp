@@ -22,7 +22,8 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
     const cardId = String(body.cardId ?? "");
     const mode = String(body.mode ?? "fsrs");
-    const applyFsrs = body.applyFsrs !== false; // default true
+    const isSessionRetry = Boolean(body.isSessionRetry);
+    const applyFsrs = isSessionRetry ? false : body.applyFsrs !== false; // default true unless retrying in-session
     const systemJudged = Boolean(body.systemJudged);
     const telemetry = body.systemTelemetry as
       | {
@@ -34,9 +35,15 @@ export async function POST(req: NextRequest) {
         }
       | undefined;
 
-    const card = await prisma.card.findUnique({ where: { id: cardId } });
+    const [card, settings] = await Promise.all([
+      prisma.card.findUnique({ where: { id: cardId } }),
+      prisma.appSettings.findUnique({ where: { id: "default" } }),
+    ]);
     if (!card) {
       return NextResponse.json({ error: "Card not found" }, { status: 404 });
+    }
+    if (!settings) {
+      return NextResponse.json({ error: "Settings not found" }, { status: 500 });
     }
 
     let ratingNum = Number(body.rating);
@@ -69,10 +76,6 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const settings = (await prisma.appSettings.findUnique({
-      where: { id: "default" },
-    }))!;
-
     const now = new Date();
     let updatedCard = card;
 
@@ -83,6 +86,22 @@ export async function POST(req: NextRequest) {
           : responseTimeMs
         : card.avgResponseMs;
 
+    const reviewLogData = {
+      cardId,
+      mode,
+      rating: ratingNum,
+      fsrsApplied: applyFsrs,
+      stateBefore: card.state,
+      stabilityBefore: card.stability,
+      difficultyBefore: card.difficulty,
+      responseTimeMs,
+      peekedFurigana,
+      challengeType,
+      systemJudged,
+      reviewedAt: now,
+    };
+
+    let log;
     if (applyFsrs || judgment) {
       const fsrsPatch = applyFsrs
         ? computeFsrsNext(card, ratingNum as Grade, settings, now)
@@ -98,31 +117,25 @@ export async function POST(req: NextRequest) {
           }
         : {};
 
-      updatedCard = await prisma.card.update({
-        where: { id: cardId },
-        data: {
-          ...fsrsPatch,
-          ...masteryPatch,
-        },
+      const [nextCard, createdLog] = await prisma.$transaction([
+        prisma.card.update({
+          where: { id: cardId },
+          data: {
+            ...fsrsPatch,
+            ...masteryPatch,
+          },
+        }),
+        prisma.reviewLog.create({
+          data: reviewLogData,
+        }),
+      ]);
+      updatedCard = nextCard;
+      log = createdLog;
+    } else {
+      log = await prisma.reviewLog.create({
+        data: reviewLogData,
       });
     }
-
-    const log = await prisma.reviewLog.create({
-      data: {
-        cardId,
-        mode,
-        rating: ratingNum,
-        fsrsApplied: applyFsrs,
-        stateBefore: card.state,
-        stabilityBefore: card.stability,
-        difficultyBefore: card.difficulty,
-        responseTimeMs,
-        peekedFurigana,
-        challengeType,
-        systemJudged,
-        reviewedAt: now,
-      },
-    });
 
     return NextResponse.json({ card: updatedCard, log, judgment });
   } catch (err) {

@@ -154,7 +154,7 @@ export function GuidedLearnSession({
     async (cardId: string) => {
       setSubmitting(true);
       try {
-        await fetch("/api/study/review", {
+        const res = await fetch("/api/study/review", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -164,6 +164,7 @@ export function GuidedLearnSession({
             applyFsrs: true,
           }),
         });
+        if (!res.ok) return;
         setGraduatedCount((c) => c + 1);
         onCardGraduated(cardId);
       } finally {
@@ -246,16 +247,22 @@ export function GuidedLearnSession({
   // Keyboard shortcuts for fast guided learning
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
+      const target = e.target;
       if (
-        e.target instanceof HTMLInputElement ||
-        e.target instanceof HTMLTextAreaElement
+        (target instanceof HTMLInputElement &&
+          !target.disabled &&
+          !["checkbox", "radio", "button", "submit", "reset"].includes(
+            target.type
+          )) ||
+        (target instanceof HTMLTextAreaElement && !target.disabled) ||
+        (target instanceof HTMLElement && target.isContentEditable)
       ) {
         return;
       }
       if (sessionDone) return;
 
       if (phase === "introduce") {
-        if (e.key === "Enter" || e.key === " ") {
+        if (e.code === "Enter" || e.code === "Space" || e.key === "Enter" || e.key === " ") {
           e.preventDefault();
           handleNextIntro();
         }
@@ -265,13 +272,17 @@ export function GuidedLearnSession({
       if (phase === "quiz") {
         const answered =
           quizStyle === "choice" ? selectedChoice !== null : writeResult !== null;
-        if (answered && (e.key === "Enter" || e.key === " ")) {
+        if (answered && (e.code === "Enter" || e.code === "Space" || e.key === "Enter" || e.key === " ")) {
           e.preventDefault();
           handleNextQuiz();
           return;
         }
         if (quizStyle === "choice" && !answered) {
-          const num = Number(e.key);
+          let num = 0;
+          if (e.code === "Digit1" || e.code === "Numpad1" || e.key === "1") num = 1;
+          else if (e.code === "Digit2" || e.code === "Numpad2" || e.key === "2") num = 2;
+          else if (e.code === "Digit3" || e.code === "Numpad3" || e.key === "3") num = 3;
+          else if (e.code === "Digit4" || e.code === "Numpad4" || e.key === "4") num = 4;
           if (num >= 1 && num <= quizChoices.length) {
             e.preventDefault();
             void handleSelectChoice(quizChoices[num - 1]);
@@ -383,7 +394,7 @@ export function GuidedLearnSession({
               aria-label="Putar pelafalan Jepang"
               className={`shrink-0 inline-flex items-center justify-center w-10 h-10 rounded-xl border transition-colors ${
                 isSpeakingText(front)
-                  ? "border-amber-400 bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300"
+                  ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
                   : "border-stone-200 dark:border-stone-700 text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800"
               }`}
             >
@@ -511,7 +522,7 @@ export function GuidedLearnSession({
                 const isThisSelected = selectedChoice === choice;
                 const isCorrectChoice = choice === back;
                 let cls =
-                  "border-stone-200 dark:border-stone-700 hover:border-amber-400 dark:hover:border-amber-500 hover:bg-amber-50/50 dark:hover:bg-amber-500/10";
+                  "border-stone-200 dark:border-stone-700 hover:border-[var(--accent)] hover:bg-[var(--accent-soft)]";
                 if (answered) {
                   if (isCorrectChoice) {
                     cls =
@@ -555,13 +566,13 @@ export function GuidedLearnSession({
                   value={typedAnswer}
                   onChange={(e) => setTypedAnswer(e.target.value)}
                   placeholder="Ketik artinya lalu tekan Enter..."
-                  className="flex-1 rounded-xl border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-900/60 px-4 py-2.5 text-sm text-stone-900 dark:text-stone-100 focus:outline-none focus:ring-2 focus:ring-amber-400"
+                  className="flex-1 rounded-xl border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-900/60 px-4 py-2.5 text-sm text-stone-900 dark:text-stone-100 focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
                 />
                 {!answered && (
                   <button
                     type="submit"
                     disabled={!typedAnswer.trim() || submitting}
-                    className="px-4 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-stone-950 text-sm font-semibold disabled:opacity-50 transition-colors"
+                    className="px-4 py-2.5 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-sm font-semibold disabled:opacity-50 transition-colors"
                   >
                     Cek
                   </button>

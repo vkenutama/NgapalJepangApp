@@ -17,21 +17,37 @@ export async function POST(req: NextRequest) {
     }
 
     await prisma.$transaction(async (tx) => {
-      if (applyFsrs && restoreState && typeof restoreState === "object") {
+      const hasRestoreObj =
+        Boolean(restoreState) && typeof restoreState === "object";
+      const hasMasteryFields =
+        hasRestoreObj &&
+        (restoreState.masteryScore !== undefined ||
+          restoreState.masteryStage !== undefined ||
+          restoreState.readingHits !== undefined ||
+          restoreState.recallHits !== undefined ||
+          restoreState.avgResponseMs !== undefined);
+
+      if (hasRestoreObj && (applyFsrs || hasMasteryFields)) {
         await tx.card.update({
           where: { id: cardId },
           data: {
-            due: restoreState.due ? new Date(restoreState.due) : new Date(),
-            stability: Number(restoreState.stability ?? 0),
-            difficulty: Number(restoreState.difficulty ?? 0),
-            elapsedDays: Number(restoreState.elapsedDays ?? 0),
-            scheduledDays: Number(restoreState.scheduledDays ?? 0),
-            reps: Number(restoreState.reps ?? 0),
-            lapses: Number(restoreState.lapses ?? 0),
-            state: Number(restoreState.state ?? 0),
-            lastReview: restoreState.lastReview
-              ? new Date(restoreState.lastReview)
-              : null,
+            ...(applyFsrs
+              ? {
+                  due: restoreState.due
+                    ? new Date(restoreState.due)
+                    : new Date(),
+                  stability: Number(restoreState.stability ?? 0),
+                  difficulty: Number(restoreState.difficulty ?? 0),
+                  elapsedDays: Number(restoreState.elapsedDays ?? 0),
+                  scheduledDays: Number(restoreState.scheduledDays ?? 0),
+                  reps: Number(restoreState.reps ?? 0),
+                  lapses: Number(restoreState.lapses ?? 0),
+                  state: Number(restoreState.state ?? 0),
+                  lastReview: restoreState.lastReview
+                    ? new Date(restoreState.lastReview)
+                    : null,
+                }
+              : {}),
             ...(restoreState.masteryScore !== undefined
               ? { masteryScore: Number(restoreState.masteryScore) }
               : {}),

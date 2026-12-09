@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { ensureDefaults } from "@/lib/ensure-defaults";
 import { getDescendantDeckIds } from "@/lib/deck-tree";
+import { getDeckTemplateMap } from "@/lib/deck-template-db";
 
 export async function GET(
   _req: NextRequest,
@@ -64,11 +65,28 @@ export async function GET(
       }
     }
 
+    const neededTemplateDeckIds = Array.from(
+      new Set([
+        ...cards.map((c) => c.deck.id),
+        ...(deckId && deckId !== "all" ? [deckId] : []),
+      ])
+    );
+    const templateMap = await getDeckTemplateMap(neededTemplateDeckIds);
+    const enrichedCards = cards.map((card) => ({
+      ...card,
+      deck: {
+        ...card.deck,
+        cardTemplateJson: templateMap.get(card.deck.id) ?? null,
+      },
+    }));
+
     return NextResponse.json({
       deck: {
         id: deckId,
         name: deckName,
         description: deckDescription,
+        cardTemplateJson:
+          deckId && deckId !== "all" ? (templateMap.get(deckId) ?? null) : null,
       },
       stats: {
         totalCards,
@@ -80,7 +98,7 @@ export async function GET(
         totalLapses,
         totalReps,
       },
-      cards,
+      cards: enrichedCards,
     });
   } catch (err) {
     console.error("GET /api/learn/[deckId] error:", err);

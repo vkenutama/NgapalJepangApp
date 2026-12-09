@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { ensureDefaults } from "@/lib/ensure-defaults";
 import { previewFsrsGrades } from "@/lib/fsrs";
 import { getDescendantDeckIds } from "@/lib/deck-tree";
+import { getDeckTemplateMap } from "@/lib/deck-template-db";
 
 export async function GET(req: NextRequest) {
   try {
@@ -10,16 +11,17 @@ export async function GET(req: NextRequest) {
     const { searchParams } = new URL(req.url);
     const deckId = searchParams.get("deckId");
     const deckIdsParam = searchParams.get("deckIds");
+    const cardIdsParam = searchParams.get("cardIds");
     const mode = searchParams.get("mode") || "fsrs"; // "fsrs" | "learn" | "extra_ahead" | "free"
     const includeNew = searchParams.get("includeNew") !== "false";
     const aheadDays = Number(searchParams.get("aheadDays") || "3");
-    const limit = Math.min(200, Math.max(1, Number(searchParams.get("limit") || "50")));
+    const rawLimit = searchParams.get("limit");
+    const isAllLimit = rawLimit === "all" || (rawLimit === null && mode === "fsrs");
+    const parsedLimit = Number(rawLimit || "50");
+    const limit = isAllLimit
+      ? 2000
+      : Math.min(2000, Math.max(1, Number.isFinite(parsedLimit) ? parsedLimit : 50));
 
-    const settings = (await prisma.appSettings.findUnique({
-      where: { id: "default" },
-    }))!;
-
-    const now = new Date();
     const explicitDeckIds = deckIdsParam
       ? deckIdsParam
           .split(",")
@@ -27,20 +29,77 @@ export async function GET(req: NextRequest) {
           .filter(Boolean)
       : null;
 
-    const deckIds =
+    const explicitCardIds = cardIdsParam
+      ? Array.from(
+          new Set(
+            cardIdsParam
+              .split(",")
+              .map((s) => s.trim())
+              .filter(Boolean)
+          )
+        ).slice(0, 200)
+      : null;
+
+    const [settings, resolvedSubtreeIds] = await Promise.all([
+      prisma.appSettings
+        .findUnique({ where: { id: "default" } })
+        .then((s) => s!),
       explicitDeckIds && explicitDeckIds.length > 0
-        ? explicitDeckIds
+        ? Promise.resolve(explicitDeckIds)
         : deckId && deckId !== "all"
-          ? await getDescendantDeckIds(deckId)
-          : null;
+          ? getDescendantDeckIds(deckId)
+          : Promise.resolve(null),
+    ]);
+
+    const now = new Date();
+    const deckIds = resolvedSubtreeIds;
     const whereBase = {
       suspended: false,
       ...(deckIds ? { deckId: { in: deckIds } } : {}),
     };
 
-    let cards;
+    const targetDeckPromise =
+      deckId && deckId !== "all"
+        ? prisma.deck.findUnique({
+            where: { id: deckId },
+            select: {
+              name: true,
+              description: true,
+              category: true,
+              dailyReviewLimit: true,
+            },
+          })
+        : Promise.resolve(null);
 
-    if (mode === "free") {
+    const allSubtreeCardsPromise = prisma.card.findMany({
+      where: whereBase,
+      select: { state: true, due: true },
+    });
+
+    let cards;
+    let fsrsMetaContext: {
+      effectiveDailyReviewLimit: number;
+      reviewedTodayCount: number;
+      remainingToday: number;
+      learnAheadCutoff: Date;
+      learningServed: number;
+      nonLearningServed: number;
+    } | null = null;
+
+    if (explicitCardIds && explicitCardIds.length > 0) {
+      cards = await prisma.card.findMany({
+        where: {
+          suspended: false,
+          id: { in: explicitCardIds },
+        },
+        include: {
+          note: {
+            include: { noteType: true },
+          },
+          deck: { select: { id: true, name: true } },
+        },
+      });
+    } else if (mode === "free") {
       // Knowt-style Free Practice: pull all active cards from deck (shuffled on client or here)
       cards = await prisma.card.findMany({
         where: whereBase,
@@ -97,12 +156,7 @@ export async function GET(req: NextRequest) {
         now.getDate()
       );
       const [targetDeck, reviewedTodayCount] = await Promise.all([
-        deckId && deckId !== "all"
-          ? prisma.deck.findUnique({
-              where: { id: deckId },
-              select: { dailyReviewLimit: true },
-            })
-          : Promise.resolve(null),
+        targetDeckPromise,
         prisma.reviewLog.count({
           where: {
             fsrsApplied: true,
@@ -130,16 +184,36 @@ export async function GET(req: NextRequest) {
       );
 
       const learnAheadCutoff = new Date(now.getTime() + 30 * 60 * 1000);
-      const dueTake = Math.min(limit, remainingToday);
-      const dueCards =
-        dueTake > 0
+      const maxBatch = isAllLimit ? 2000 : limit;
+
+      // Learning / Relearning cards (state 1 & 3) are never blocked by dailyReviewLimit
+      const learningCards = await prisma.card.findMany({
+        where: {
+          ...whereBase,
+          state: { in: [1, 3] },
+          due: { lte: learnAheadCutoff },
+        },
+        orderBy: { due: "asc" },
+        include: {
+          note: {
+            include: { noteType: true },
+          },
+          deck: { select: { id: true, name: true } },
+        },
+        take: maxBatch,
+      });
+
+      const reviewTake = Math.min(
+        remainingToday,
+        Math.max(0, maxBatch - learningCards.length)
+      );
+      const reviewDueCards =
+        reviewTake > 0
           ? await prisma.card.findMany({
               where: {
                 ...whereBase,
-                OR: [
-                  { state: { in: [1, 3] }, due: { lte: learnAheadCutoff } },
-                  { state: 2, due: { lte: now } },
-                ],
+                state: 2,
+                due: { lte: now },
               },
               orderBy: { due: "asc" },
               include: {
@@ -148,16 +222,17 @@ export async function GET(req: NextRequest) {
                 },
                 deck: { select: { id: true, name: true } },
               },
-              take: dueTake,
+              take: reviewTake,
             })
           : [];
 
-      const remainingAfterDue = Math.max(0, remainingToday - dueCards.length);
-      const newCap =
-        targetDeckLimit != null ? remainingAfterDue : Math.min(settings.dailyNewLimit, remainingAfterDue);
+      const remainingAfterReview = Math.max(
+        0,
+        remainingToday - reviewDueCards.length
+      );
       const newTake = Math.min(
-        newCap,
-        Math.max(0, limit - dueCards.length)
+        remainingAfterReview,
+        Math.max(0, maxBatch - learningCards.length - reviewDueCards.length)
       );
 
       const newCards =
@@ -178,11 +253,38 @@ export async function GET(req: NextRequest) {
             })
           : [];
 
-      cards = [...dueCards, ...newCards].slice(0, limit);
+      cards = [...learningCards, ...reviewDueCards, ...newCards].slice(
+        0,
+        maxBatch
+      );
+      fsrsMetaContext = {
+        effectiveDailyReviewLimit,
+        reviewedTodayCount,
+        remainingToday,
+        learnAheadCutoff,
+        learningServed: learningCards.length,
+        nonLearningServed: reviewDueCards.length + newCards.length,
+      };
     }
+
+    const neededTemplateDeckIds = Array.from(
+      new Set([
+        ...cards.map((c) => c.deck.id),
+        ...(deckId && deckId !== "all" ? [deckId] : []),
+      ])
+    );
+    const [templateMap, allSubtreeCards, targetDeckInfo] = await Promise.all([
+      getDeckTemplateMap(neededTemplateDeckIds),
+      allSubtreeCardsPromise,
+      targetDeckPromise,
+    ]);
 
     const enriched = cards.map((card) => ({
       ...card,
+      deck: {
+        ...card.deck,
+        cardTemplateJson: templateMap.get(card.deck.id) ?? null,
+      },
       gradePreviews: previewFsrsGrades(card, settings, now),
     }));
 
@@ -191,16 +293,12 @@ export async function GET(req: NextRequest) {
       name: string;
       description: string | null;
       category: string;
+      cardTemplateJson?: string | null;
       totalCards: number;
       newCount: number;
       learningCount: number;
       reviewDueCount: number;
     };
-
-    const allSubtreeCards = await prisma.card.findMany({
-      where: whereBase,
-      select: { state: true, due: true },
-    });
 
     const newCount = allSubtreeCards.filter((c) => c.state === 0).length;
     const learningCount = allSubtreeCards.filter(
@@ -211,14 +309,11 @@ export async function GET(req: NextRequest) {
     ).length;
 
     if (deckId && deckId !== "all") {
-      const targetDeck = await prisma.deck.findUnique({
-        where: { id: deckId },
-        select: { name: true, description: true, category: true },
-      });
       deckInfo = {
-        name: targetDeck?.name ?? "Deck",
-        description: targetDeck?.description ?? null,
-        category: targetDeck?.category ?? "mixed",
+        name: targetDeckInfo?.name ?? "Deck",
+        description: targetDeckInfo?.description ?? null,
+        category: targetDeckInfo?.category ?? "mixed",
+        cardTemplateJson: templateMap.get(deckId) ?? null,
         totalCards: allSubtreeCards.length,
         newCount,
         learningCount,
@@ -236,9 +331,40 @@ export async function GET(req: NextRequest) {
       };
     }
 
+    const rawLearningDue = fsrsMetaContext
+      ? allSubtreeCards.filter(
+          (c) =>
+            (c.state === 1 || c.state === 3) &&
+            c.due <= fsrsMetaContext.learnAheadCutoff
+        ).length
+      : 0;
+    const rawReviewAndNew = fsrsMetaContext
+      ? allSubtreeCards.filter(
+          (c) =>
+            (c.state === 2 && c.due <= now) || (includeNew && c.state === 0)
+        ).length
+      : 0;
+    const totalEligibleDueNow = rawLearningDue + rawReviewAndNew;
+
+    const queueMeta = fsrsMetaContext
+      ? {
+          effectiveDailyReviewLimit: fsrsMetaContext.effectiveDailyReviewLimit,
+          reviewedTodayCount: fsrsMetaContext.reviewedTodayCount,
+          remainingToday: fsrsMetaContext.remainingToday,
+          totalEligibleDueNow,
+          hasMoreDueInDeck:
+            rawLearningDue > fsrsMetaContext.learningServed ||
+            (rawReviewAndNew > fsrsMetaContext.nonLearningServed &&
+              fsrsMetaContext.remainingToday > fsrsMetaContext.nonLearningServed),
+          dailyLimitReached:
+            fsrsMetaContext.remainingToday <= 0 && rawReviewAndNew > 0,
+        }
+      : null;
+
     return NextResponse.json({
       cards: enriched,
       deckInfo,
+      queueMeta,
       settings,
       mode,
     });

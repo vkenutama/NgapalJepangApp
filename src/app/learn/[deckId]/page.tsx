@@ -34,7 +34,12 @@ import { ModernSelect } from "@/components/ModernSelect";
 import { StructuredFieldEditor } from "@/components/StructuredFieldEditor";
 import { matchesSearchQuery } from "@/lib/search";
 import { useTts } from "@/components/TtsProvider";
-import type { FuriganaMode } from "@/components/FuriganaProvider";
+import { useFurigana, type FuriganaMode } from "@/components/FuriganaProvider";
+import {
+  mergeNoteFieldDefs,
+  parseDeckCardTemplate,
+  resolveStudyFieldRoles,
+} from "@/lib/deck-field-layout";
 import {
   formatPartOfSpeech,
   parseFieldDefsJson,
@@ -70,7 +75,7 @@ interface LearnCard {
       backField: string;
     };
   };
-  deck: { id: string; name: string };
+  deck: { id: string; name: string; cardTemplateJson?: string | null };
 }
 
 interface LearnDeckStats {
@@ -156,6 +161,7 @@ function LearnPageInner() {
   const { toggleSpeak, isSpeakingText } = useTts();
 
   const [deckName, setDeckName] = useState("Belajar Kotoba");
+  const [deckTemplateJson, setDeckTemplateJson] = useState<string | null>(null);
   const [stats, setStats] = useState<LearnDeckStats | null>(null);
   const [allCards, setAllCards] = useState<LearnCard[]>([]);
   const [loading, setLoading] = useState(true);
@@ -187,7 +193,9 @@ function LearnPageInner() {
   }
   const [searchQuery, setSearchQuery] = useState("");
   const [index, setIndex] = useState(0);
-  const [furiganaMode, setFuriganaMode] = useState<FuriganaMode>("hover");
+  const { furiganaMode: globalFuriganaMode } = useFurigana();
+  const [furiganaOverride, setFuriganaOverride] = useState<FuriganaMode | null>(null);
+  const furiganaMode = furiganaOverride ?? globalFuriganaMode;
   const [showStatsPanel, setShowStatsPanel] = useState(false);
   const [showFilterPanel, setShowFilterPanel] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -203,6 +211,7 @@ function LearnPageInner() {
       .then((data) => {
         if (!active) return;
         setDeckName(data.deck?.name ?? "Belajar Kotoba");
+        setDeckTemplateJson(data.deck?.cardTemplateJson ?? null);
         setStats(data.stats ?? null);
         setAllCards(Array.isArray(data.cards) ? data.cards : []);
         setIndex(0);
@@ -306,10 +315,16 @@ function LearnPageInner() {
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
       if (editing) return;
+      const target = e.target;
       if (
-        e.target instanceof HTMLInputElement ||
-        e.target instanceof HTMLTextAreaElement ||
-        e.target instanceof HTMLSelectElement
+        (target instanceof HTMLInputElement &&
+          !target.disabled &&
+          !["checkbox", "radio", "button", "submit", "reset"].includes(
+            target.type
+          )) ||
+        (target instanceof HTMLTextAreaElement && !target.disabled) ||
+        (target instanceof HTMLSelectElement && !target.disabled) ||
+        (target instanceof HTMLElement && target.isContentEditable)
       ) {
         return;
       }
@@ -323,11 +338,11 @@ function LearnPageInner() {
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [goNext, goPrev]);
+  }, [editing, goNext, goPrev]);
 
   function cycleFurigana() {
-    const order: FuriganaMode[] = ["show", "hover", "hide"];
-    setFuriganaMode(order[(order.indexOf(furiganaMode) + 1) % order.length]);
+    const order: FuriganaMode[] = ["hover", "show", "hide"];
+    setFuriganaOverride(order[(order.indexOf(furiganaMode) + 1) % order.length]);
   }
 
   function openEditModal() {
@@ -419,7 +434,7 @@ function LearnPageInner() {
             aria-label="Urutkan & Filter Kotoba"
             className={`w-8 h-8 rounded-xl border flex items-center justify-center transition-colors ${
               showFilterPanel || filterBy !== "all" || searchQuery
-                ? "border-amber-400 bg-amber-400/15 text-amber-800 dark:text-amber-300"
+                ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
                 : "border-stone-200 dark:border-stone-800 text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800"
             }`}
           >
@@ -433,7 +448,7 @@ function LearnPageInner() {
             aria-label="Tampilkan / Sembunyikan Statistik"
             className={`w-8 h-8 rounded-xl border flex items-center justify-center transition-colors ${
               showStatsPanel
-                ? "border-amber-400 bg-amber-400/15 text-amber-800 dark:text-amber-300"
+                ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
                 : "border-stone-200 dark:border-stone-800 text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800"
             }`}
           >
@@ -458,7 +473,7 @@ function LearnPageInner() {
             href={`/study/${deckId}?mode=fsrs`}
             title="Masuk ke Mode Review FSRS"
             aria-label="Masuk ke Mode Review FSRS"
-            className="w-8 h-8 rounded-xl bg-amber-400 hover:bg-amber-300 text-stone-950 flex items-center justify-center transition-colors"
+            className="w-8 h-8 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] flex items-center justify-center transition-colors"
           >
             <GraduationCap className="w-4 h-4" />
           </Link>
@@ -543,7 +558,7 @@ function LearnPageInner() {
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Cari kanji / arti..."
-              className="w-full rounded-xl border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 pl-8 pr-7 py-1.5 text-xs text-stone-900 dark:text-stone-100 placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-amber-400"
+              className="w-full rounded-xl border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-900 pl-8 pr-7 py-1.5 text-xs text-stone-900 dark:text-stone-100 placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
             />
             {searchQuery && (
               <button
@@ -574,7 +589,7 @@ function LearnPageInner() {
               setFilterBy("all");
               setSearchQuery("");
             }}
-            className="px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-stone-950 text-xs font-semibold transition-colors"
+            className="px-4 py-2 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-xs font-semibold transition-colors"
           >
             Tampilkan Semua Kotoba
           </button>
@@ -582,22 +597,37 @@ function LearnPageInner() {
       ) : (
         (() => {
           const fields = parseFieldsJson(currentCard.note.fieldsJson);
-          const defs = parseFieldDefsJson(
+          const rawDefs = parseFieldDefsJson(
             currentCard.note.noteType.fieldsJson
           );
-          const frontKey = currentCard.note.noteType.frontField;
-          const backKey = currentCard.note.noteType.backField;
+          const defs = mergeNoteFieldDefs(rawDefs, fields);
+          const template = parseDeckCardTemplate(
+            currentCard.deck.cardTemplateJson ?? deckTemplateJson
+          );
+          const roles = resolveStudyFieldRoles(
+            currentCard.note.noteType,
+            fields,
+            template
+          );
+          const frontKey = roles.frontField;
+          const backKey = roles.meaningField;
           const front = fields[frontKey] ?? "";
           const back = fields[backKey] ?? "";
+          const readingVal = roles.readingField
+            ? (fields[roles.readingField] ?? "")
+            : "";
+          const setsuzokuVal = roles.setsuzokuField
+            ? (fields[roles.setsuzokuField] ?? "")
+            : "";
           const posText = formatPartOfSpeech(fields.partOfSpeech);
           const extraDefs = defs.filter(
             (d) =>
               d.key !== frontKey &&
               d.key !== backKey &&
-              d.key !== "reading" &&
+              d.key !== roles.readingField &&
               d.key !== "partOfSpeech" &&
               d.key !== "jlptLevel" &&
-              d.key !== "setsuzoku" &&
+              d.key !== roles.setsuzokuField &&
               fields[d.key]
           );
 
@@ -660,7 +690,7 @@ function LearnPageInner() {
                       aria-label="Putar pelafalan Jepang"
                       className={`inline-flex items-center justify-center w-9 h-9 rounded-xl border transition-colors ${
                         isSpeakingText(front)
-                          ? "border-amber-400 bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300"
+                          ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
                           : "border-stone-200 dark:border-stone-700 text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800"
                       }`}
                     >
@@ -674,9 +704,9 @@ function LearnPageInner() {
                   <div className="text-4xl sm:text-5xl font-bold tracking-wide text-stone-900 dark:text-stone-50">
                     <FuriganaText text={front} mode={furiganaMode} />
                   </div>
-                  {fields.reading && (
+                  {readingVal && (
                     <p className="text-lg sm:text-xl font-medium text-amber-600 dark:text-amber-400">
-                      {fields.reading}
+                      {readingVal}
                     </p>
                   )}
                 </div>
@@ -695,8 +725,8 @@ function LearnPageInner() {
                     </div>
                   </div>
 
-                  {fields.setsuzoku && (() => {
-                    const patterns = fields.setsuzoku
+                  {setsuzokuVal && (() => {
+                    const patterns = setsuzokuVal
                       .split(/\n+/)
                       .map((l) => l.trim().replace(/^(?:[①②③④⑤⑥⑦⑧⑨⑩]|\d+[.)]|[-*•])\s*/, ""))
                       .filter(Boolean);
