@@ -6,54 +6,53 @@ export async function GET() {
   try {
     await ensureDefaults();
     const now = new Date();
-
-    const decks = await prisma.deck.findMany({
-      orderBy: { createdAt: "asc" },
-      include: {
-        cards: {
-          where: { suspended: false },
-          select: {
-            id: true,
-            state: true,
-            due: true,
-            reps: true,
-            scheduledDays: true,
-          },
-        },
-        _count: {
-          select: { notes: true },
-        },
-      },
-    });
-
-    const settings = await prisma.appSettings.findUnique({
-      where: { id: "default" },
-    });
-
     const todayStart = new Date();
     todayStart.setHours(0, 0, 0, 0);
 
-    const todayLogs = await prisma.reviewLog.findMany({
-      where: {
-        reviewedAt: { gte: todayStart },
-        fsrsApplied: true,
-      },
-      select: {
-        card: { select: { deckId: true } },
-      },
-    });
+    const [decks, settings, todayLogs, recentLogs] = await Promise.all([
+      prisma.deck.findMany({
+        orderBy: { createdAt: "asc" },
+        include: {
+          cards: {
+            where: { suspended: false },
+            select: {
+              id: true,
+              state: true,
+              due: true,
+              reps: true,
+              scheduledDays: true,
+            },
+          },
+          _count: {
+            select: { notes: true },
+          },
+        },
+      }),
+      prisma.appSettings.findUnique({
+        where: { id: "default" },
+      }),
+      prisma.reviewLog.findMany({
+        where: {
+          reviewedAt: { gte: todayStart },
+          fsrsApplied: true,
+        },
+        select: {
+          card: { select: { deckId: true } },
+        },
+      }),
+      prisma.reviewLog.findMany({
+        orderBy: { reviewedAt: "desc" },
+        select: { reviewedAt: true },
+        take: 500,
+      }),
+    ]);
+
     const todayReviews = todayLogs.length;
     const reviewedTodayByDeck = new Map<string, number>();
     for (const log of todayLogs) {
       const dId = log.card.deckId;
       reviewedTodayByDeck.set(dId, (reviewedTodayByDeck.get(dId) ?? 0) + 1);
     }
-
-    const recentLogs = await prisma.reviewLog.findMany({
-      orderBy: { reviewedAt: "desc" },
-      select: { reviewedAt: true },
-      take: 500,
-    });
     const activeDays = new Set(
       recentLogs.map((l) => {
         const d = new Date(l.reviewedAt);
@@ -150,23 +149,18 @@ export async function GET() {
           ? (deck as { dailyReviewLimit?: number | null }).dailyReviewLimit ?? null
           : dailyLimitMap.get(deck.id) ?? null;
 
-      let learningCount = rawLearningCount;
-      let reviewDueCount = rawReviewDueCount;
-      let dueCount = rawLearningCount + rawReviewDueCount;
-      let newCount = rawNewCount;
+      const effectiveDailyLimit =
+        deckDailyLimit ?? settings?.dailyReviewLimit ?? 200;
 
-      if (deckDailyLimit != null) {
-        const remainingToday = Math.max(
-          0,
-          deckDailyLimit - reviewedTodayInSubtree
-        );
-        learningCount = Math.min(rawLearningCount, remainingToday);
-        const remainingAfterLearning = Math.max(0, remainingToday - learningCount);
-        reviewDueCount = Math.min(rawReviewDueCount, remainingAfterLearning);
-        dueCount = learningCount + reviewDueCount;
-        const remainingAfterDue = Math.max(0, remainingToday - dueCount);
-        newCount = Math.min(rawNewCount, remainingAfterDue);
-      }
+      const remainingToday = Math.max(
+        0,
+        effectiveDailyLimit - reviewedTodayInSubtree
+      );
+      const learningCount = rawLearningCount;
+      const reviewDueCount = Math.min(rawReviewDueCount, remainingToday);
+      const dueCount = learningCount + reviewDueCount;
+      const remainingAfterReview = Math.max(0, remainingToday - reviewDueCount);
+      const newCount = Math.min(rawNewCount, remainingAfterReview);
 
       return {
         id: deck.id,

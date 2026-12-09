@@ -283,9 +283,9 @@ export default function DashboardPage() {
                     <span
                       title={`${subReady} kartu siap direview`}
                       aria-label={`${subReady} kartu siap direview`}
-                      className="w-6 h-6 rounded-full bg-[#FF393E] text-white text-[10px] font-bold tabular-nums inline-flex items-center justify-center shrink-0 leading-none"
+                      className="min-w-6 h-6 px-1.5 rounded-full bg-[#FF393E] text-white text-[10px] font-bold tabular-nums inline-flex items-center justify-center shrink-0 leading-none"
                     >
-                      {subReady > 99 ? "99+" : subReady}
+                      {subReady}
                     </span>
                   )}
                 </div>
@@ -372,9 +372,9 @@ export default function DashboardPage() {
           <span
             title={`${readyCount} kartu siap direview`}
             aria-label={`${readyCount} kartu siap direview`}
-            className="absolute -top-2.5 -right-2.5 z-10 w-7 h-7 rounded-full bg-[#FF393E] text-white text-[11px] font-bold tabular-nums flex items-center justify-center shadow-md ring-2 ring-[var(--background)] leading-none"
+            className="absolute -top-2.5 -right-2.5 z-10 min-w-7 h-7 px-1.5 rounded-full bg-[#FF393E] text-white text-[11px] font-bold tabular-nums flex items-center justify-center shadow-md ring-2 ring-[var(--background)] leading-none"
           >
-            {readyCount > 99 ? "99+" : readyCount}
+            {readyCount}
           </span>
         )}
         {/* Top Row: Quiet Category Marker + Pin + Anki 3-Number Badge */}
@@ -623,27 +623,43 @@ export default function DashboardPage() {
           </div>
         </Link>
 
-        <div className="min-h-[96px] rounded-2xl bg-[var(--surface)] border border-[var(--border)] px-5 py-4 flex flex-col justify-between">
-          <div className="flex items-center gap-1.5 text-xs text-[var(--muted)]">
-            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
-            Review Hari Ini
+        <Link
+          href="/reviews/today"
+          className="group min-h-[96px] rounded-2xl bg-[var(--surface)] border border-[var(--border)] hover:border-[var(--muted)]/50 px-5 py-4 flex flex-col justify-between transition-colors"
+        >
+          <div className="flex items-center justify-between text-xs text-[var(--muted)]">
+            <span className="flex items-center gap-1.5">
+              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
+              Review Hari Ini
+            </span>
+            <span className="text-[10px] text-[var(--accent)] opacity-0 group-hover:opacity-100 transition-opacity">
+              Log →
+            </span>
           </div>
           <div className="text-xl sm:text-2xl font-bold tabular-nums font-editorial">
             {todayReviews}
           </div>
-        </div>
+        </Link>
 
-        <div className="min-h-[96px] rounded-2xl bg-[var(--surface)] border border-[var(--border)] px-5 py-4 flex flex-col justify-between">
-          <div className="flex items-center gap-1.5 text-xs text-[var(--muted)]">
-            <Clock className="w-3.5 h-3.5 text-sky-500" />
-            Due / Baru
+        <Link
+          href={totalDue > 0 ? "/due?tab=due" : "/due?tab=new"}
+          className="group min-h-[96px] rounded-2xl bg-[var(--surface)] border border-[var(--border)] hover:border-[var(--muted)]/50 px-5 py-4 flex flex-col justify-between transition-colors"
+        >
+          <div className="flex items-center justify-between text-xs text-[var(--muted)]">
+            <span className="flex items-center gap-1.5">
+              <Clock className="w-3.5 h-3.5 text-sky-500" />
+              Due / Baru
+            </span>
+            <span className="text-[10px] text-[var(--accent)] opacity-0 group-hover:opacity-100 transition-opacity">
+              Daftar →
+            </span>
           </div>
           <div className="text-xl sm:text-2xl font-bold tabular-nums font-editorial">
             <span className="text-[var(--aizome)]">{totalDue}</span>
             <span className="text-[var(--muted)] mx-1">/</span>
             <span className="text-[var(--matcha)]">{totalNew}</span>
           </div>
-        </div>
+        </Link>
 
         <Link
           href="/settings"

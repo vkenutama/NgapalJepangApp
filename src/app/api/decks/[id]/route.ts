@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getDescendantDeckIds } from "@/lib/deck-tree";
+import { getDeckTemplateMap } from "@/lib/deck-template-db";
 
 export async function GET(
   _req: NextRequest,
@@ -82,39 +83,14 @@ export async function GET(
       currentParentId = parent.parentId;
     }
 
-    const subdecks = deck.children.map((child) => {
-      const newCount = child.cards.filter((c) => c.state === 0).length;
-      const learningCount = child.cards.filter(
-        (c) => c.state === 1 || c.state === 3
-      ).length;
-      const reviewDueCount = child.cards.filter(
-        (c) => c.state === 2 && c.due <= now
-      ).length;
-      const dueCount = child.cards.filter(
-        (c) => c.state !== 0 && c.due <= now
-      ).length;
-      return {
-        id: child.id,
-        name: child.name,
-        category: child.category,
-        cardCount: child.cards.length,
-        noteCount: child._count.notes,
-        subdeckCount: child._count.children,
-        newCount,
-        learningCount,
-        reviewDueCount,
-        dueCount,
-        updatedAt: child.updatedAt,
-      };
-    });
-
     // Aggregate FSRS stats for this deck + all subdecks
     const startOfToday = new Date(
       now.getFullYear(),
       now.getMonth(),
       now.getDate()
     );
-    const [subtreeCards, settings, reviewedTodayCount] = await Promise.all([
+    const learnAheadCutoff = new Date(now.getTime() + 30 * 60 * 1000);
+    const [subtreeCards, settings, todayLogs] = await Promise.all([
       prisma.card.findMany({
         where: { deckId: { in: subtreeIds }, suspended: false },
         select: {
@@ -129,14 +105,63 @@ export async function GET(
         where: { id: "default" },
         select: { dailyReviewLimit: true },
       }),
-      prisma.reviewLog.count({
+      prisma.reviewLog.findMany({
         where: {
           fsrsApplied: true,
           reviewedAt: { gte: startOfToday },
           card: { deckId: { in: subtreeIds } },
         },
+        select: { card: { select: { deckId: true } } },
       }),
     ]);
+
+    const reviewedTodayCount = todayLogs.length;
+    const reviewedTodayByDeck = new Map<string, number>();
+    for (const log of todayLogs) {
+      const dId = log.card.deckId;
+      reviewedTodayByDeck.set(dId, (reviewedTodayByDeck.get(dId) ?? 0) + 1);
+    }
+
+    const globalDailyLimit = settings?.dailyReviewLimit ?? 200;
+
+    const subdecks = deck.children.map((child) => {
+      const rawNewCount = child.cards.filter((c) => c.state === 0).length;
+      const rawLearningCount = child.cards.filter(
+        (c) => (c.state === 1 || c.state === 3) && c.due <= learnAheadCutoff
+      ).length;
+      const rawReviewDueCount = child.cards.filter(
+        (c) => c.state === 2 && c.due <= now
+      ).length;
+
+      const childLimit =
+        (child as { dailyReviewLimit?: number | null }).dailyReviewLimit ??
+        globalDailyLimit;
+      const childReviewedToday = reviewedTodayByDeck.get(child.id) ?? 0;
+      const remainingChildToday = Math.max(0, childLimit - childReviewedToday);
+
+      const learningCount = rawLearningCount;
+      const reviewDueCount = Math.min(rawReviewDueCount, remainingChildToday);
+      const dueCount = learningCount + reviewDueCount;
+      const remainingAfterReview = Math.max(
+        0,
+        remainingChildToday - reviewDueCount
+      );
+      const newCount = Math.min(rawNewCount, remainingAfterReview);
+
+      return {
+        id: child.id,
+        name: child.name,
+        category: child.category,
+        cardCount: child.cards.length,
+        noteCount: child._count.notes,
+        subdeckCount: child._count.children,
+        newCount,
+        learningCount,
+        reviewDueCount,
+        dueCount,
+        updatedAt: child.updatedAt,
+      };
+    });
 
     const cardCount = subtreeCards.length;
     const totalMastery = subtreeCards.reduce(
@@ -157,15 +182,21 @@ export async function GET(
     const effectiveDailyReviewLimit =
       deckDailyReviewLimit ?? settings?.dailyReviewLimit ?? 200;
 
+    const learningDueCount = subtreeCards.filter(
+      (c) => (c.state === 1 || c.state === 3) && c.due <= learnAheadCutoff
+    ).length;
+    const reviewDueCount = subtreeCards.filter(
+      (c) => c.state === 2 && c.due <= now
+    ).length;
+
     const stats = {
       cardCount,
       newCount: subtreeCards.filter((c) => c.state === 0).length,
       learningCount: subtreeCards.filter((c) => c.state === 1 || c.state === 3)
         .length,
-      reviewDueCount: subtreeCards.filter((c) => c.state === 2 && c.due <= now)
-        .length,
-      dueCount: subtreeCards.filter((c) => c.state !== 0 && c.due <= now)
-        .length,
+      learningDueCount,
+      reviewDueCount,
+      dueCount: learningDueCount + reviewDueCount,
       studiedCount: subtreeCards.filter((c) => c.reps > 0).length,
       masteredCount: subtreeCards.filter(
         (c) => (c.state === 2 && c.scheduledDays >= 7) || c.masteryScore >= 80
@@ -176,9 +207,18 @@ export async function GET(
       reviewedTodayCount,
     };
 
+    let deckCardTemplateJson: string | null | undefined = (
+      deck as { cardTemplateJson?: string | null }
+    ).cardTemplateJson;
+    if (deckCardTemplateJson === undefined) {
+      const tplMap = await getDeckTemplateMap([id]);
+      deckCardTemplateJson = tplMap.get(id) ?? null;
+    }
+
     return NextResponse.json({
       deck: {
         ...deck,
+        cardTemplateJson: deckCardTemplateJson,
         notes,
         breadcrumbs,
         subdecks,
@@ -221,6 +261,26 @@ export async function PATCH(
     };
     const nextPinned =
       body.pinned !== undefined ? Boolean(body.pinned) : undefined;
+    let nextCardTemplate: string | null | undefined;
+    if (body.cardTemplateJson !== undefined) {
+      if (body.cardTemplateJson === null || body.cardTemplateJson === "") {
+        nextCardTemplate = null;
+      } else {
+        const raw =
+          typeof body.cardTemplateJson === "string"
+            ? body.cardTemplateJson
+            : JSON.stringify(body.cardTemplateJson);
+        try {
+          JSON.parse(raw);
+        } catch {
+          return NextResponse.json(
+            { error: "cardTemplateJson tidak valid" },
+            { status: 400 }
+          );
+        }
+        nextCardTemplate = raw;
+      }
+    }
 
     try {
       const deck = await prisma.deck.update({
@@ -231,12 +291,19 @@ export async function PATCH(
             ? { dailyReviewLimit: normalizedLimit }
             : {}),
           ...(nextPinned !== undefined ? { pinned: nextPinned } : {}),
+          ...(nextCardTemplate !== undefined
+            ? { cardTemplateJson: nextCardTemplate }
+            : {}),
         },
       });
       return NextResponse.json({ deck });
     } catch (prismaErr) {
       // Fallback when globalThis.prisma is stale before dev server restart
-      if (normalizedLimit !== undefined || nextPinned !== undefined) {
+      if (
+        normalizedLimit !== undefined ||
+        nextPinned !== undefined ||
+        nextCardTemplate !== undefined
+      ) {
         const deck =
           Object.keys(baseData).length > 0
             ? await prisma.deck.update({ where: { id }, data: baseData })
@@ -247,6 +314,9 @@ export async function PATCH(
         if (nextPinned !== undefined) {
           await prisma.$executeRaw`UPDATE "Deck" SET "pinned" = ${nextPinned ? 1 : 0} WHERE "id" = ${id}`;
         }
+        if (nextCardTemplate !== undefined) {
+          await prisma.$executeRaw`UPDATE "Deck" SET "cardTemplateJson" = ${nextCardTemplate} WHERE "id" = ${id}`;
+        }
         return NextResponse.json({
           deck: {
             ...deck,
@@ -254,6 +324,9 @@ export async function PATCH(
               ? { dailyReviewLimit: normalizedLimit }
               : {}),
             ...(nextPinned !== undefined ? { pinned: nextPinned } : {}),
+            ...(nextCardTemplate !== undefined
+              ? { cardTemplateJson: nextCardTemplate }
+              : {}),
           },
         });
       }

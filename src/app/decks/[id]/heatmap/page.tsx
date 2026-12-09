@@ -5,8 +5,11 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import {
   ArrowLeft,
+  ChevronLeft,
+  ChevronRight,
   GraduationCap,
   Grid2x2,
+  Layers,
   Link2,
   Search,
   Volume2,
@@ -16,6 +19,11 @@ import { FuriganaText } from "@/components/FuriganaText";
 import { MeaningText } from "@/components/MeaningText";
 import { ModernSelect } from "@/components/ModernSelect";
 import { useTts } from "@/components/TtsProvider";
+import {
+  mergeNoteFieldDefs,
+  parseDeckCardTemplate,
+  resolveStudyFieldRoles,
+} from "@/lib/deck-field-layout";
 import {
   formatPartOfSpeech,
   parseFieldDefsJson,
@@ -36,10 +44,11 @@ interface HeatmapNote {
   id: string;
   fieldsJson: string;
   tags: string;
-  deck: { id: string; name: string };
+  deck: { id: string; name: string; cardTemplateJson?: string | null };
   noteType: {
     id: string;
     name: string;
+    kind?: string;
     fieldsJson: string;
     frontField: string;
     backField: string;
@@ -50,6 +59,7 @@ interface HeatmapNote {
 interface HeatmapDeck {
   id: string;
   name: string;
+  cardTemplateJson?: string | null;
   subdecks?: { id: string; name: string }[];
   notes: HeatmapNote[];
 }
@@ -59,10 +69,13 @@ interface TileItem {
   front: string;
   reading: string;
   meaning: string;
+  setsuzoku: string;
   fields: Record<string, string>;
   fieldDefs: ReturnType<typeof parseFieldDefsJson>;
   frontField: string;
   backField: string;
+  readingField: string | null;
+  setsuzokuField: string | null;
   noteTypeName: string;
   deckId: string;
   deckName: string;
@@ -73,6 +86,8 @@ interface TileItem {
   scheduledDays: number;
   state: number;
 }
+
+type HeatmapGroupBy = "none" | "tier" | "state" | "subdeck";
 
 function computeMasteryLevel(score: number, state: number, reps: number): 0 | 1 | 2 | 3 | 4 {
   if (reps === 0 && state === 0 && score === 0) return 0;
@@ -106,8 +121,52 @@ export default function DeckHeatmapPage() {
   const [loading, setLoading] = useState(true);
   const [subdeckFilter, setSubdeckFilter] = useState("all");
   const [tierFilter, setTierFilter] = useState("all");
+  const [groupBy, setGroupBy] = useState<HeatmapGroupBy>("none");
+  const [pageSize, setPageSize] = useState<25 | 50 | 100>(50);
+  const [page, setPage] = useState(0);
+  const [pageInput, setPageInput] = useState("1");
   const [query, setQuery] = useState("");
   const [selectedTile, setSelectedTile] = useState<TileItem | null>(null);
+
+  useEffect(() => {
+    try {
+      const savedGroup = localStorage.getItem("ngapal:heatmap-group");
+      if (
+        savedGroup === "none" ||
+        savedGroup === "tier" ||
+        savedGroup === "state" ||
+        savedGroup === "subdeck"
+      ) {
+        setGroupBy(savedGroup);
+      }
+      const savedSize = Number(localStorage.getItem("ngapal:heatmap-page-size"));
+      if (savedSize === 25 || savedSize === 50 || savedSize === 100) {
+        setPageSize(savedSize);
+      }
+    } catch {}
+  }, []);
+
+  useEffect(() => {
+    setPage(0);
+  }, [subdeckFilter, tierFilter, query, groupBy, pageSize]);
+
+  useEffect(() => {
+    setPageInput(String(page + 1));
+  }, [page]);
+
+  function handleGroupChange(next: HeatmapGroupBy) {
+    setGroupBy(next);
+    try {
+      localStorage.setItem("ngapal:heatmap-group", next);
+    } catch {}
+  }
+
+  function handlePageSizeChange(next: 25 | 50 | 100) {
+    setPageSize(next);
+    try {
+      localStorage.setItem("ngapal:heatmap-page-size", String(next));
+    } catch {}
+  }
 
   useEffect(() => {
     fetch(`/api/decks/${params.id}`)
@@ -122,13 +181,30 @@ export default function DeckHeatmapPage() {
     if (!deck) return [];
     return deck.notes.map((note) => {
       const fields = parseFieldsJson(note.fieldsJson);
+      const rawDefs = parseFieldDefsJson(note.noteType.fieldsJson);
+      const defs = mergeNoteFieldDefs(rawDefs, fields);
+      const template = parseDeckCardTemplate(
+        note.deck.cardTemplateJson ?? deck.cardTemplateJson
+      );
+      const roles = resolveStudyFieldRoles(
+        {
+          kind: note.noteType.kind ?? "kotoba",
+          frontField: note.noteType.frontField,
+          backField: note.noteType.backField,
+          fieldsJson: note.noteType.fieldsJson,
+        },
+        fields,
+        template
+      );
       const front =
-        fields[note.noteType.frontField] ||
+        fields[roles.frontField] ||
         Object.values(fields)[0] ||
         "(kosong)";
-      const reading = fields.reading || fields.setsuzoku || "";
-      const meaning =
-        fields[note.noteType.backField] || fields.meaning || "";
+      const reading = roles.readingField ? (fields[roles.readingField] ?? "") : "";
+      const meaning = fields[roles.meaningField] || fields.meaning || "";
+      const setsuzoku = roles.setsuzokuField
+        ? (fields[roles.setsuzokuField] ?? "")
+        : "";
       const card = note.cards[0];
       const reps = card?.reps ?? 0;
       const state = card?.state ?? 0;
@@ -149,10 +225,13 @@ export default function DeckHeatmapPage() {
         front,
         reading,
         meaning,
+        setsuzoku,
         fields,
-        fieldDefs: parseFieldDefsJson(note.noteType.fieldsJson),
-        frontField: note.noteType.frontField,
-        backField: note.noteType.backField,
+        fieldDefs: defs,
+        frontField: roles.frontField,
+        backField: roles.meaningField,
+        readingField: roles.readingField,
+        setsuzokuField: roles.setsuzokuField,
         noteTypeName: note.noteType.name,
         deckId: note.deck.id,
         deckName: note.deck.name,
@@ -192,6 +271,84 @@ export default function DeckHeatmapPage() {
     }
     return { dim, mid, bright };
   }, [tiles]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredTiles.length / pageSize));
+  const safePage = Math.min(page, totalPages - 1);
+  const pageStart = safePage * pageSize;
+  const pagedTiles = useMemo(
+    () => filteredTiles.slice(pageStart, pageStart + pageSize),
+    [filteredTiles, pageStart, pageSize]
+  );
+
+  const groupedSections = useMemo(() => {
+    if (groupBy === "none") {
+      return [{ key: "all", label: "", items: pagedTiles }];
+    }
+
+    const groups = new Map<string, { key: string; label: string; order: number; items: TileItem[] }>();
+    for (const tile of pagedTiles) {
+      let key = "";
+      let label = "";
+      let order = 0;
+
+      if (groupBy === "tier") {
+        if (tile.level <= 1) {
+          key = "tier-dim";
+          label = "Belum Dikuasai (0–29%)";
+          order = 0;
+        } else if (tile.level === 2) {
+          key = "tier-mid";
+          label = "Sedang Dipelajari (30–59%)";
+          order = 1;
+        } else if (tile.level === 3) {
+          key = "tier-near";
+          label = "Hampir Dikuasai (60–84%)";
+          order = 2;
+        } else {
+          key = "tier-bright";
+          label = "Sudah Dikuasai (85–100%)";
+          order = 3;
+        }
+      } else if (groupBy === "state") {
+        if (tile.state === 3) {
+          key = "state-3";
+          label = "Relearning";
+          order = 0;
+        } else if (tile.state === 1) {
+          key = "state-1";
+          label = "Belajar";
+          order = 1;
+        } else if (tile.state === 0) {
+          key = "state-0";
+          label = "Baru";
+          order = 2;
+        } else {
+          key = "state-2";
+          label = "Review";
+          order = 3;
+        }
+      } else {
+        key = `sub-${tile.deckId}`;
+        label = tile.deckName;
+        order = 0;
+      }
+
+      const existing = groups.get(key);
+      if (existing) {
+        existing.items.push(tile);
+      } else {
+        groups.set(key, { key, label, order, items: [tile] });
+      }
+    }
+
+    const arr = Array.from(groups.values());
+    if (groupBy === "subdeck") {
+      arr.sort((a, b) => a.label.localeCompare(b.label, "id"));
+    } else {
+      arr.sort((a, b) => a.order - b.order);
+    }
+    return arr;
+  }, [groupBy, pagedTiles]);
 
   if (loading) {
     return (
@@ -332,6 +489,23 @@ export default function DeckHeatmapPage() {
               ]}
             />
           </div>
+
+          <div className="w-48">
+            <ModernSelect
+              hideEmptyOption
+              icon={<Layers className="w-3.5 h-3.5 text-stone-400 shrink-0" />}
+              value={groupBy}
+              onChange={(v) => handleGroupChange(v as HeatmapGroupBy)}
+              options={[
+                { value: "none", label: "Grup: Tanpa Grup" },
+                { value: "tier", label: "Grup: Penguasaan" },
+                { value: "state", label: "Grup: Status FSRS" },
+                ...((deck.subdecks?.length ?? 0) > 0
+                  ? [{ value: "subdeck", label: "Grup: Subdeck" }]
+                  : []),
+              ]}
+            />
+          </div>
         </div>
 
         <div className="relative sm:w-64">
@@ -363,38 +537,67 @@ export default function DeckHeatmapPage() {
           <div
             className={
               selectedTile
-                ? "w-full lg:w-[270px] xl:w-[310px] shrink-0 flex flex-row lg:flex-col gap-2 overflow-x-auto lg:overflow-x-visible lg:overflow-y-auto lg:max-h-[calc(100vh-210px)] pb-2 lg:pb-0 lg:pr-1.5"
-                : "grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-2.5"
+                ? "w-full lg:w-[270px] xl:w-[310px] shrink-0 flex flex-row lg:flex-col gap-3 overflow-x-auto lg:overflow-x-visible lg:overflow-y-auto lg:max-h-[calc(100vh-210px)] pb-2 lg:pb-0 lg:pr-1.5"
+                : "space-y-5"
             }
           >
-            {filteredTiles.map((tile) => {
-              const isSelected = selectedTile?.id === tile.id;
-              return (
-                <button
-                  key={tile.id}
-                  type="button"
-                  onClick={() =>
-                    setSelectedTile((prev) =>
-                      prev?.id === tile.id ? null : tile
-                    )
-                  }
-                  className={`rounded-xl border px-3 py-2.5 text-left transition-all cursor-pointer flex flex-col justify-between gap-1.5 ${
+            {groupedSections.map((section) => (
+              <div
+                key={section.key}
+                className={
+                  selectedTile
+                    ? "flex flex-row lg:flex-col gap-2 shrink-0"
+                    : "space-y-2.5"
+                }
+              >
+                {section.label && !selectedTile && (
+                  <div className="flex items-center justify-between gap-2 px-1">
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400">
+                      {section.label}
+                    </h3>
+                    <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-300 tabular-nums">
+                      {section.items.length}
+                    </span>
+                  </div>
+                )}
+                <div
+                  className={
                     selectedTile
-                      ? "shrink-0 w-[165px] lg:w-full min-h-[64px]"
-                      : "min-h-[72px]"
-                  } ${getTileStyle(tile.level, isSelected)}`}
-                  title={`${tile.front} — Penguasaan ${tile.score}%`}
+                      ? "flex flex-row lg:flex-col gap-2"
+                      : "grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-2.5"
+                  }
                 >
-                  <div className="font-editorial text-sm leading-snug line-clamp-2">
-                    {tile.front.replace(/\[[^\]]+\]/g, "")}
-                  </div>
-                  <div className="flex items-center justify-between text-[10px] opacity-80 tabular-nums">
-                    <span className="truncate max-w-[70%]">{tile.deckName}</span>
-                    <span className="font-mono">{tile.score}%</span>
-                  </div>
-                </button>
-              );
-            })}
+                  {section.items.map((tile) => {
+                    const isSelected = selectedTile?.id === tile.id;
+                    return (
+                      <button
+                        key={tile.id}
+                        type="button"
+                        onClick={() =>
+                          setSelectedTile((prev) =>
+                            prev?.id === tile.id ? null : tile
+                          )
+                        }
+                        className={`rounded-xl border px-3 py-2.5 text-left transition-all cursor-pointer flex flex-col justify-between gap-1.5 ${
+                          selectedTile
+                            ? "shrink-0 w-[165px] lg:w-full min-h-[64px]"
+                            : "min-h-[72px]"
+                        } ${getTileStyle(tile.level, isSelected)}`}
+                        title={`${tile.front} — Penguasaan ${tile.score}%`}
+                      >
+                        <div className="font-editorial text-sm leading-snug line-clamp-2">
+                          {tile.front.replace(/\[[^\]]+\]/g, "")}
+                        </div>
+                        <div className="flex items-center justify-between text-[10px] opacity-80 tabular-nums">
+                          <span className="truncate max-w-[70%]">{tile.deckName}</span>
+                          <span className="font-mono">{tile.score}%</span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
           </div>
 
           {/* Right: Full Learn-Mode Style Preview */}
@@ -426,10 +629,10 @@ export default function DeckHeatmapPage() {
               (d) =>
                 d.key !== selectedTile.frontField &&
                 d.key !== selectedTile.backField &&
-                d.key !== "reading" &&
+                d.key !== selectedTile.readingField &&
                 d.key !== "jlptLevel" &&
                 d.key !== "partOfSpeech" &&
-                d.key !== "setsuzoku" &&
+                d.key !== selectedTile.setsuzokuField &&
                 fields[d.key]?.trim()
             );
 
@@ -466,7 +669,7 @@ export default function DeckHeatmapPage() {
                       aria-label="Putar pelafalan Jepang"
                       className={`inline-flex items-center justify-center w-9 h-9 rounded-xl border transition-colors ${
                         isSpeakingText(selectedTile.front)
-                          ? "border-amber-400 bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300"
+                          ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
                           : "border-stone-200 dark:border-stone-700 text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800"
                       }`}
                     >
@@ -489,9 +692,9 @@ export default function DeckHeatmapPage() {
                   <div className="text-4xl sm:text-5xl font-bold tracking-wide text-stone-900 dark:text-stone-50">
                     <FuriganaText text={selectedTile.front} mode="show" />
                   </div>
-                  {fields.reading && (
+                  {selectedTile.reading && (
                     <p className="text-lg sm:text-xl font-medium text-amber-600 dark:text-amber-400">
-                      {fields.reading}
+                      {selectedTile.reading}
                     </p>
                   )}
                 </div>
@@ -510,8 +713,8 @@ export default function DeckHeatmapPage() {
                     </div>
                   </div>
 
-                  {fields.setsuzoku && (() => {
-                    const patterns = fields.setsuzoku
+                  {selectedTile.setsuzoku && (() => {
+                    const patterns = selectedTile.setsuzoku
                       .split(/\n+/)
                       .map((l) =>
                         l
@@ -626,6 +829,101 @@ export default function DeckHeatmapPage() {
               </div>
             );
           })()}
+        </div>
+      )}
+
+      {/* Pagination Footer (Default 50/page with Prev/Next + Jump) */}
+      {filteredTiles.length > 0 && (
+        <div className="rounded-2xl bg-[var(--surface)] border border-[var(--border)] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div className="text-[var(--muted)] tabular-nums">
+            Menampilkan{" "}
+            <strong className="text-[var(--foreground)]">
+              {pageStart + 1}–{Math.min(pageStart + pageSize, filteredTiles.length)}
+            </strong>{" "}
+            dari{" "}
+            <strong className="text-[var(--foreground)]">
+              {filteredTiles.length}
+            </strong>{" "}
+            kata
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="inline-flex items-center gap-1 p-0.5 rounded-xl bg-stone-100 dark:bg-stone-800/80 border border-stone-200 dark:border-stone-700">
+              {([25, 50, 100] as const).map((sz) => (
+                <button
+                  key={sz}
+                  type="button"
+                  onClick={() => handlePageSizeChange(sz)}
+                  className={`px-2 py-1 rounded-lg text-[11px] font-semibold tabular-nums transition-colors ${
+                    pageSize === sz
+                      ? "bg-white dark:bg-[#18181B] text-stone-900 dark:text-stone-100 shadow-xs"
+                      : "text-stone-500 dark:text-stone-400 hover:text-stone-800 dark:hover:text-stone-200"
+                  }`}
+                >
+                  {sz}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={safePage <= 0}
+                onClick={() => {
+                  const next = Math.max(0, safePage - 1);
+                  setPage(next);
+                  setPageInput(String(next + 1));
+                }}
+                aria-label="Halaman sebelumnya"
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#18181B] text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-zinc-800 disabled:opacity-35 transition-colors"
+              >
+                <ChevronLeft className="w-3.5 h-3.5" />
+                <span>Prev</span>
+              </button>
+
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const parsed = Number(pageInput);
+                  if (!Number.isFinite(parsed) || parsed < 1) {
+                    setPageInput(String(safePage + 1));
+                    return;
+                  }
+                  const clamped = Math.min(totalPages, Math.max(1, Math.round(parsed)));
+                  setPage(clamped - 1);
+                  setPageInput(String(clamped));
+                }}
+                className="inline-flex items-center gap-1.5"
+              >
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={pageInput}
+                  onChange={(e) => setPageInput(e.target.value.replace(/[^\d]/g, ""))}
+                  aria-label="Nomor halaman"
+                  className="w-11 text-center py-1 rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#18181B] text-stone-900 dark:text-stone-100 font-semibold tabular-nums focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+                />
+                <span className="text-[var(--muted)] tabular-nums">
+                  / {totalPages}
+                </span>
+              </form>
+
+              <button
+                type="button"
+                disabled={safePage >= totalPages - 1}
+                onClick={() => {
+                  const next = Math.min(totalPages - 1, safePage + 1);
+                  setPage(next);
+                  setPageInput(String(next + 1));
+                }}
+                aria-label="Halaman berikutnya"
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#18181B] text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-zinc-800 disabled:opacity-35 transition-colors"
+              >
+                <span>Next</span>
+                <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

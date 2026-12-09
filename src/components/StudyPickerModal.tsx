@@ -141,13 +141,13 @@ export function StudyPickerModal({
                 onClick={() => toggleId(sub.id)}
                 className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl border text-left text-xs transition-colors ${
                   checked
-                    ? "border-amber-400/70 bg-amber-400/10 dark:bg-amber-400/10"
+                    ? "border-[var(--accent)] bg-[var(--accent-soft)]"
                     : "border-stone-200 dark:border-stone-800 hover:bg-stone-50 dark:hover:bg-stone-800/60"
                 }`}
               >
                 <span className="flex items-center gap-2.5 min-w-0">
                   {checked ? (
-                    <CheckSquare className="w-4 h-4 text-amber-500 shrink-0" />
+                    <CheckSquare className="w-4 h-4 text-[var(--accent)] shrink-0" />
                   ) : (
                     <Square className="w-4 h-4 text-stone-400 shrink-0" />
                   )}
@@ -194,7 +194,7 @@ export function StudyPickerModal({
                 onClick={() => setMode(m.id)}
                 className={`py-2 px-2 rounded-lg text-xs font-semibold transition-colors ${
                   mode === m.id
-                    ? "bg-amber-400 text-stone-950 shadow-xs"
+                    ? "bg-[var(--accent)] text-[var(--accent-fg)] shadow-xs"
                     : "text-stone-600 hover:text-stone-900 dark:text-stone-400 dark:hover:text-stone-100"
                 }`}
               >
@@ -208,7 +208,7 @@ export function StudyPickerModal({
           type="button"
           disabled={selectedIds.length === 0}
           onClick={handleStart}
-          className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-amber-400 hover:bg-amber-300 text-stone-950 text-xs font-semibold disabled:opacity-40 transition-colors"
+          className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-xs font-semibold disabled:opacity-40 transition-colors"
         >
           <GraduationCap className="w-4 h-4" />
           Mulai Belajar ({totalSelectedCards} kartu)
