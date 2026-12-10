@@ -142,6 +142,7 @@ interface DeckDetail {
   category: string;
   parentId?: string | null;
   dailyReviewLimit?: number | null;
+  maximumInterval?: number | null;
   cardTemplateJson?: string | null;
   breadcrumbs?: { id: string; name: string }[];
   subdecks?: SubdeckItem[];
@@ -157,6 +158,8 @@ interface DeckDetail {
     avgMastery?: number;
     dailyReviewLimit?: number | null;
     effectiveDailyReviewLimit?: number;
+    globalMaximumInterval?: number;
+    effectiveMaximumInterval?: number;
     reviewedTodayCount?: number;
   };
   notes: NoteItem[];
@@ -339,6 +342,7 @@ export default function DeckDetailPage() {
   const [deckCategoryInput, setDeckCategoryInput] = useState("mixed");
   const [deckParentInput, setDeckParentInput] = useState("");
   const [limitInput, setLimitInput] = useState("");
+  const [maximumIntervalInput, setMaximumIntervalInput] = useState("");
   const [savingLimit, setSavingLimit] = useState(false);
   const [limitError, setLimitError] = useState("");
   const [renameTarget, setRenameTarget] = useState<{
@@ -742,6 +746,9 @@ export default function DeckDetailPage() {
         ? String(deck.stats.dailyReviewLimit)
         : ""
     );
+    setMaximumIntervalInput(
+      deck?.maximumInterval != null ? String(deck.maximumInterval) : ""
+    );
     setLimitError("");
     setShowLimitModal(true);
   }
@@ -751,6 +758,19 @@ export default function DeckDetailPage() {
     const trimmedName = deckNameInput.trim();
     if (!trimmedName) {
       setLimitError("Nama deck tidak boleh kosong.");
+      return;
+    }
+    const rawMaximumInterval = maximumIntervalInput.trim();
+    const nextMaximumInterval = rawMaximumInterval
+      ? Number(rawMaximumInterval)
+      : null;
+    if (
+      nextMaximumInterval !== null &&
+      (!Number.isInteger(nextMaximumInterval) ||
+        nextMaximumInterval < 7 ||
+        nextMaximumInterval > 3650)
+    ) {
+      setLimitError("Batas maksimum interval harus 7–3650 hari.");
       return;
     }
     setSavingLimit(true);
@@ -765,6 +785,7 @@ export default function DeckDetailPage() {
           category: deckCategoryInput,
           parentId: deckParentInput || null,
           dailyReviewLimit: nextLimit,
+          maximumInterval: nextMaximumInterval,
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -2762,6 +2783,45 @@ export default function DeckDetailPage() {
                     )}
                   </div>
                 </div>
+              </div>
+
+              <div className="pt-3 border-t border-stone-100 dark:border-stone-800 space-y-2.5">
+                <div className="flex items-center justify-between gap-3">
+                  <label
+                    htmlFor="deck-maximum-interval"
+                    className="text-xs font-bold text-stone-900 dark:text-stone-100"
+                  >
+                    Interval Maksimum FSRS
+                  </label>
+                  <span className="text-[11px] text-stone-500 dark:text-stone-400">
+                    Global: {deck.stats?.globalMaximumInterval ?? 365} hari
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <input
+                    id="deck-maximum-interval"
+                    type="number"
+                    min={7}
+                    max={3650}
+                    value={maximumIntervalInput}
+                    onChange={(e) => setMaximumIntervalInput(e.target.value)}
+                    placeholder={`Ikuti global (${deck.stats?.globalMaximumInterval ?? 365} hari)`}
+                    className="min-w-0 flex-1 px-3.5 py-2 rounded-xl bg-white dark:bg-zinc-900 border border-stone-200 dark:border-stone-700 text-sm tabular-nums focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  />
+                  <span className="text-xs text-stone-500 dark:text-stone-400">hari</span>
+                  {maximumIntervalInput && (
+                    <button
+                      type="button"
+                      onClick={() => setMaximumIntervalInput("")}
+                      className="px-3 py-2 rounded-xl border border-stone-200 dark:border-stone-700 text-xs font-medium text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-zinc-800 shrink-0"
+                    >
+                      Global
+                    </button>
+                  )}
+                </div>
+                <p className="text-[11px] leading-relaxed text-stone-500 dark:text-stone-400">
+                  Kosongkan untuk mengikuti pengaturan global. Deck ini memakai batas {deck.stats?.effectiveMaximumInterval ?? 365} hari. Perubahan hanya memengaruhi penjadwalan berikutnya; tanggal jatuh tempo yang sudah ada tetap.
+                </p>
               </div>
 
               <div className="flex items-center justify-end gap-2 pt-2 border-t border-stone-100 dark:border-stone-800">

@@ -50,6 +50,7 @@ export async function GET(req: NextRequest) {
           peekedFurigana: true,
           stateBefore: true,
           scheduledDaysBefore: true,
+          isSessionRetry: true,
         },
       }),
       prisma.reviewLog.findMany({
@@ -125,7 +126,12 @@ export async function GET(req: NextRequest) {
         }
       }
 
-      if (log.systemJudged && log.challengeType && log.accuracyScore !== null) {
+      if (
+        log.systemJudged &&
+        !log.isSessionRetry &&
+        log.challengeType &&
+        log.accuracyScore !== null
+      ) {
         const existing = skillMap.get(log.challengeType) ?? {
           attempts: 0, correct: 0, totalMs: 0, timed: 0, peeked: 0, cardMisses: new Map<string, number>(),
         };

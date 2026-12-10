@@ -73,6 +73,7 @@ export async function GET(req: NextRequest) {
               description: true,
               category: true,
               dailyReviewLimit: true,
+              maximumInterval: true,
               parent: {
                 select: {
                   name: true,
@@ -107,7 +108,7 @@ export async function GET(req: NextRequest) {
           note: {
             include: { noteType: true },
           },
-          deck: { select: { id: true, name: true } },
+          deck: { select: { id: true, name: true, maximumInterval: true } },
         },
       });
     } else if (mode === "free") {
@@ -118,7 +119,7 @@ export async function GET(req: NextRequest) {
           note: {
             include: { noteType: true },
           },
-          deck: { select: { id: true, name: true } },
+          deck: { select: { id: true, name: true, maximumInterval: true } },
         },
         take: limit,
       });
@@ -135,7 +136,7 @@ export async function GET(req: NextRequest) {
           note: {
             include: { noteType: true },
           },
-          deck: { select: { id: true, name: true } },
+          deck: { select: { id: true, name: true, maximumInterval: true } },
         },
         take: learnLimit,
       });
@@ -154,7 +155,7 @@ export async function GET(req: NextRequest) {
           note: {
             include: { noteType: true },
           },
-          deck: { select: { id: true, name: true } },
+          deck: { select: { id: true, name: true, maximumInterval: true } },
         },
         take: limit,
       });
@@ -209,7 +210,7 @@ export async function GET(req: NextRequest) {
           note: {
             include: { noteType: true },
           },
-          deck: { select: { id: true, name: true } },
+          deck: { select: { id: true, name: true, maximumInterval: true } },
         },
         take: maxBatch,
       });
@@ -231,7 +232,7 @@ export async function GET(req: NextRequest) {
                 note: {
                   include: { noteType: true },
                 },
-                deck: { select: { id: true, name: true } },
+                deck: { select: { id: true, name: true, maximumInterval: true } },
               },
               take: reviewTake,
             })
@@ -258,7 +259,7 @@ export async function GET(req: NextRequest) {
                 note: {
                   include: { noteType: true },
                 },
-                deck: { select: { id: true, name: true } },
+                deck: { select: { id: true, name: true, maximumInterval: true } },
               },
               take: newTake,
             })
@@ -346,7 +347,13 @@ export async function GET(req: NextRequest) {
         ...card.deck,
         cardTemplateJson: templateMap.get(card.deck.id) ?? null,
       },
-      gradePreviews: previewFsrsGrades(card, settings, now),
+      gradePreviews: previewFsrsGrades(
+        card,
+        card.deck.maximumInterval == null
+          ? settings
+          : { ...settings, maximumInterval: card.deck.maximumInterval },
+        now
+      ),
     }));
 
     // Build deck info summary

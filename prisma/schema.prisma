@@ -14,6 +14,7 @@ model Deck {
   category         String   @default("mixed") // "bunpou" | "kotoba" | "mixed"
   parentId         String?
   dailyReviewLimit Int? // Optional per-deck max FSRS reviews per day (null = global AppSettings)
+  maximumInterval  Int? // Optional per-deck FSRS interval cap (null = global AppSettings)
   cardTemplateJson String? // Optional per-deck Anki-style Front/Back & StudyFieldRoles override JSON
   pinned           Boolean  @default(false)
   createdAt        DateTime @default(now())
@@ -114,6 +115,7 @@ model ReviewLog {
   challengeType    String   @default("flip")
   skillKey         String? // "recognition" | "reading" | "recall" | "production" | "speech"
   accuracyScore    Float? // 0..1 numerical score from Smart Review
+  isSessionRetry   Boolean  @default(false) // Same-session retries are excluded from delayed-retrieval analytics
   systemJudged     Boolean  @default(false)
   reviewedAt       DateTime @default(now())
 
