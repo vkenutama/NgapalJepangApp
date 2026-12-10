@@ -48,6 +48,7 @@ model Note {
   deckId     String
   noteTypeId String
   fieldsJson String // JSON object of { [key]: string }
+  cardConfigJson String? // Versioned per-note field overrides and recoverable conversion archive
   tags       String   @default("")
   searchText String   @default("")
   starred    Boolean  @default(false)
@@ -79,12 +80,13 @@ model Card {
   state         Int       @default(0) // 0=New, 1=Learning, 2=Review, 3=Relearning
   lastReview    DateTime?
   suspended     Boolean   @default(false)
-  masteryScore  Int       @default(0) // 0-100
-  masteryStage  Int       @default(0) // 0=New, 1=Recognition, 2=Reading/Usage, 3=Mastered
-  readingHits   Int       @default(0)
-  recallHits    Int       @default(0)
-  avgResponseMs Int       @default(0)
-  createdAt     DateTime  @default(now())
+  masteryScore   Int       @default(0) // 0-100
+  masteryStage   Int       @default(0) // 0=New, 1=Recognition, 2=Reading/Usage, 3=Mastered
+  readingHits    Int       @default(0)
+  recallHits     Int       @default(0)
+  avgResponseMs  Int       @default(0)
+  skillStatsJson String? // Per-skill mastery breakdown JSON (recognition, reading, recall, production, speech)
+  createdAt      DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
 
   note       Note        @relation(fields: [noteId], references: [id], onDelete: Cascade)
@@ -104,11 +106,14 @@ model ReviewLog {
   rating           Int // 1=Again, 2=Hard, 3=Good, 4=Easy
   fsrsApplied      Boolean  @default(true)
   stateBefore      Int
+  scheduledDaysBefore Float? // Scheduled interval used for the review that produced this log
   stabilityBefore  Float
   difficultyBefore Float
   responseTimeMs   Int      @default(0)
   peekedFurigana   Boolean  @default(false)
   challengeType    String   @default("flip")
+  skillKey         String? // "recognition" | "reading" | "recall" | "production" | "speech"
+  accuracyScore    Float? // 0..1 numerical score from Smart Review
   systemJudged     Boolean  @default(false)
   reviewedAt       DateTime @default(now())
 

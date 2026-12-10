@@ -1,3 +1,4 @@
+import { parseNoteConfig } from "@/lib/card-config";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { ensureDefaults } from "@/lib/ensure-defaults";
@@ -247,10 +248,12 @@ export async function GET(req: NextRequest) {
       note: {
         select: {
           id: true,
+          cardConfigJson: true,
           fieldsJson: true,
           tags: true,
           noteType: {
             select: {
+              id: true,
               frontField: true,
               backField: true,
               kind: true,
@@ -342,7 +345,7 @@ export async function GET(req: NextRequest) {
       const roles = resolveStudyFieldRoles(
         c.note.noteType,
         fields,
-        template
+        template, parseNoteConfig(c.note.cardConfigJson)
       );
 
       return {

@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { ensureDefaults } from "@/lib/ensure-defaults";
+import { importRowErrors } from "@/lib/import-validation";
+import { parseDeckCardTemplate } from "@/lib/deck-field-layout";
 import {
   buildSearchText,
   parseFieldDefsJson,
@@ -14,11 +16,26 @@ import {
   parseDelimitedText,
 } from "@/lib/importer";
 
+class ImportValidationError extends Error {
+  constructor(message: string, public rows: { row: number; errors: string[] }[] = []) { super(message); }
+}
+
 async function bulkCreateNotesAndCards(
   deckId: string,
   noteTypeId: string,
   items: { fields: NoteFields; tags: string }[]
 ): Promise<number> {
+  const [deck, type] = await Promise.all([
+    prisma.deck.findUnique({ where: { id: deckId } }),
+    prisma.noteType.findUnique({ where: { id: noteTypeId } }),
+  ]);
+  if (!deck || !type) throw new ImportValidationError("Deck atau tipe catatan tidak ditemukan. Muat ulang pilihan impor.");
+  const template = parseDeckCardTemplate(deck.cardTemplateJson);
+  const rows = items.flatMap((item, index) => {
+    const errors = importRowErrors(item.fields, type, template);
+    return errors.length ? [{ row: index + 1, errors }] : [];
+  });
+  if (rows.length) throw new ImportValidationError(`${rows.length} baris belum valid. Tidak ada kartu yang disimpan.`, rows);
   const CHUNK_SIZE = 500;
   const now = new Date();
   const noteRows = items.map((item) => {
@@ -91,8 +108,8 @@ export async function POST(req: NextRequest) {
         deckId,
         noteTypeId,
         items.map((item) => ({
-          fields: item.fields ?? {},
-          tags: String(item.tags ?? "imported").trim(),
+          fields: item?.fields ?? {},
+          tags: String(item?.tags ?? "imported").trim(),
         }))
       );
 
@@ -210,6 +227,9 @@ export async function POST(req: NextRequest) {
       importedCount: createdCount,
     });
   } catch (err) {
+    if (err instanceof ImportValidationError) {
+      return NextResponse.json({ error: err.message, rows: err.rows }, { status: 400 });
+    }
     console.error("POST /api/import error:", err);
     return NextResponse.json(
       {

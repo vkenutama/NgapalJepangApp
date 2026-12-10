@@ -1,4 +1,5 @@
 "use client";
+import { parseNoteConfig, resolveNoteConfig } from "@/lib/card-config";
 
 import React, { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
@@ -32,6 +33,7 @@ import { MeaningText } from "@/components/MeaningText";
 import { ModernSelect } from "@/components/ModernSelect";
 import { StructuredFieldEditor } from "@/components/StructuredFieldEditor";
 import { matchesSearchQuery } from "@/lib/search";
+import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { useTts } from "@/components/TtsProvider";
 import { useFurigana, type FuriganaMode } from "@/components/FuriganaProvider";
 import {
@@ -64,6 +66,7 @@ interface LearnCard {
   note: {
     id: string;
     fieldsJson: string;
+    cardConfigJson?: string | null;
     tags: string;
     noteType: {
       id: string;
@@ -192,6 +195,7 @@ function LearnPageInner() {
     } catch {}
   }
   const [searchQuery, setSearchQuery] = useState("");
+  const debouncedSearchQuery = useDebouncedValue(searchQuery.trim());
   const [index, setIndex] = useState(0);
   const { furiganaMode: globalFuriganaMode } = useFurigana();
   const [furiganaOverride, setFuriganaOverride] = useState<FuriganaMode | null>(null);
@@ -225,7 +229,7 @@ function LearnPageInner() {
   }, [deckId]);
 
   const filteredAndSorted = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const q = debouncedSearchQuery.toLowerCase();
 
     const filtered = allCards.filter((c) => {
       if (filterBy === "weak") {
@@ -283,12 +287,12 @@ function LearnPageInner() {
     });
 
     return sorted;
-  }, [allCards, filterBy, searchQuery, sortBy]);
+  }, [allCards, filterBy, debouncedSearchQuery, sortBy]);
 
   // Clamp index when list changes
   useEffect(() => {
     setIndex(0);
-  }, [sortBy, filterBy, searchQuery]);
+  }, [sortBy, filterBy, debouncedSearchQuery]);
 
   const safeIndex =
     filteredAndSorted.length > 0
@@ -600,14 +604,16 @@ function LearnPageInner() {
           const rawDefs = parseFieldDefsJson(
             currentCard.note.noteType.fieldsJson
           );
-          const defs = mergeNoteFieldDefs(rawDefs, fields);
+          let defs = mergeNoteFieldDefs(rawDefs, fields);
           const template = parseDeckCardTemplate(
             currentCard.deck.cardTemplateJson ?? deckTemplateJson
           );
+          const config = resolveNoteConfig(currentCard.note.noteType, fields, template, parseNoteConfig(currentCard.note.cardConfigJson));
+          defs = config.fields.filter(f => config.fieldLayout[f.key] !== "hide");
           const roles = resolveStudyFieldRoles(
             currentCard.note.noteType,
             fields,
-            template
+            template, parseNoteConfig(currentCard.note.cardConfigJson)
           );
           const frontKey = roles.frontField;
           const backKey = roles.meaningField;
@@ -619,7 +625,7 @@ function LearnPageInner() {
           const setsuzokuVal = roles.setsuzokuField
             ? (fields[roles.setsuzokuField] ?? "")
             : "";
-          const posText = formatPartOfSpeech(fields.partOfSpeech);
+          const posText = defs.some(d => d.key === "partOfSpeech") ? formatPartOfSpeech(fields.partOfSpeech) : "";
           const extraDefs = defs.filter(
             (d) =>
               d.key !== frontKey &&
@@ -661,7 +667,7 @@ function LearnPageInner() {
                     >
                       {stateMeta.label}
                     </span>
-                    {fields.jlptLevel && (
+                    {defs.some(d => d.key === "jlptLevel") && fields.jlptLevel && (
                       <span className="px-2 py-0.5 rounded-full bg-indigo-100 dark:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 font-semibold">
                         {fields.jlptLevel}
                       </span>
@@ -704,7 +710,7 @@ function LearnPageInner() {
                   <div className="text-4xl sm:text-5xl font-bold tracking-wide text-stone-900 dark:text-stone-50">
                     <FuriganaText text={front} mode={furiganaMode} />
                   </div>
-                  {readingVal && (
+                  {defs.some(d => d.key === roles.readingField) && readingVal && (
                     <p className="text-lg sm:text-xl font-medium text-amber-600 dark:text-amber-400">
                       {readingVal}
                     </p>
@@ -727,7 +733,7 @@ function LearnPageInner() {
                     </div>
                   )}
 
-                  {setsuzokuVal && (() => {
+                  {defs.some(d => d.key === roles.setsuzokuField) && setsuzokuVal && (() => {
                     const patterns = setsuzokuVal
                       .split(/\n+/)
                       .map((l) => l.trim().replace(/^(?:[①②③④⑤⑥⑦⑧⑨⑩]|\d+[.)]|[-*•])\s*/, ""))

@@ -1,4 +1,15 @@
-import { parseFieldDefsJson, type FieldDef, type NoteFields } from "@/lib/types";
+import {
+  parseFieldDefsJson,
+  type FieldDef,
+  type NoteFields,
+} from "@/lib/types";
+import {
+  resolveNoteConfig,
+  validateFieldConfig,
+  type FieldConfig,
+  type NoteConfig,
+  type ConfigurableType,
+} from "./card-config";
 
 export type FieldPlacement = "front" | "back" | "hide";
 export type FieldLayoutMap = Record<string, FieldPlacement>;
@@ -35,7 +46,7 @@ const TEXTAREA_KEYS = new Set([
  */
 export function mergeNoteFieldDefs(
   noteTypeDefs: FieldDef[],
-  noteFields: NoteFields
+  noteFields: NoteFields,
 ): FieldDef[] {
   const seen = new Set<string>();
   const merged: FieldDef[] = [];
@@ -49,7 +60,7 @@ export function mergeNoteFieldDefs(
 
   for (const [key, rawVal] of Object.entries(noteFields)) {
     if (seen.has(key)) continue;
-    if (typeof rawVal !== "string" || !rawVal.trim()) continue;
+    if (typeof rawVal !== "string") continue;
     seen.add(key);
     merged.push({
       key,
@@ -69,7 +80,7 @@ export function mergeNoteFieldDefs(
 export function getOptimalDefaultPlacement(
   key: string,
   frontField: string,
-  backField: string
+  backField: string,
 ): FieldPlacement {
   if (key === frontField || key === "partOfSpeech" || key === "jlptLevel") {
     return "front";
@@ -104,9 +115,18 @@ export function resolveCardFieldGroups(
   frontField: string,
   backField: string,
   deckLayout?: FieldLayoutMap,
-  cardLayout?: FieldLayoutMap
+  cardLayout?: FieldLayoutMap,
+  config?: {
+    type: ConfigurableType;
+    template?: DeckCardTemplate;
+    note?: NoteConfig;
+  },
 ): ResolvedCardFieldGroups {
-  const allDefs = mergeNoteFieldDefs(noteTypeDefs, fields);
+  const resolved = config
+    ? resolveNoteConfig(config.type, fields, config.template, config.note)
+    : null;
+  const allDefs = resolved?.fields ?? mergeNoteFieldDefs(noteTypeDefs, fields);
+  if (resolved) deckLayout = { ...deckLayout, ...resolved.fieldLayout };
   const frontDefs: FieldDef[] = [];
   const backDefs: FieldDef[] = [];
 
@@ -127,23 +147,29 @@ export function resolveCardFieldGroups(
     }
   }
 
-  frontDefs.sort((a, b) => {
-    const rank = (k: string) =>
-      k === frontField ? 0 : k === "partOfSpeech" || k === "jlptLevel" ? 2 : 1;
-    return rank(a.key) - rank(b.key);
-  });
+  if (!resolved?.order)
+    frontDefs.sort((a, b) => {
+      const rank = (k: string) =>
+        k === frontField
+          ? 0
+          : k === "partOfSpeech" || k === "jlptLevel"
+            ? 2
+            : 1;
+      return rank(a.key) - rank(b.key);
+    });
 
-  backDefs.sort((a, b) => {
-    const rankA =
-      a.key === backField && a.key !== "reading"
-        ? 2
-        : (BACK_ORDER_PRIORITY[a.key] ?? 10);
-    const rankB =
-      b.key === backField && b.key !== "reading"
-        ? 2
-        : (BACK_ORDER_PRIORITY[b.key] ?? 10);
-    return rankA - rankB;
-  });
+  if (!resolved?.order)
+    backDefs.sort((a, b) => {
+      const rankA =
+        a.key === backField && a.key !== "reading"
+          ? 2
+          : (BACK_ORDER_PRIORITY[a.key] ?? 10);
+      const rankB =
+        b.key === backField && b.key !== "reading"
+          ? 2
+          : (BACK_ORDER_PRIORITY[b.key] ?? 10);
+      return rankA - rankB;
+    });
 
   return { frontDefs, backDefs, allDefs };
 }
@@ -158,7 +184,9 @@ export interface StudyFieldRoles {
 
 export type StudyFieldRoleKey = keyof StudyFieldRoles;
 
-export function parseStudyFieldRoles(raw?: string | null): Partial<StudyFieldRoles> {
+export function parseStudyFieldRoles(
+  raw?: string | null,
+): Partial<StudyFieldRoles> {
   if (!raw) return {};
   try {
     const parsed = JSON.parse(raw) as Record<string, unknown>;
@@ -181,7 +209,7 @@ export function parseStudyFieldRoles(raw?: string | null): Partial<StudyFieldRol
 export function buildDefaultStudyFieldRoles(
   fields: FieldDef[],
   frontField: string,
-  backField: string
+  backField: string,
 ): StudyFieldRoles {
   const keys = new Set(fields.map((field) => field.key));
   const find = (...candidates: string[]) =>
@@ -202,14 +230,16 @@ export function buildDefaultStudyFieldRoles(
 
 export function validateStudyFieldRoles(
   roles: Partial<StudyFieldRoles>,
-  fields: FieldDef[]
+  fields: FieldDef[],
 ): string | null {
   if (!roles || typeof roles !== "object" || Array.isArray(roles)) {
     return "Pemetaan peran field tidak valid.";
   }
   if (
     !Array.isArray(fields) ||
-    fields.some((field) => !field || typeof field.key !== "string" || !field.key.trim())
+    fields.some(
+      (field) => !field || typeof field.key !== "string" || !field.key.trim(),
+    )
   ) {
     return "Setiap field harus memiliki key yang tidak kosong.";
   }
@@ -229,7 +259,8 @@ export function validateStudyFieldRoles(
       return `Peran field tidak dikenal: ${role}.`;
     }
     if (key === "") continue;
-    if (typeof key !== "string") return `Key field untuk ${role} harus berupa teks.`;
+    if (typeof key !== "string")
+      return `Key field untuk ${role} harus berupa teks.`;
     if (!keys.has(key)) return `Key field untuk ${role} tidak ditemukan.`;
   }
   if (
@@ -251,21 +282,30 @@ export function getStudyRoleWarnings(noteType: {
   const defs = parseFieldDefsJson(noteType.fieldsJson);
   const keys = new Set(defs.map((field) => field.key));
   const warnings: string[] = [];
-  if (!keys.has(noteType.frontField)) warnings.push("Field depan lama tidak ada di definisi tipe catatan.");
-  if (!keys.has(noteType.backField)) warnings.push("Field belakang lama tidak ada di definisi tipe catatan.");
+  if (!keys.has(noteType.frontField))
+    warnings.push("Field depan lama tidak ada di definisi tipe catatan.");
+  if (!keys.has(noteType.backField))
+    warnings.push("Field belakang lama tidak ada di definisi tipe catatan.");
   if (
     ["reading", "yomi", "furigana"].includes(noteType.backField) &&
     ["meaning", "arti", "translation", "back"].some((key) => keys.has(key))
   ) {
-    warnings.push("Field belakang menunjuk ke bacaan, padahal field arti tersedia. Periksa pemetaan jawaban.");
+    warnings.push(
+      "Field belakang menunjuk ke bacaan, padahal field arti tersedia. Periksa pemetaan jawaban.",
+    );
   }
-  for (const [role, key] of Object.entries(parseStudyFieldRoles(noteType.studyRolesJson))) {
-    if (key && !keys.has(key)) warnings.push(`Peran ${role} menunjuk ke field yang sudah tidak ada.`);
+  for (const [role, key] of Object.entries(
+    parseStudyFieldRoles(noteType.studyRolesJson),
+  )) {
+    if (key && !keys.has(key))
+      warnings.push(`Peran ${role} menunjuk ke field yang sudah tidak ada.`);
   }
   return Array.from(new Set(warnings));
 }
 
-export interface DeckCardTemplate {
+export interface DeckCardTemplate extends FieldConfig {
+  version?: 2;
+  profiles?: Record<string, FieldConfig>;
   fieldLayout?: FieldLayoutMap;
   roles?: Partial<StudyFieldRoles>;
 }
@@ -296,8 +336,26 @@ export function validateDeckCardTemplate(raw: unknown): string | null {
     return "Template deck harus berupa objek.";
   }
   const template = value as Record<string, unknown>;
+  const configError = validateFieldConfig(template);
+  if (configError) return configError;
+  if (template.profiles !== undefined) {
+    if (
+      !template.profiles ||
+      typeof template.profiles !== "object" ||
+      Array.isArray(template.profiles)
+    )
+      return "Profil tipe kartu tidak valid.";
+    for (const profile of Object.values(template.profiles)) {
+      const error = validateFieldConfig(profile);
+      if (error) return error;
+    }
+  }
   if (template.roles !== undefined) {
-    if (!template.roles || typeof template.roles !== "object" || Array.isArray(template.roles)) {
+    if (
+      !template.roles ||
+      typeof template.roles !== "object" ||
+      Array.isArray(template.roles)
+    ) {
       return "Peran field template tidak valid.";
     }
     const allowed = new Set<StudyFieldRoleKey>([
@@ -308,7 +366,10 @@ export function validateDeckCardTemplate(raw: unknown): string | null {
       "setsuzokuField",
     ]);
     for (const [key, roleValue] of Object.entries(template.roles)) {
-      if (!allowed.has(key as StudyFieldRoleKey) || typeof roleValue !== "string") {
+      if (
+        !allowed.has(key as StudyFieldRoleKey) ||
+        typeof roleValue !== "string"
+      ) {
         return `Peran field template tidak valid: ${key}.`;
       }
     }
@@ -318,7 +379,11 @@ export function validateDeckCardTemplate(raw: unknown): string | null {
     }
   }
   if (template.fieldLayout !== undefined) {
-    if (!template.fieldLayout || typeof template.fieldLayout !== "object" || Array.isArray(template.fieldLayout)) {
+    if (
+      !template.fieldLayout ||
+      typeof template.fieldLayout !== "object" ||
+      Array.isArray(template.fieldLayout)
+    ) {
       return "Tata letak field template tidak valid.";
     }
     for (const [key, placement] of Object.entries(template.fieldLayout)) {
@@ -332,6 +397,7 @@ export function validateDeckCardTemplate(raw: unknown): string | null {
 
 export function resolveStudyFieldRoles(
   noteType: {
+    id?: string;
     frontField: string;
     backField: string;
     kind: string;
@@ -339,32 +405,32 @@ export function resolveStudyFieldRoles(
     studyRolesJson?: string | null;
   },
   fields: NoteFields,
-  template?: DeckCardTemplate | null
+  template?: DeckCardTemplate | null,
+  noteConfig?: NoteConfig,
 ): StudyFieldRoles {
-  const ntDefs = parseFieldDefsJson(noteType.fieldsJson);
-  const allDefs = mergeNoteFieldDefs(ntDefs, fields);
+  const resolved = resolveNoteConfig(noteType, fields, template, noteConfig);
+  const allDefs = resolved.fields;
+  const inactive = new Set(resolved.removed);
   const hasKey = (k: string) =>
-    allDefs.some((d) => d.key === k) || Boolean(fields[k]?.trim());
+    !inactive.has(k) &&
+    (allDefs.some((d) => d.key === k) || Boolean(fields[k]?.trim()));
 
   const typeRoles = parseStudyFieldRoles(noteType.studyRolesJson);
   const choose = (
     role: StudyFieldRoleKey,
-    fallbackCandidates: string[]
+    fallbackCandidates: string[],
   ): string => {
     const required = role === "frontField" || role === "meaningField";
-    const deckValue = template?.roles?.[role];
+    const deckValue = resolved.roles?.[role];
     if (
       typeof deckValue === "string" &&
-      ((required && hasKey(deckValue)) || (!required && (!deckValue || hasKey(deckValue))))
+      ((required && hasKey(deckValue)) ||
+        (!required && (!deckValue || hasKey(deckValue))))
     ) {
       return deckValue;
     }
     const typeValue = typeRoles[role];
-    if (
-      typeof typeValue === "string" &&
-      typeValue &&
-      hasKey(typeValue)
-    ) {
+    if (typeof typeValue === "string" && typeValue && hasKey(typeValue)) {
       return typeValue;
     }
     return fallbackCandidates.find((key) => key && hasKey(key)) ?? "";
@@ -390,11 +456,7 @@ export function resolveStudyFieldRoles(
     allDefs.find((def) => def.key !== frontField)?.key ?? "",
   ]);
 
-  const readingField = choose("readingField", [
-    "reading",
-    "yomi",
-    "furigana",
-  ]);
+  const readingField = choose("readingField", ["reading", "yomi", "furigana"]);
   const contextField = choose("contextField", [
     "contextSentence",
     "examples",
@@ -416,6 +478,39 @@ export function resolveStudyFieldRoles(
   };
 }
 
+export function validateEffectiveFieldConfig(
+  type: ConfigurableType,
+  fields: NoteFields,
+  template?: DeckCardTemplate,
+  config?: NoteConfig,
+): string | null {
+  const resolved = resolveNoteConfig(type, fields, template, config);
+  const roles = resolveStudyFieldRoles(
+    { ...type, kind: type.kind ?? "custom" },
+    fields,
+    template,
+    config,
+  );
+  if (
+    !roles.frontField ||
+    !roles.meaningField ||
+    roles.frontField === roles.meaningField
+  ) {
+    return "Pilih dua field berbeda untuk pertanyaan dan jawaban pada Peran field saat belajar.";
+  }
+  if (
+    resolved.fieldLayout[roles.frontField] === "hide" ||
+    resolved.fieldLayout[roles.meaningField] === "hide"
+  ) {
+    return "Field pertanyaan dan jawaban perlu ditampilkan. Pilih peran lain sebelum menyembunyikannya.";
+  }
+  const questionSide = resolved.fieldLayout[roles.frontField] ?? "front";
+  const answerSide = resolved.fieldLayout[roles.meaningField] ?? "back";
+  if (questionSide !== "front" || answerSide !== "back")
+    return "Tempatkan field pertanyaan di Depan dan jawaban di Belakang, atau sesuaikan Peran field saat belajar.";
+  return null;
+}
+
 const KANA_MEANING_SPLIT_RE =
   /^([\u3040-\u309F\u30A0-\u30FFー・\/／、〜～()（） ]+?)\s+([^\u3040-\u309F\u30A0-\u30FF][\s\S]+)$/;
 
@@ -424,7 +519,7 @@ const KANA_MEANING_SPLIT_RE =
  * into separate { reading, meaning } parts.
  */
 export function splitKanaAndMeaning(
-  raw: string
+  raw: string,
 ): { reading: string; meaning: string } | null {
   const trimmed = raw.trim();
   if (!trimmed) return null;

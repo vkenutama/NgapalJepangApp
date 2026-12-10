@@ -3,7 +3,13 @@ import { prisma } from "@/lib/prisma";
 import { ensureDefaults } from "@/lib/ensure-defaults";
 import { previewFsrsGrades } from "@/lib/fsrs";
 import { getDescendantDeckIds } from "@/lib/deck-tree";
+import {
+  parseDeckCardTemplate,
+  resolveStudyFieldRoles,
+} from "@/lib/deck-field-layout";
 import { getDeckTemplateMap } from "@/lib/deck-template-db";
+import { parseNoteConfig } from "@/lib/card-config";
+import { parseFieldsJson } from "@/lib/types";
 
 export async function GET(req: NextRequest) {
   try {
@@ -278,11 +284,61 @@ export async function GET(req: NextRequest) {
         ...(deckId && deckId !== "all" ? [deckId] : []),
       ])
     );
-    const [templateMap, allSubtreeCards, targetDeckInfo] = await Promise.all([
-      getDeckTemplateMap(neededTemplateDeckIds),
-      allSubtreeCardsPromise,
-      targetDeckPromise,
-    ]);
+    const [templateMap, allSubtreeCards, targetDeckInfo, distractorSampleCards] =
+      await Promise.all([
+        getDeckTemplateMap(neededTemplateDeckIds),
+        allSubtreeCardsPromise,
+        targetDeckPromise,
+        cards.length > 0 && cards.length < 12
+          ? prisma.card.findMany({
+              where: whereBase,
+              select: {
+                id: true,
+                direction: true,
+                deckId: true,
+                note: {
+                  select: {
+                    fieldsJson: true,
+                    cardConfigJson: true,
+                    noteType: {
+                      select: {
+                        id: true,
+                        frontField: true,
+                        backField: true,
+                        kind: true,
+                        fieldsJson: true,
+                        studyRolesJson: true,
+                      },
+                    },
+                  },
+                },
+              },
+              take: 40,
+            })
+          : Promise.resolve([]),
+      ]);
+
+    const distractorPool = {
+      meanings: new Set<string>(),
+      fronts: new Set<string>(),
+      setsuzoku: new Set<string>(),
+    };
+    for (const sc of distractorSampleCards) {
+      const f = parseFieldsJson(sc.note.fieldsJson);
+      const tmpl = parseDeckCardTemplate(templateMap.get(sc.deckId) ?? null);
+      const roles = resolveStudyFieldRoles(
+        sc.note.noteType,
+        f,
+        tmpl,
+        parseNoteConfig(sc.note.cardConfigJson)
+      );
+      const frontStr = (f[roles.frontField] ?? "").trim();
+      const meaningStr = (f[roles.meaningField] ?? "").trim();
+      const setsuStr = roles.setsuzokuField ? (f[roles.setsuzokuField] ?? "").trim() : "";
+      if (frontStr) distractorPool.fronts.add(frontStr);
+      if (meaningStr) distractorPool.meanings.add(meaningStr);
+      if (setsuStr) distractorPool.setsuzoku.add(setsuStr);
+    }
 
     const enriched = cards.map((card) => ({
       ...card,
@@ -370,6 +426,11 @@ export async function GET(req: NextRequest) {
 
     return NextResponse.json({
       cards: enriched,
+      distractorPool: {
+        meanings: Array.from(distractorPool.meanings),
+        fronts: Array.from(distractorPool.fronts),
+        setsuzoku: Array.from(distractorPool.setsuzoku),
+      },
       deckInfo,
       queueMeta,
       settings,

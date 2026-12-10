@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { ensureDefaults } from "@/lib/ensure-defaults";
 import { parseFieldDefsJson, type NoteFields } from "@/lib/types";
+import { resolveNoteConfig } from "@/lib/card-config";
+import { parseDeckCardTemplate } from "@/lib/deck-field-layout";
 import {
   applyColumnMapping,
   buildDefaultColumnMapping,
@@ -48,7 +50,12 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const fieldDefs = parseFieldDefsJson(noteType.fieldsJson);
+    const deckId = String(formData.get("deckId") ?? "");
+    const deck = deckId ? await prisma.deck.findUnique({ where: { id: deckId } }) : null;
+    if (deckId && !deck) return NextResponse.json({ error: "Deck tujuan tidak ditemukan." }, { status: 404 });
+    const fieldDefs = deck
+      ? resolveNoteConfig(noteType, {}, parseDeckCardTemplate(deck.cardTemplateJson)).fields
+      : parseFieldDefsJson(noteType.fieldsJson);
     const rawItems: {
       rawColumns: string[];
       tags: string;

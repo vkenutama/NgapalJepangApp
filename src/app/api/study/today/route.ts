@@ -1,3 +1,4 @@
+import { parseNoteConfig, resolveNoteConfig } from "@/lib/card-config";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { ensureDefaults } from "@/lib/ensure-defaults";
@@ -54,15 +55,28 @@ export async function GET(req: NextRequest) {
               due: true,
               masteryStage: true,
               masteryScore: true,
+              reps: true,
+              lapses: true,
+              stability: true,
+              difficulty: true,
+              scheduledDays: true,
+              lastReview: true,
+              suspended: true,
+              avgResponseMs: true,
+              readingHits: true,
+              recallHits: true,
+              skillStatsJson: true,
               deck: {
                 select: { id: true, name: true },
               },
               note: {
                 select: {
                   id: true,
+                  cardConfigJson: true,
                   fieldsJson: true,
                   noteType: {
                     select: {
+                      id: true,
                       frontField: true,
                       backField: true,
                       kind: true,
@@ -137,7 +151,7 @@ export async function GET(req: NextRequest) {
       const roles = resolveStudyFieldRoles(
         row.card.note.noteType,
         fields,
-        template
+        template, parseNoteConfig(row.card.note.cardConfigJson)
       );
       const front = fields[roles.frontField] ?? "";
       const back = fields[roles.meaningField] ?? "";
@@ -177,6 +191,31 @@ export async function GET(req: NextRequest) {
         front,
         back,
         reading,
+        fields,
+        fieldRoles: roles,
+        learningStats: {
+          state: row.card.state,
+          due: row.card.due,
+          reps: row.card.reps,
+          lapses: row.card.lapses,
+          stability: row.card.stability,
+          difficulty: row.card.difficulty,
+          scheduledDays: row.card.scheduledDays,
+          lastReview: row.card.lastReview,
+          suspended: row.card.suspended,
+          avgResponseMs: row.card.avgResponseMs,
+          readingHits: row.card.readingHits,
+          recallHits: row.card.recallHits,
+          skillStatsJson: row.card.skillStatsJson ?? null,
+          masteryScore: row.card.masteryScore,
+          masteryStage: row.card.masteryStage,
+        },
+        fieldDefs: resolveNoteConfig(
+          row.card.note.noteType,
+          fields,
+          template,
+          parseNoteConfig(row.card.note.cardConfigJson)
+        ).fields,
         mode: row.mode,
         rating: row.rating,
         fsrsApplied: row.fsrsApplied,

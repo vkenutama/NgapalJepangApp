@@ -19,6 +19,7 @@ import { MeaningText } from "@/components/MeaningText";
 import { ModernSelect } from "@/components/ModernSelect";
 import { useTts } from "@/components/TtsProvider";
 import { formatDueStatus } from "@/lib/card-sort";
+import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 
 interface DueCardItem {
   id: string;
@@ -75,6 +76,7 @@ function DueCardsInner() {
   );
   const [deckId, setDeckId] = useState(searchParams.get("deckId") || "");
   const [query, setQuery] = useState("");
+  const debouncedQuery = useDebouncedValue(query.trim());
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [counts, setCounts] = useState<DueCounts>({
@@ -102,7 +104,7 @@ function DueCardsInner() {
         page: String(page),
         pageSize: String(pageSize),
         ...(deckId ? { deckId } : {}),
-        ...(query.trim() ? { q: query.trim() } : {}),
+        ...(debouncedQuery ? { q: debouncedQuery } : {}),
       });
       const res = await fetch(`/api/study/due?${qs.toString()}`);
       const data = await res.json();
@@ -127,7 +129,7 @@ function DueCardsInner() {
     } finally {
       setLoading(false);
     }
-  }, [tab, page, deckId, query]);
+  }, [tab, page, deckId, debouncedQuery]);
 
   useEffect(() => {
     void fetchDueList();

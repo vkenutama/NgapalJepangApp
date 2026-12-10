@@ -1,21 +1,24 @@
 "use client";
 
-import React, { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import React, { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
   AlertTriangle,
   ArrowDownAZ,
   ArrowUpDown,
+  BarChart3,
   CheckCircle2,
   CheckSquare,
   ChevronLeft,
   ChevronRight,
   Clock,
+  Copy,
   Database,
   FolderInput,
   History,
   Layers,
+  MoreHorizontal,
   PauseCircle,
   Pencil,
   RotateCcw,
@@ -23,6 +26,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Square,
+  Star,
   Trash2,
   TrendingDown,
   Volume2,
@@ -32,24 +36,29 @@ import { useConfirm } from "@/components/ConfirmDialogProvider";
 import { DeckSelect, type DeckSelectItem } from "@/components/DeckSelect";
 import { FuriganaText } from "@/components/FuriganaText";
 import { MeaningText } from "@/components/MeaningText";
+import { NoteFieldEditor } from "@/components/NoteFieldEditor";
+import { NoteConversionDialog } from "@/components/NoteConversionDialog";
+import { CardProgressModal } from "@/components/CardProgressModal";
+import { stripFurigana } from "@/lib/furigana";
+import styles from "./BrowseWorkbench.module.css";
 import { ModernSelect } from "@/components/ModernSelect";
 import { useTts } from "@/components/TtsProvider";
+import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import {
   formatDueStatus,
   TERM_SORT_OPTIONS,
   type TermSortKey,
 } from "@/lib/card-sort";
-import {
-  formatPartOfSpeech,
-  parseFieldDefsJson,
-  parseFieldsJson,
-} from "@/lib/types";
+import { parseFieldsJson } from "@/lib/types";
 
 interface BrowseNote {
   id: string;
   fieldsJson: string;
   tags: string;
+  starred?: boolean;
   createdAt?: string;
+  updatedAt?: string;
+  cardConfigJson?: string | null;
   deck: { id: string; name: string };
   noteType: {
     id: string;
@@ -119,7 +128,7 @@ function BrowsePageInner() {
   const [sortBy, setSortBy] = useState<TermSortKey>("newest");
   const [jlptFilter, setJlptFilter] = useState<string>("all");
   const [query, setQuery] = useState("");
-  const [debouncedQuery, setDebouncedQuery] = useState("");
+  const debouncedQuery = useDebouncedValue(query.trim());
 
   useEffect(() => {
     try {
@@ -138,16 +147,52 @@ function BrowsePageInner() {
   }
 
   // Edit & Selection
-  const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
-  const [editFields, setEditFields] = useState<Record<string, string>>({});
-  const [editTags, setEditTags] = useState("");
-  const [editDeckId, setEditDeckId] = useState("");
-  const [savingEdit, setSavingEdit] = useState(false);
+  const [activeNote, setActiveNote] = useState<BrowseNote | null>(null);
+  const [editorStatus, setEditorStatus] = useState({ dirty: false, busy: false });
+  const [actionError, setActionError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [conversionNote, setConversionNote] = useState<BrowseNote | null>(null);
+  const [progressNoteId, setProgressNoteId] = useState<string | null>(null);
+  const [openActionsId, setOpenActionsId] = useState<string | null>(null);
+  const [actionsPlacement, setActionsPlacement] = useState({ above: false, maxHeight: 320 });
+  const actionsRef = useRef<HTMLDivElement>(null);
+  const [refreshingEditor, setRefreshingEditor] = useState(false);
+  const requestId = useRef(0);
+  const editorRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    if (!editorStatus.dirty) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [editorStatus.dirty]);
 
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [bulkTargetDeckId, setBulkTargetDeckId] = useState("");
   const [bulkBusy, setBulkBusy] = useState(false);
+
+  useEffect(() => {
+    if (!openActionsId) return;
+    function dismiss(event: PointerEvent) {
+      if (!actionsRef.current?.contains(event.target as Node)) setOpenActionsId(null);
+    }
+    function escape(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        actionsRef.current?.querySelector<HTMLButtonElement>("button")?.focus();
+        setOpenActionsId(null);
+      }
+    }
+    document.addEventListener("pointerdown", dismiss);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", dismiss);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [openActionsId]);
 
   // Pagination (matching Deck View)
   const [browsePage, setBrowsePage] = useState(0);
@@ -171,13 +216,6 @@ function BrowsePageInner() {
     } catch {}
   }
 
-  useEffect(() => {
-    const t = setTimeout(() => {
-      setDebouncedQuery(query.trim());
-    }, 420);
-    return () => clearTimeout(t);
-  }, [query]);
-
   const loadDecks = useCallback(async () => {
     try {
       const decksRes = await fetch("/api/decks?minimal=1");
@@ -188,21 +226,20 @@ function BrowsePageInner() {
       const deckList: DeckTreeItem[] = decksData.decks ?? [];
       setDecks(deckList);
       setDeckLoadError(null);
-      if (!bulkTargetDeckId && deckList[0]) {
-        setBulkTargetDeckId(deckList[0].id);
-      }
+      if (deckList[0]) setBulkTargetDeckId((prev) => prev || deckList[0].id);
     } catch (error) {
       setDeckLoadError(
         error instanceof Error ? error.message : "Gagal memuat daftar deck."
       );
     }
-  }, [bulkTargetDeckId]);
+  }, [setBulkTargetDeckId]);
 
   useEffect(() => {
     loadDecks();
   }, [loadDecks]);
 
   const loadCollection = useCallback(async () => {
+    const currentRequest = ++requestId.current;
     setLoading(true);
     setLoadError(null);
     try {
@@ -222,12 +259,13 @@ function BrowsePageInner() {
       if (!notesRes.ok) {
         throw new Error(notesData.error || "Gagal memuat koleksi.");
       }
+      if (currentRequest !== requestId.current) return;
       setNotes(notesData.notes ?? []);
-      setTotalNotes(
-        typeof notesData.total === "number"
-          ? notesData.total
-          : (notesData.notes?.length ?? 0)
-      );
+      const nextTotal = typeof notesData.total === "number"
+        ? notesData.total : (notesData.notes?.length ?? 0);
+      setTotalNotes(nextTotal);
+      const lastPage = Math.max(0, Math.ceil(nextTotal / browsePerPage) - 1);
+      if (browsePage > lastPage) setBrowsePage(lastPage);
       if (notesData.counts) {
         setBrowseCounts({
           dueC: notesData.counts.due ?? 0,
@@ -235,6 +273,7 @@ function BrowsePageInner() {
         });
       }
     } catch (error) {
+      if (currentRequest !== requestId.current) return;
       setNotes([]);
       setTotalNotes(0);
       setBrowseCounts({ dueC: 0, weakC: 0 });
@@ -242,7 +281,7 @@ function BrowsePageInner() {
         error instanceof Error ? error.message : "Gagal memuat koleksi."
       );
     } finally {
-      setLoading(false);
+      if (currentRequest === requestId.current) setLoading(false);
     }
   }, [
     browsePage,
@@ -253,6 +292,7 @@ function BrowsePageInner() {
     kindFilter,
     sortBy,
     stateFilter,
+    setBrowsePage,
   ]);
 
   useEffect(() => {
@@ -268,28 +308,6 @@ function BrowsePageInner() {
     return () => window.removeEventListener("ngapal:note-added", onAdded);
   }, [loadCollection, loadDecks]);
 
-  const orderedDecks = useMemo(() => {
-    const byParent = new Map<string | null, DeckTreeItem[]>();
-    for (const d of decks) {
-      const k = d.parentId ?? null;
-      const arr = byParent.get(k) ?? [];
-      arr.push(d);
-      byParent.set(k, arr);
-    }
-    const res: (DeckTreeItem & { depth: number })[] = [];
-    const seen = new Set<string>();
-    function walk(pid: string | null, depth: number) {
-      for (const d of byParent.get(pid) ?? []) {
-        if (seen.has(d.id)) continue;
-        seen.add(d.id);
-        res.push({ ...d, depth });
-        walk(d.id, depth + 1);
-      }
-    }
-    walk(null, 0);
-    return res;
-  }, [decks]);
-
   const filteredNotes = notes;
 
   useEffect(() => {
@@ -302,7 +320,11 @@ function BrowsePageInner() {
   );
   const safeBrowsePage = Math.min(browsePage, totalBrowsePages - 1);
   const browsePageStart = safeBrowsePage * browsePerPage;
-  const pagedNotes = notes;
+  const pagedNotes = activeNote
+    ? notes.some((note) => note.id === activeNote.id)
+      ? notes.map((note) => note.id === activeNote.id ? activeNote : note)
+      : [activeNote, ...notes]
+    : notes;
 
   useEffect(() => {
     setPageInput(String(safeBrowsePage + 1));
@@ -314,48 +336,53 @@ function BrowsePageInner() {
     toggleSpeak(text);
   }
 
-  function startEdit(note: BrowseNote) {
-    setEditingNoteId(note.id);
-    setEditFields(parseFieldsJson(note.fieldsJson));
-    setEditTags(note.tags);
-    setEditDeckId(note.deck.id);
+  async function canLeaveEditor() {
+    if (editorStatus.busy || refreshingEditor) return false;
+    if (!editorStatus.dirty) return true;
+    return confirmDialog({
+      title: "Perubahan belum disimpan",
+      message: "Buang perubahan pada kartu yang sedang diedit?",
+      confirmLabel: "Buang perubahan",
+      variant: "warning",
+    });
   }
 
-  async function handleSaveEdit(e: React.FormEvent, noteId: string) {
-    e.preventDefault();
-    setSavingEdit(true);
-    try {
-      const res = await fetch(`/api/notes/${noteId}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          fields: editFields,
-          tags: editTags,
-          ...(editDeckId ? { deckId: editDeckId } : {}),
-        }),
-      });
-      if (res.ok) {
-        setEditingNoteId(null);
-        await loadCollection();
+  async function openNote(note: BrowseNote) {
+    if (activeNote?.id === note.id || !(await canLeaveEditor())) return;
+    setEditorStatus({ dirty: false, busy: false });
+    setActionError("");
+    setNotice("");
+    setActiveNote(note);
+    requestAnimationFrame(() => {
+      if (window.matchMedia("(max-width: 639px)").matches) {
+        editorRef.current?.scrollIntoView({ block: "start", behavior: "instant" });
       }
-    } finally {
-      setSavingEdit(false);
-    }
+    });
   }
 
-  async function handleDeleteNote(noteId: string) {
-    if (
-      !(await confirmDialog({
-        title: "Hapus Kartu",
-        message: "Hapus kartu ini?",
-        confirmLabel: "Hapus",
-        variant: "danger",
-      }))
-    ) {
-      return;
+  async function closeEditor() {
+    if (!(await canLeaveEditor())) return;
+    setActiveNote(null);
+    setEditorStatus({ dirty: false, busy: false });
+  }
+
+  async function handleEditorSaved() {
+    if (!activeNote) return;
+    setRefreshingEditor(true);
+    setEditorStatus({ dirty: false, busy: false });
+    setNotice("Perubahan kartu tersimpan.");
+    try {
+      const res = await fetch(`/api/notes/${activeNote.id}`);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Gagal memuat ulang kartu.");
+      setActiveNote(data.note);
+    } catch (error) {
+      setActiveNote(null);
+      setActionError(error instanceof Error ? error.message : "Gagal memuat ulang kartu.");
+    } finally {
+      setRefreshingEditor(false);
+      void loadCollection();
     }
-    await fetch(`/api/notes/${noteId}`, { method: "DELETE" });
-    await loadCollection();
   }
 
   function toggleSelect(noteId: string) {
@@ -367,14 +394,16 @@ function BrowsePageInner() {
   }
 
   async function runBulkAction(
-    action: "move" | "suspend" | "unsuspend" | "reset" | "delete"
+    action: "move" | "suspend" | "unsuspend" | "reset" | "delete" | "star" | "unstar",
+    noteIds = selectedIds,
   ) {
-    if (selectedIds.length === 0) return;
+    if (noteIds.length === 0 || bulkBusy) return;
+    if (activeNote && noteIds.includes(activeNote.id) && !(await canLeaveEditor())) return;
     if (
       action === "delete" &&
       !(await confirmDialog({
         title: "Hapus Kartu Terpilih",
-        message: `Hapus ${selectedIds.length} kartu terpilih?`,
+        message: `Hapus ${noteIds.length} kartu terpilih?`,
         confirmLabel: "Hapus",
         variant: "danger",
       }))
@@ -385,7 +414,7 @@ function BrowsePageInner() {
       action === "reset" &&
       !(await confirmDialog({
         title: "Reset Progres FSRS",
-        message: `Reset progres FSRS untuk ${selectedIds.length} kartu terpilih?`,
+        message: `Reset progres FSRS untuk ${noteIds.length} kartu terpilih?`,
         confirmLabel: "Reset",
         variant: "warning",
       }))
@@ -393,23 +422,42 @@ function BrowsePageInner() {
       return;
     }
     setBulkBusy(true);
+    setActionError("");
+    setNotice("");
     try {
       const res = await fetch("/api/notes/bulk", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          noteIds: selectedIds,
+          noteIds,
           action,
           targetDeckId: action === "move" ? bulkTargetDeckId : undefined,
         }),
       });
-      if (res.ok) {
-        setSelectedIds([]);
-        setSelectionMode(false);
-        await loadCollection();
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Gagal memproses kartu terpilih.");
+      if (activeNote && noteIds.includes(activeNote.id)) {
+        setActiveNote(null);
+        setEditorStatus({ dirty: false, busy: false });
       }
+      setNotice(`${noteIds.length} kartu berhasil diproses.`);
+      setSelectedIds((prev) => prev.filter((id) => !noteIds.includes(id)));
+      if (noteIds === selectedIds) setSelectionMode(false);
+      await loadCollection();
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : "Gagal memproses kartu terpilih.");
     } finally {
       setBulkBusy(false);
+    }
+  }
+
+  async function copyTerm(front: string) {
+    setActionError("");
+    try {
+      await navigator.clipboard.writeText(stripFurigana(front));
+      setNotice("Kata / pola disalin.");
+    } catch {
+      setActionError("Gagal menyalin. Coba lagi atau salin istilah secara manual.");
     }
   }
 
@@ -419,13 +467,15 @@ function BrowsePageInner() {
         <div className="flex items-center gap-2">
           <Database className="w-5 h-5 text-[var(--accent)]" />
           <h1 className="text-xl sm:text-2xl font-bold font-editorial tracking-tight text-[var(--foreground)]">
-            Jelajahi Koleksi
+            Cari & Kelola
           </h1>
         </div>
         <span className="text-xs font-semibold px-3 py-1 rounded-full bg-[var(--surface-muted)] border border-[var(--border)] text-[var(--muted)] self-start sm:self-auto tabular-nums">
           {totalNotes.toLocaleString("id-ID")} kartu
         </span>
       </div>
+
+      <p className="text-sm text-[var(--muted)]">Cari di seluruh koleksi. Pantau progres, edit isi, dan kelola kartu langsung dari hasil pencarian.</p>
 
       {/* Compact Horizontal Filter Panel (Above Search) */}
       <div className="rounded-2xl bg-[var(--surface)] border border-[var(--border)] p-3.5 space-y-3 shadow-xs">
@@ -579,7 +629,7 @@ function BrowsePageInner() {
       </div>
 
       {/* Full-Width Search & Collection List */}
-      <div className="space-y-3 pb-8">
+      <div className={"space-y-3 " + (selectedIds.length ? "pb-[28rem] sm:pb-80" : "pb-36")}>
           {/* Search & Selection Bar */}
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative flex-1 min-w-[200px]">
@@ -600,22 +650,24 @@ function BrowsePageInner() {
                   <>
                     <button
                       type="button"
+                      disabled={bulkBusy}
                       onClick={() => {
                         const allIds = filteredNotes.map((n) => n.id);
                         const allSel = allIds.every((id) =>
                           selectedIds.includes(id)
                         );
-                        setSelectedIds(allSel ? [] : allIds);
+                        setSelectedIds((prev) => allSel ? prev.filter((id) => !allIds.includes(id)) : [...new Set([...prev, ...allIds])]);
                       }}
                       className="inline-flex items-center gap-1.5 px-3 py-2 rounded-full border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#18181B] text-xs font-medium"
                     >
                       <CheckSquare className="w-3.5 h-3.5 text-[var(--accent)]" />
                       {filteredNotes.every((n) => selectedIds.includes(n.id))
-                        ? "Batal Semua"
+                        ? "Batal Pilih Halaman"
                         : `Pilih Halaman (${filteredNotes.length})`}
                     </button>
                     <button
                       type="button"
+                      disabled={bulkBusy}
                       onClick={() => {
                         setSelectionMode(false);
                         setSelectedIds([]);
@@ -640,7 +692,7 @@ function BrowsePageInner() {
           </div>
 
           {/* Notes List */}
-          {loading ? (
+          {loading && !activeNote ? (
             <div className="space-y-2.5">
               {[1, 2, 3].map((i) => (
                 <div
@@ -649,7 +701,7 @@ function BrowsePageInner() {
                 />
               ))}
             </div>
-          ) : loadError ? (
+          ) : loadError && !activeNote ? (
             <div
               role="alert"
               className="flex flex-col items-start gap-2 rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800 dark:border-rose-900 dark:bg-rose-950/30 dark:text-rose-200"
@@ -664,275 +716,215 @@ function BrowsePageInner() {
                 Coba lagi
               </button>
             </div>
-          ) : filteredNotes.length === 0 ? (
+          ) : filteredNotes.length === 0 && !activeNote ? (
             <div className="rounded-2xl border border-dashed border-stone-300 dark:border-stone-800 p-10 text-center text-sm text-stone-500">
               Tidak ada kartu yang cocok dengan filter.
             </div>
           ) : (
-            <div className="space-y-2.5">
-              {pagedNotes.map((note, idx) => {
+            <div className={styles.results} role="region" aria-label="Hasil pencarian" aria-busy={loading}>
+              {loading && <p role="status" className={styles.meta}>Memuat hasil pencarian…</p>}
+              {loadError && <p role="alert" className={styles.error}>{loadError} <button type="button" className="underline" onClick={() => void loadCollection()}>Coba lagi</button></p>}
+              {pagedNotes.map((note) => {
                 const fields = parseFieldsJson(note.fieldsJson);
-                const defs = parseFieldDefsJson(note.noteType.fieldsJson);
-                const front = fields[note.noteType.frontField] ?? "";
-                const back = fields[note.noteType.backField] ?? "";
+                const front = fields[note.noteType.frontField] || "Tanpa istilah";
+                const back = fields[note.noteType.backField] || "—";
                 const card = note.cards[0];
                 const badge = STATE_BADGE[card?.state ?? 0] ?? STATE_BADGE[0];
-                const isEditing = editingNoteId === note.id;
-                const isSelected = selectedIds.includes(note.id);
-                const isBunpou = note.noteType.kind === "bunpou";
-
+                const due = formatDueStatus(card);
+                const isActive = activeNote?.id === note.id;
                 return (
-                  <div
-                    key={note.id}
-                    className={`rounded-2xl bg-white dark:bg-[#18181B] border p-4 space-y-3 shadow-xs transition-colors ${
-                      isSelected
-                        ? "border-[var(--accent)] ring-1 ring-[var(--accent)]/40"
-                        : "border-stone-200/90 dark:border-stone-800"
-                    }`}
-                  >
-                    {/* Card Top Meta */}
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        {selectionMode && (
-                          <button
-                            type="button"
-                            onClick={() => toggleSelect(note.id)}
-                            className="text-stone-400 hover:text-[var(--accent)]"
-                          >
-                            {isSelected ? (
-                              <CheckSquare className="w-4 h-4 text-[var(--accent)]" />
-                            ) : (
-                              <Square className="w-4 h-4" />
-                            )}
-                          </button>
-                        )}
-                        <span className="w-6 h-6 rounded-full bg-stone-100 dark:bg-stone-800 text-[11px] font-semibold text-stone-500 flex items-center justify-center tabular-nums">
-                          {idx + 1}
-                        </span>
-                        <span
-                          className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
-                            isBunpou
-                              ? "bg-rose-50 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300"
-                              : "bg-teal-50 text-teal-700 dark:bg-teal-950/60 dark:text-teal-300"
-                          }`}
-                        >
-                          {isBunpou ? "Bunpou" : note.noteType.name}
-                        </span>
-                        <Link
-                          href={`/decks/${note.deck.id}`}
-                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-stone-100 hover:bg-stone-200 dark:bg-stone-800 dark:hover:bg-stone-700 text-[11px] font-medium text-stone-600 dark:text-stone-300"
-                        >
-                          <Layers className="w-3 h-3 text-stone-400" />
-                          {note.deck.name}
-                        </Link>
-                        {fields.partOfSpeech && (
-                          <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-300">
-                            {formatPartOfSpeech(fields.partOfSpeech)}
-                          </span>
-                        )}
-                        {fields.jlptLevel && (
-                          <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300">
-                            {fields.jlptLevel}
-                          </span>
-                        )}
+                  <article key={note.id} ref={isActive ? editorRef : undefined}
+                    className={styles.card + (isActive ? " " + styles.activeCard : selectedIds.includes(note.id) ? " " + styles.selectedCard : "")}
+                    aria-label={"Kartu " + front}>
+                    <div className={styles.cardHeader}>
+                      <div className={styles.cardIdentity}>
+                        {selectionMode && <input type="checkbox" className={styles.checkbox} aria-label={"Pilih " + front}
+                          checked={selectedIds.includes(note.id)} disabled={bulkBusy} onChange={() => toggleSelect(note.id)} />}
+                        <div className={styles.metadata}>
+                          <span className={styles.typeLabel}>{note.noteType.name}</span>
+                          {fields.jlptLevel && <span className={styles.levelLabel}>{fields.jlptLevel}</span>}
+                          <Link className={styles.deckLink} title={note.deck.name} href={"/decks/" + note.deck.id}>
+                            <Layers size={12} aria-hidden="true" /><span>{note.deck.name}</span>
+                          </Link>
+                        </div>
                       </div>
-
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => speakJapanese(front)}
-                          className={`w-7 h-7 rounded-full border flex items-center justify-center transition-colors ${
-                            isSpeakingText(front)
-                              ? "border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-500"
-                              : "border-stone-200 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800 text-stone-500"
-                          }`}
-                          title={
-                            isSpeakingText(front)
-                              ? "Hentikan suara"
-                              : "Dengarkan pelafalan (JP)"
-                          }
-                        >
-                          {isSpeakingText(front) ? (
-                            <Square className="w-3 h-3 fill-current" />
-                          ) : (
-                            <Volume2 className="w-3.5 h-3.5" />
-                          )}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            isEditing ? setEditingNoteId(null) : startEdit(note)
-                          }
-                          className="w-7 h-7 rounded-full border border-stone-200 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800 flex items-center justify-center text-stone-500"
-                          title="Edit"
-                        >
-                          <Pencil className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteNote(note.id)}
-                          className="w-7 h-7 rounded-full border border-stone-200 dark:border-stone-700 hover:border-rose-300 dark:hover:border-rose-500/40 hover:bg-rose-50 dark:hover:bg-rose-950/40 flex items-center justify-center text-stone-400 hover:text-rose-600 dark:hover:text-rose-400"
-                          title="Hapus"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                        {(() => {
-                          const dueInfo = formatDueStatus(card);
-                          const pillStyle = card?.suspended
-                            ? "bg-stone-200 dark:bg-stone-800 text-stone-500"
-                            : dueInfo.isDueNow
-                              ? "bg-rose-50 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300"
-                              : badge.style;
-                          return (
-                            <span
-                              title={dueInfo.label}
-                              className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold tabular-nums ${pillStyle}`}
-                            >
-                              {card?.suspended
-                                ? "Ditangguhkan"
-                                : dueInfo.shortLabel
-                                  ? `${badge.label} · ${dueInfo.shortLabel}`
-                                  : badge.label}
-                            </span>
-                          );
-                        })()}
-                        {(card?.masteryScore ?? 0) > 0 && (
-                          <span
-                            className={`px-2 py-0.5 rounded-full text-[11px] font-semibold tabular-nums ${
-                              (card?.masteryStage ?? 0) === 3 &&
-                              (card?.masteryScore ?? 0) >= 85 &&
-                              (card?.scheduledDays ?? 0) >= 7
-                                ? "bg-amber-400/20 text-amber-700 dark:text-amber-300"
-                                : "bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300"
-                            }`}
-                          >
-                            {(card?.masteryStage ?? 0) === 3 &&
-                            (card?.masteryScore ?? 0) >= 85 &&
-                            (card?.scheduledDays ?? 0) >= 7
-                              ? "Lulus"
-                              : `${card?.masteryScore}%`}
-                          </span>
-                        )}
+                      <div className={styles.status}>
+                        <span className={styles.badge + " " + (card?.suspended ? "bg-stone-200 text-stone-700 dark:bg-stone-800 dark:text-stone-300" : badge.style)}>
+                          {card?.suspended ? "Ditangguhkan" : badge.label}
+                        </span>
+                        {due.shortLabel && <span>{due.shortLabel}</span>}
                       </div>
                     </div>
-
-                    {/* Body */}
-                    {isEditing ? (
-                      <form
-                        onSubmit={(e) => handleSaveEdit(e, note.id)}
-                        className="space-y-3.5 pt-3 border-t border-[var(--border)]"
-                      >
-                        <div className="grid sm:grid-cols-2 gap-3">
-                          {defs.map((d) => (
-                            <div
-                              key={d.key}
-                              className={
-                                d.type === "textarea" ? "sm:col-span-2" : ""
-                              }
-                            >
-                              <label className="block text-[11px] font-semibold uppercase tracking-wider text-[var(--muted)] mb-1.5">
-                                {d.label}
-                              </label>
-                              {d.type === "textarea" ? (
-                                <textarea
-                                  rows={2}
-                                  value={editFields[d.key] ?? ""}
-                                  onChange={(e) =>
-                                    setEditFields((p) => ({
-                                      ...p,
-                                      [d.key]: e.target.value,
-                                    }))
-                                  }
-                                  className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface-muted)]/55 px-3.5 py-2 text-sm text-[var(--foreground)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)] transition-colors"
-                                />
-                              ) : (
-                                <input
-                                  type="text"
-                                  value={editFields[d.key] ?? ""}
-                                  onChange={(e) =>
-                                    setEditFields((p) => ({
-                                      ...p,
-                                      [d.key]: e.target.value,
-                                    }))
-                                  }
-                                  className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface-muted)]/55 px-3.5 py-2 text-sm text-[var(--foreground)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)] transition-colors"
-                                />
-                              )}
-                            </div>
-                          ))}
-                        </div>
-                        <div className="grid sm:grid-cols-2 gap-3">
-                          <div>
-                            <label className="block text-[11px] font-semibold uppercase tracking-wider text-[var(--muted)] mb-1.5">
-                              Tag
-                            </label>
-                            <input
-                              type="text"
-                              value={editTags}
-                              onChange={(e) => setEditTags(e.target.value)}
-                              className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface-muted)]/55 px-3.5 py-2 text-sm text-[var(--foreground)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)] transition-colors"
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-[11px] font-semibold uppercase tracking-wider text-[var(--muted)] mb-1.5">
-                              Deck / Subdeck
-                            </label>
-                            <DeckSelect
-                              decks={decks}
-                              value={editDeckId}
-                              onChange={setEditDeckId}
-                            />
-                          </div>
-                        </div>
-                        <div className="flex justify-end gap-2 pt-1">
-                          <button
-                            type="button"
-                            onClick={() => setEditingNoteId(null)}
-                            className="px-3.5 py-2 rounded-xl border border-[var(--border)] text-xs font-medium text-[var(--muted)] hover:text-[var(--foreground)] hover:bg-[var(--surface-muted)] transition-colors"
-                          >
-                            Batal
-                          </button>
-                          <button
-                            type="submit"
-                            disabled={savingEdit}
-                            className="px-4 py-2 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-xs font-semibold disabled:opacity-50 transition-colors shadow-xs"
-                          >
-                            {savingEdit ? "Menyimpan..." : "Simpan"}
-                          </button>
-                        </div>
-                      </form>
-                    ) : (
-                      <div className="grid sm:grid-cols-12 gap-3 items-start pt-1">
-                        <div className="sm:col-span-4 sm:border-r sm:border-stone-200/80 sm:dark:border-stone-800 sm:pr-3">
-                          <div className="text-base font-bold">
-                            <FuriganaText text={front} />
-                          </div>
-                          {fields.reading && (
-                            <div className="text-xs text-[var(--accent)] font-medium mt-0.5">
-                              {fields.reading}
-                            </div>
-                          )}
-                        </div>
-                        <div className="sm:col-span-8 space-y-1.5">
-                          <MeaningText text={back} compact />
-                          {fields.setsuzoku && (
-                            <div className="text-xs text-rose-600 dark:text-rose-400">
-                              <span className="font-semibold">Setsuzoku: </span>
-                              {fields.setsuzoku}
-                            </div>
-                          )}
-                        </div>
+                    <div className={styles.cardContent}>
+                      <div className={styles.word}>
+                        <h2 className={styles.term}><FuriganaText text={front} /></h2>
+                        {fields.reading && <p className={styles.reading}>{fields.reading}</p>}
                       </div>
-                    )}
-                  </div>
+                      <div className={styles.cardBody}>
+                        <MeaningText text={back} compact />
+                        {fields.setsuzoku && <p className={styles.connection}><span className="font-semibold">Setsuzoku: </span>{fields.setsuzoku}</p>}
+                      </div>
+                    </div>
+                    <div className={styles.cardFooter}>
+                      <div className={styles.actions}>
+                        <button type="button" className={styles.toolButton} aria-label={"Lihat kemajuan progres " + front}
+                          onClick={() => setProgressNoteId(note.id)}>
+                          <BarChart3 size={15} /> <span>Progres</span>
+                        </button>
+                        <button type="button" className={styles.toolButton} aria-pressed={Boolean(note.starred)}
+                          title={note.starred ? "Hapus Bintang" : "Bintangi Kartu"}
+                          aria-label={(note.starred ? "Hapus bintang " : "Bintangi ") + front}
+                          disabled={editorStatus.busy || bulkBusy || refreshingEditor}
+                          onClick={() => void runBulkAction(note.starred ? "unstar" : "star", [note.id])}>
+                          <Star size={15} className={note.starred ? "text-amber-500 fill-amber-400" : ""} />
+                        </button>
+                        <button type="button" className={styles.toolButton} aria-label={"Dengarkan " + front} onClick={() => speakJapanese(front)}>
+                          {isSpeakingText(front) ? <Square size={15} /> : <Volume2 size={15} />}
+                        </button>
+                        <div className={styles.actionAnchor} ref={openActionsId === note.id ? actionsRef : undefined}>
+                          <button type="button" className={styles.toolButton} disabled={editorStatus.busy || bulkBusy || refreshingEditor}
+                            aria-label={"Kelola " + front} aria-expanded={openActionsId === note.id} aria-controls={"actions-" + note.id}
+                            onClick={(event) => {
+                              const rect = event.currentTarget.getBoundingClientRect();
+                              const bottomSpace = window.innerHeight - rect.bottom - (window.innerWidth < 768 ? 230 : 110);
+                              const above = bottomSpace < 280 && rect.top > bottomSpace;
+                              setActionsPlacement({ above, maxHeight: Math.max(100, (above ? rect.top : bottomSpace) - 16) });
+                              setOpenActionsId((prev) => prev === note.id ? null : note.id);
+                            }}>
+                            <MoreHorizontal size={15} /> <span>Kelola</span>
+                          </button>
+                          {openActionsId === note.id && <div id={"actions-" + note.id} className={styles.actionPanel}
+                            style={{ top: actionsPlacement.above ? "auto" : undefined, bottom: actionsPlacement.above ? "calc(100% + 6px)" : undefined, maxHeight: actionsPlacement.maxHeight }}
+                            onClick={() => { actionsRef.current?.querySelector<HTMLButtonElement>("button")?.focus(); setOpenActionsId(null); }}>
+                            <button type="button" onClick={() => void copyTerm(front)}><Copy size={15} />Salin Kata / Pola</button>
+                            <button type="button" onClick={() => { setSelectionMode(true); setSelectedIds([note.id]); setBulkTargetDeckId(""); }}><FolderInput size={15} />Pindah ke Deck</button>
+                            <button type="button" onClick={() => void runBulkAction(note.cards.every((c) => c.suspended) ? "unsuspend" : "suspend", [note.id])}>
+                              <PauseCircle size={15} />{note.cards.length > 0 && note.cards.every((c) => c.suspended) ? "Aktifkan Kembali" : "Jeda (Suspend)"}
+                            </button>
+                            <button type="button" onClick={() => void runBulkAction("reset", [note.id])}><RotateCcw size={15} />Reset Progres FSRS</button>
+                            <button type="button" onClick={() => { setSelectionMode(true); setSelectedIds((prev) => [...new Set([...prev, note.id])]); }}><CheckSquare size={15} />Pilih untuk Aksi Massal</button>
+                            <button type="button" className={styles.dangerAction} onClick={() => void runBulkAction("delete", [note.id])}><Trash2 size={15} />Hapus Kartu</button>
+                          </div>}
+                        </div>
+                        <button type="button" className={styles.toolButton} aria-expanded={isActive}
+                          aria-controls={"editor-" + note.id} aria-label={(isActive ? "Tutup editor " : "Edit ") + front}
+                          disabled={editorStatus.busy || bulkBusy || refreshingEditor}
+                          onClick={() => isActive ? void closeEditor() : void openNote(note)}>
+                          {isActive ? <X size={16} /> : <Pencil size={15} />}
+                          <span>{isActive ? "Tutup" : "Edit"}</span>
+                        </button>
+                      </div>
+                    </div>
+                    {isActive ? (
+                      <div id={"editor-" + note.id} className={styles.inlineEditor} role="region" aria-label={"Editor " + front} aria-busy={refreshingEditor}>
+                        {!notes.some((item) => item.id === note.id) && !loading && <p className={styles.meta}>Kartu yang sedang diedit tetap ditampilkan meskipun berada di luar hasil halaman ini.</p>}
+                        <fieldset disabled={bulkBusy || refreshingEditor || editorStatus.busy} className="min-w-0">
+                          <NoteFieldEditor key={note.id + ":" + note.updatedAt} note={note}
+                            onStatusChange={setEditorStatus} onCancel={() => void closeEditor()}
+                            onSaved={() => void handleEditorSaved()} onConvert={() => setConversionNote(note)} />
+                        </fieldset>
+                      </div>
+                    ) : null}
+                  </article>
                 );
               })}
             </div>
           )}
 
-          {/* Pagination stays in document flow so it never covers results. */}
-          {filteredNotes.length > 0 && selectedIds.length === 0 && (
-            <div className="mx-auto mt-4 mb-6 flex w-full max-w-3xl flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3 text-xs tabular-nums shadow-xs">
+          {actionError && <p role="alert" className={styles.error}>{actionError}</p>}
+          {notice && <p role="status" className={styles.notice}>{notice}</p>}
+
+      </div>
+
+      {conversionNote && <NoteConversionDialog noteIds={[conversionNote.id]} deckId={conversionNote.deck.id}
+        onClose={() => setConversionNote(null)}
+        onSaved={() => { setConversionNote(null); void handleEditorSaved(); }} />}
+
+      <CardProgressModal noteId={progressNoteId} onClose={() => setProgressNoteId(null)} />
+
+      <div className={styles.pageDock}>
+      {/* Floating Bulk Action Bar */}
+      {selectedIds.length > 0 && (
+        <div className="w-full rounded-2xl bg-white dark:bg-[#18181B] border border-stone-200 dark:border-stone-700 shadow-lg p-3.5 space-y-3">
+          {actionError && <p role="alert" className={styles.error}>{actionError}</p>}
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold">
+              {bulkBusy ? "Memproses…" : selectedIds.length + " kartu dipilih (termasuk halaman lain)"}
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedIds([]);
+                setSelectionMode(false);
+              }}
+              aria-label="Batal pilih kartu"
+              disabled={bulkBusy}
+              className="p-1 rounded-lg text-stone-400 hover:text-stone-600 dark:hover:text-stone-200"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+            <fieldset disabled={bulkBusy} className="flex-1 min-w-0">
+              <DeckSelect
+                decks={decks}
+                value={bulkTargetDeckId}
+                onChange={setBulkTargetDeckId}
+                direction="up"
+              />
+            </fieldset>
+            <button
+              type="button"
+              disabled={bulkBusy || !bulkTargetDeckId}
+              onClick={() => runBulkAction("move")}
+              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-xs font-semibold disabled:opacity-50 transition-colors shrink-0"
+            >
+              <FolderInput className="w-3.5 h-3.5" />
+              Pindahkan
+            </button>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-stone-100 dark:border-stone-800">
+            <button
+              type="button"
+              disabled={bulkBusy}
+              onClick={() => runBulkAction("reset")}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-stone-100 hover:bg-stone-200 dark:bg-stone-800 dark:hover:bg-stone-700 text-xs font-medium"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              Reset FSRS
+            </button>
+            <button
+              type="button"
+              disabled={bulkBusy}
+              onClick={() => runBulkAction("suspend")}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-stone-100 hover:bg-stone-200 dark:bg-stone-800 dark:hover:bg-stone-700 text-xs font-medium"
+            >
+              <PauseCircle className="w-3.5 h-3.5" />
+              Suspend
+            </button>
+            <button
+              type="button"
+              disabled={bulkBusy}
+              onClick={() => runBulkAction("unsuspend")}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-stone-100 hover:bg-stone-200 dark:bg-stone-800 dark:hover:bg-stone-700 text-xs font-medium"
+            >
+              Aktifkan
+            </button>
+            <button
+              type="button"
+              disabled={bulkBusy}
+              onClick={() => runBulkAction("delete")}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 dark:bg-rose-950/50 dark:hover:bg-rose-900/60 dark:text-rose-300 text-xs font-medium ml-auto"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              Hapus
+            </button>
+          </div>
+        </div>
+      )}
+          {/* Fixed pagination remains available while scrolling. */}
+          {filteredNotes.length > 0 && (
+            <div className={styles.pagination} role="navigation" aria-label="Navigasi halaman koleksi">
               <div className="flex items-center gap-2">
                 {totalBrowsePages > 1 && (
                   <>
@@ -1051,83 +1043,6 @@ function BrowsePageInner() {
             </div>
           )}
       </div>
-
-      {/* Floating Bulk Action Bar */}
-      {selectedIds.length > 0 && (
-        <div className="fixed bottom-24 md:bottom-6 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-2rem)] max-w-2xl rounded-2xl bg-white dark:bg-[#18181B] border border-stone-200 dark:border-stone-700 shadow-2xl p-3.5 space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold">
-              {selectedIds.length} kartu dipilih
-            </span>
-            <button
-              type="button"
-              onClick={() => {
-                setSelectedIds([]);
-                setSelectionMode(false);
-              }}
-              className="p-1 rounded-lg text-stone-400 hover:text-stone-600 dark:hover:text-stone-200"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-            <div className="flex-1 min-w-0">
-              <DeckSelect
-                decks={decks}
-                value={bulkTargetDeckId}
-                onChange={setBulkTargetDeckId}
-                direction="up"
-              />
-            </div>
-            <button
-              type="button"
-              disabled={bulkBusy || !bulkTargetDeckId}
-              onClick={() => runBulkAction("move")}
-              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-xs font-semibold disabled:opacity-50 transition-colors shrink-0"
-            >
-              <FolderInput className="w-3.5 h-3.5" />
-              Pindahkan
-            </button>
-          </div>
-          <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-stone-100 dark:border-stone-800">
-            <button
-              type="button"
-              disabled={bulkBusy}
-              onClick={() => runBulkAction("reset")}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-stone-100 hover:bg-stone-200 dark:bg-stone-800 dark:hover:bg-stone-700 text-xs font-medium"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              Reset FSRS
-            </button>
-            <button
-              type="button"
-              disabled={bulkBusy}
-              onClick={() => runBulkAction("suspend")}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-stone-100 hover:bg-stone-200 dark:bg-stone-800 dark:hover:bg-stone-700 text-xs font-medium"
-            >
-              <PauseCircle className="w-3.5 h-3.5" />
-              Suspend
-            </button>
-            <button
-              type="button"
-              disabled={bulkBusy}
-              onClick={() => runBulkAction("unsuspend")}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-stone-100 hover:bg-stone-200 dark:bg-stone-800 dark:hover:bg-stone-700 text-xs font-medium"
-            >
-              Aktifkan
-            </button>
-            <button
-              type="button"
-              disabled={bulkBusy}
-              onClick={() => runBulkAction("delete")}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 dark:bg-rose-950/50 dark:hover:bg-rose-900/60 dark:text-rose-300 text-xs font-medium ml-auto"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              Hapus
-            </button>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

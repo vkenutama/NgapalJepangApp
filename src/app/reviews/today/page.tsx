@@ -20,9 +20,13 @@ import { FuriganaText } from "@/components/FuriganaText";
 import { MeaningText } from "@/components/MeaningText";
 import { ModernSelect } from "@/components/ModernSelect";
 import { ReviewCalendarPopover } from "@/components/ReviewCalendarPopover";
+import { AnimatedNumber } from "@/components/AnimatedNumber";
 import { useTts } from "@/components/TtsProvider";
+import { matchesSearchQuery } from "@/lib/search";
+import { useDebouncedValue } from "@/hooks/useDebouncedValue";
+import { ReviewCardDetailModal, type ReviewCardDetail } from "@/components/ReviewCardDetailModal";
 
-interface TodayLogItem {
+interface TodayLogItem extends ReviewCardDetail {
   id: string;
   cardId: string;
   noteId: string;
@@ -109,17 +113,18 @@ function TodayReviewsInner() {
     : todayKey;
 
   const [logs, setLogs] = useState<TodayLogItem[]>([]);
+  const [selectedCard, setSelectedCard] = useState<TodayLogItem | null>(null);
   const [summary, setSummary] = useState<TodaySummary | null>(null);
   const isToday = selectedDate === todayKey;
   const [scopedDeck, setScopedDeck] = useState<{ id: string; name: string } | null>(null);
   const [currentStreak, setCurrentStreak] = useState(0);
   const [prevActiveDate, setPrevActiveDate] = useState<string | null>(null);
   const [nextActiveDate, setNextActiveDate] = useState<string | null>(null);
-  const [missedCardIds, setMissedCardIds] = useState<string[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [retryCount, setRetryCount] = useState(0);
   const [completedRequestKey, setCompletedRequestKey] = useState("");
   const [query, setQuery] = useState("");
+  const debouncedQuery = useDebouncedValue(query.trim());
   const [deckFilter, setDeckFilter] = useState("");
   const [ratingFilter, setRatingFilter] = useState<number | "all">("all");
   const { toggleSpeak, isSpeakingText } = useTts();
@@ -154,16 +159,12 @@ function TodayReviewsInner() {
         setCurrentStreak(Number(data.currentStreak ?? 0));
         setPrevActiveDate(data.prevActiveDate ?? null);
         setNextActiveDate(data.nextActiveDate ?? null);
-        setMissedCardIds(
-          Array.isArray(data.missedCardIds) ? data.missedCardIds : []
-        );
         setCompletedRequestKey(currentRequestKey);
       })
       .catch((error: unknown) => {
         if (error instanceof DOMException && error.name === "AbortError") return;
         setLogs([]);
         setSummary(null);
-        setMissedCardIds([]);
         setLoadError(
           error instanceof Error ? error.message : "Gagal memuat log review."
         );
@@ -173,20 +174,58 @@ function TodayReviewsInner() {
     return () => controller.abort();
   }, [deckIdParam, selectedDate, retryCount]);
 
+  const deckScopedLogs = useMemo(
+    () => deckFilter ? logs.filter((item) => item.deckId === deckFilter) : logs,
+    [logs, deckFilter]
+  );
   const filteredLogs = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return logs.filter((item) => {
-      if (deckFilter && item.deckId !== deckFilter) return false;
+    const q = debouncedQuery.toLowerCase();
+    return deckScopedLogs.filter((item) => {
       if (ratingFilter !== "all" && item.rating !== ratingFilter) return false;
       if (!q) return true;
-      return (
-        item.front.toLowerCase().includes(q) ||
-        item.back.toLowerCase().includes(q) ||
-        item.reading.toLowerCase().includes(q) ||
-        item.deckName.toLowerCase().includes(q)
-      );
+      return matchesSearchQuery(q, item.front, item.back, item.reading, item.deckName);
     });
-  }, [logs, deckFilter, ratingFilter, query]);
+  }, [deckScopedLogs, ratingFilter, debouncedQuery]);
+  const displaySummary = useMemo(() => {
+    if (!summary || !deckFilter) return summary;
+
+    const againCount = deckScopedLogs.filter((item) => item.rating === 1).length;
+    const hardCount = deckScopedLogs.filter((item) => item.rating === 2).length;
+    const goodCount = deckScopedLogs.filter((item) => item.rating === 3).length;
+    const easyCount = deckScopedLogs.filter((item) => item.rating === 4).length;
+    const timedLogs = deckScopedLogs.filter((item) => item.responseTimeMs > 0);
+    const total = deckScopedLogs.length;
+
+    return {
+      ...summary,
+      total,
+      fsrsCount: deckScopedLogs.filter((item) => item.fsrsApplied).length,
+      againCount,
+      hardCount,
+      goodCount,
+      easyCount,
+      accuracyPct:
+        total > 0 ? Math.round(((goodCount + easyCount) / total) * 100) : 0,
+      avgResponseMs:
+        timedLogs.length > 0
+          ? Math.round(
+              timedLogs.reduce((totalMs, item) => totalMs + item.responseTimeMs, 0) /
+                timedLogs.length
+            )
+          : 0,
+    };
+  }, [summary, deckFilter, deckScopedLogs]);
+  const displayMissedCardIds = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          deckScopedLogs
+            .filter((item) => item.rating === 1 || item.rating === 2)
+            .map((item) => item.cardId)
+        )
+      ),
+    [deckScopedLogs]
+  );
 
   const selectedDateLabel = useMemo(() => {
     const [y, m, d] = selectedDate.split("-").map(Number);
@@ -200,20 +239,30 @@ function TodayReviewsInner() {
   }, [selectedDate]);
 
   const drillTargetDeckId = deckFilter || deckIdParam || "all";
+  const fallbackBackHref = deckIdParam ? `/decks/${deckIdParam}` : "/";
+
+  function handleBack() {
+    if (window.history.length > 1) {
+      router.back();
+      return;
+    }
+    router.push(fallbackBackHref);
+  }
 
   return (
     <div className="max-w-5xl mx-auto space-y-5">
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
-          <Link
-            href={deckIdParam ? `/decks/${deckIdParam}` : "/"}
+          <button
+            type="button"
+            onClick={handleBack}
             className="w-9 h-9 rounded-full bg-white dark:bg-[#18181B] border border-stone-200 dark:border-stone-800 flex items-center justify-center text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-zinc-800 transition-colors"
-            title={deckIdParam ? "Kembali ke Deck" : "Kembali ke Dashboard"}
-            aria-label={deckIdParam ? "Kembali ke Deck" : "Kembali ke Dashboard"}
+            title="Kembali ke halaman sebelumnya"
+            aria-label="Kembali ke halaman sebelumnya"
           >
             <ArrowLeft className="w-4 h-4" />
-          </Link>
+          </button>
           <div>
             <h1 className="font-editorial text-xl sm:text-2xl font-bold tracking-tight flex flex-wrap items-center gap-2">
               <CheckCircle2 className="w-5 h-5 text-emerald-500" />
@@ -237,10 +286,11 @@ function TodayReviewsInner() {
           <Link
             href="/stats"
             title="Lihat Kalender Streak & Statistik"
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/40 dark:hover:bg-amber-950/70 border border-amber-200 dark:border-amber-900 text-xs font-semibold text-amber-800 dark:text-amber-300 transition-colors tabular-nums"
+            aria-label={`Streak saat ini ${currentStreak} hari`}
+            className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-amber-200 px-2.5 py-1.5 text-xs font-semibold tabular-nums text-amber-800 transition-colors hover:bg-amber-100 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-300 dark:hover:bg-amber-950/70"
           >
             <Flame className="w-3.5 h-3.5 text-orange-500" />
-            <span>{currentStreak} hari streak</span>
+            <span><AnimatedNumber value={currentStreak} /></span>
           </Link>
 
           <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-white dark:bg-[#18181B] border border-stone-200 dark:border-stone-800">
@@ -301,24 +351,24 @@ function TodayReviewsInner() {
       </div>
 
       {/* Focused drill for missed cards */}
-      {!loading && missedCardIds.length > 0 && (
-        <div className="rounded-2xl bg-rose-50/80 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/70 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-          <div className="text-xs text-rose-800 dark:text-rose-200">
+      {!loading && displayMissedCardIds.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-indigo-200 bg-indigo-50 px-4 py-3 dark:border-indigo-800 dark:bg-indigo-950">
+          <div className="text-xs text-indigo-950 dark:text-indigo-100">
             <span className="font-bold">
-              {missedCardIds.length} kartu perlu diperkuat
+              {displayMissedCardIds.length} kartu perlu diperkuat
             </span>{" "}
-            <span className="opacity-90">
+            <span className="text-indigo-900 dark:text-indigo-200">
               (mendapat nilai Ulangi atau Sulit pada tanggal ini).
             </span>
           </div>
           <Link
             href={`/study/${drillTargetDeckId}?mode=free&cardIds=${encodeURIComponent(
-              missedCardIds.join(",")
+              displayMissedCardIds.join(",")
             )}`}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 dark:bg-rose-500 dark:hover:bg-rose-600 text-white text-xs font-semibold transition-colors shadow-xs"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--accent)] px-3.5 py-1.5 text-xs font-semibold text-[var(--accent-fg)] shadow-xs transition-colors hover:bg-[var(--accent-hover)]"
           >
             <RotateCcw className="w-3.5 h-3.5" />
-            Latih ulang ({missedCardIds.length})
+            Latih ulang ({displayMissedCardIds.length})
           </Link>
         </div>
       )}
@@ -330,10 +380,10 @@ function TodayReviewsInner() {
             Total Review
           </div>
           <div className="text-2xl font-bold tabular-nums font-editorial">
-            {loading ? "…" : summary?.total ?? 0}
+            {loading ? "…" : <AnimatedNumber value={displaySummary?.total ?? 0} />}
           </div>
           <div className="text-[11px] text-stone-400 tabular-nums">
-            {loading ? "Memuat ringkasan…" : `${summary?.fsrsCount ?? 0} terjadwal`}
+            {loading ? "Memuat ringkasan…" : <><AnimatedNumber value={displaySummary?.fsrsCount ?? 0} /> terjadwal</>}
           </div>
         </div>
 
@@ -342,10 +392,10 @@ function TodayReviewsInner() {
             Jawaban benar
           </div>
           <div className="text-2xl font-bold tabular-nums font-editorial text-emerald-600 dark:text-emerald-400">
-            {loading ? "…" : `${summary?.accuracyPct ?? 0}%`}
+            {loading ? "…" : <AnimatedNumber value={displaySummary?.accuracyPct ?? 0} suffix="%" />}
           </div>
           <div className="text-[11px] text-stone-400 tabular-nums">
-            {loading ? "Memuat ringkasan…" : `${(summary?.goodCount ?? 0) + (summary?.easyCount ?? 0)} tepat`}
+            {loading ? "Memuat ringkasan…" : <><AnimatedNumber value={(displaySummary?.goodCount ?? 0) + (displaySummary?.easyCount ?? 0)} /> tepat</>}
           </div>
         </div>
 
@@ -354,12 +404,9 @@ function TodayReviewsInner() {
             Rata-rata Respons
           </div>
           <div className="text-2xl font-bold tabular-nums font-editorial">
-            {loading ? "…" : summary && summary.avgResponseMs > 0
-              ? `${(summary.avgResponseMs / 1000).toFixed(1)} dtk`
+            {loading ? "…" : displaySummary && displaySummary.avgResponseMs > 0
+              ? <AnimatedNumber value={displaySummary.avgResponseMs / 1000} decimals={1} suffix=" dtk" />
               : "—"}
-          </div>
-          <div className="text-[11px] text-stone-400">
-            Dari log dengan timer
           </div>
         </div>
 
@@ -369,23 +416,23 @@ function TodayReviewsInner() {
           </div>
           <div className="grid grid-cols-2 gap-x-4 gap-y-2.5 text-[11px] tabular-nums">
             {([
-              { label: "Ulangi", count: summary?.againCount ?? 0 },
-              { label: "Sulit", count: summary?.hardCount ?? 0 },
-              { label: "Baik", count: summary?.goodCount ?? 0 },
-              { label: "Mudah", count: summary?.easyCount ?? 0 },
+              { label: "Ulangi", count: displaySummary?.againCount ?? 0 },
+              { label: "Sulit", count: displaySummary?.hardCount ?? 0 },
+              { label: "Baik", count: displaySummary?.goodCount ?? 0 },
+              { label: "Mudah", count: displaySummary?.easyCount ?? 0 },
             ] as const).map((rating) => (
               <div key={rating.label} className="min-w-0 space-y-1">
                 <div className="flex items-center justify-between gap-2 text-stone-500 dark:text-stone-400">
                   <span>{rating.label}</span>
                   <span className="font-semibold text-stone-800 dark:text-stone-200">
-                    {loading ? "—" : rating.count}
+                    {loading ? "—" : <AnimatedNumber value={rating.count} />}
                   </span>
                 </div>
                 <div className="h-1 overflow-hidden rounded-full bg-stone-100 dark:bg-stone-800">
                   <div
                     className="h-full rounded-full bg-[var(--accent)] transition-[width]"
                     style={{
-                      width: `${!loading && summary?.total ? (rating.count / summary.total) * 100 : 0}%`,
+                      width: `${!loading && displaySummary?.total ? (rating.count / displaySummary.total) * 100 : 0}%`,
                     }}
                     aria-hidden="true"
                   />
@@ -401,11 +448,11 @@ function TodayReviewsInner() {
         <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-stone-200/70 dark:bg-stone-800/70">
           {(
             [
-              { id: "all", label: `Semua (${loading ? "—" : summary?.total ?? 0})` },
-              { id: 1, label: `Ulangi (${loading ? "—" : summary?.againCount ?? 0})` },
-              { id: 2, label: `Sulit (${loading ? "—" : summary?.hardCount ?? 0})` },
-              { id: 3, label: `Baik (${loading ? "—" : summary?.goodCount ?? 0})` },
-              { id: 4, label: `Mudah (${loading ? "—" : summary?.easyCount ?? 0})` },
+              { id: "all", label: `Semua (${loading ? "—" : displaySummary?.total ?? 0})` },
+              { id: 1, label: `Ulangi (${loading ? "—" : displaySummary?.againCount ?? 0})` },
+              { id: 2, label: `Sulit (${loading ? "—" : displaySummary?.hardCount ?? 0})` },
+              { id: 3, label: `Baik (${loading ? "—" : displaySummary?.goodCount ?? 0})` },
+              { id: 4, label: `Mudah (${loading ? "—" : displaySummary?.easyCount ?? 0})` },
             ] as const
           ).map((tab) => (
             <button
@@ -503,7 +550,19 @@ function TodayReviewsInner() {
             return (
               <div
                 key={item.id}
-                className="rounded-2xl bg-white dark:bg-[#18181B] border border-stone-200/80 dark:border-stone-800 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                role="button"
+                tabIndex={0}
+                aria-label={`Lihat detail flashcard ${item.front}`}
+                aria-haspopup="dialog"
+                onClick={() => setSelectedCard(item)}
+                onKeyDown={(event) => {
+                  if (event.target !== event.currentTarget) return;
+                  if (event.key === "Enter" || event.key === " ") {
+                    event.preventDefault();
+                    setSelectedCard(item);
+                  }
+                }}
+                className="rounded-2xl bg-white dark:bg-[#18181B] border border-stone-200/80 dark:border-stone-800 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 cursor-pointer transition-colors hover:border-[var(--accent)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
               >
                 <div className="min-w-0 flex-1 space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
@@ -517,7 +576,10 @@ function TodayReviewsInner() {
                     )}
                     <button
                       type="button"
-                      onClick={() => toggleSpeak(item.front)}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        toggleSpeak(item.front);
+                      }}
                       title="Dengarkan pelafalan"
                       aria-label="Dengarkan pelafalan"
                       className={`w-6 h-6 rounded-full border flex items-center justify-center transition-colors ${
@@ -537,6 +599,7 @@ function TodayReviewsInner() {
                 <div className="flex flex-wrap items-center gap-2 shrink-0 text-xs">
                   <Link
                     href={`/decks/${item.deckId}`}
+                    onClick={(event) => event.stopPropagation()}
                     className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-300 hover:bg-stone-200 dark:hover:bg-zinc-700 transition-colors"
                   >
                     <Layers className="w-3 h-3" />
@@ -567,6 +630,9 @@ function TodayReviewsInner() {
             );
           })}
         </div>
+      )}
+      {selectedCard && (
+        <ReviewCardDetailModal card={selectedCard} onClose={() => setSelectedCard(null)} />
       )}
     </div>
   );

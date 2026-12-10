@@ -1,0 +1,37 @@
+import type { PrismaClient } from "@prisma/client";
+
+async function ensureColumn(
+  db: PrismaClient,
+  table: string,
+  column: string,
+  sqlType: string,
+) {
+  const columns = await db.$queryRawUnsafe<{ name: string }[]>(
+    `PRAGMA table_info("${table}")`,
+  );
+  if (!columns.length) return; // A new database is created by prisma db push.
+  if (!columns.some((c) => c.name === column)) {
+    try {
+      await db.$executeRawUnsafe(
+        `ALTER TABLE "${table}" ADD COLUMN "${column}" ${sqlType}`,
+      );
+    } catch (error) {
+      // Another server process may have performed the same additive migration.
+      const current = await db.$queryRawUnsafe<{ name: string }[]>(
+        `PRAGMA table_info("${table}")`,
+      );
+      if (!current.some((c) => c.name === column)) throw error;
+    }
+  }
+}
+
+/** Additive, idempotent upgrade shared by local SQLite and the libSQL adapter.
+ * Existing Electron databases use this same server module on startup.
+ */
+export async function upgradeCardConfigSchema(db: PrismaClient) {
+  await ensureColumn(db, "Note", "cardConfigJson", "TEXT");
+  await ensureColumn(db, "Card", "skillStatsJson", "TEXT");
+  await ensureColumn(db, "ReviewLog", "skillKey", "TEXT");
+  await ensureColumn(db, "ReviewLog", "accuracyScore", "REAL");
+  await ensureColumn(db, "ReviewLog", "scheduledDaysBefore", "REAL");
+}

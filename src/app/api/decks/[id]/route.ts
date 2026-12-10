@@ -36,6 +36,16 @@ function buildDeckStateCardFilter(
   }
 }
 
+function buildDeckNoteFilter(subtreeIds: string[], stateFilter: string, qVariants: string[], now: Date): Prisma.NoteWhereInput {
+  const stateCardWhere = buildDeckStateCardFilter(stateFilter, now);
+  return {
+    deckId: { in: subtreeIds },
+    ...(stateFilter === "starred" ? { starred: true } : {}),
+    ...(stateCardWhere ? { cards: { some: stateCardWhere } } : {}),
+    ...(qVariants.length ? { OR: qVariants.map(variant => ({ searchText: { contains: variant } })) } : {}),
+  };
+}
+
 export async function GET(
   req: NextRequest,
   context: { params: Promise<{ id: string }> }
@@ -57,13 +67,27 @@ export async function GET(
     const includeMeta = searchParams.get("includeMeta") !== "0";
     const now = new Date();
 
+    if (searchParams.get("selection") === "all") {
+      const exists = await prisma.deck.findUnique({ where: { id }, select: { id: true } });
+      if (!exists) return NextResponse.json({ error: "Deck tidak ditemukan." }, { status: 404 });
+      const subtreeIds = await getDescendantDeckIds(id);
+      const notes = await prisma.note.findMany({
+        where: buildDeckNoteFilter(subtreeIds, stateFilter, qVariants, now),
+        select: { id: true },
+        orderBy: { id: "asc" },
+      });
+      return NextResponse.json({ noteIds: notes.map(note => note.id), total: notes.length });
+    }
+
     const noteSelect = {
       id: true,
       fieldsJson: true,
+      cardConfigJson: true,
+      updatedAt: true,
       tags: true,
       starred: true,
       createdAt: true,
-      deck: { select: { id: true, name: true } },
+      deck: { select: { id: true, name: true, cardTemplateJson: true } },
       noteType: {
         select: {
           id: true,
@@ -92,19 +116,7 @@ export async function GET(
 
     if (hasPageParam && !includeMeta) {
       const subtreeIds = await getDescendantDeckIds(id);
-      const stateCardWhere = buildDeckStateCardFilter(stateFilter, now);
-      const fullWhere: Prisma.NoteWhereInput = {
-        deckId: { in: subtreeIds },
-        ...(stateFilter === "starred" ? { starred: true } : {}),
-        ...(stateCardWhere ? { cards: { some: stateCardWhere } } : {}),
-        ...(qVariants.length > 0
-          ? {
-              OR: qVariants.map((variant) => ({
-                searchText: { contains: variant },
-              })),
-            }
-          : {}),
-      };
+      const fullWhere = buildDeckNoteFilter(subtreeIds, stateFilter, qVariants, now);
 
       const totalFilteredNotes = await prisma.note.count({ where: fullWhere });
       let pagedNotes: Prisma.NoteGetPayload<{ select: typeof noteSelect }>[] =
@@ -223,19 +235,7 @@ export async function GET(
       });
       totalFilteredNotes = notes.length;
     } else {
-      const stateCardWhere = buildDeckStateCardFilter(stateFilter, now);
-      const fullWhere: Prisma.NoteWhereInput = {
-        deckId: { in: subtreeIds },
-        ...(stateFilter === "starred" ? { starred: true } : {}),
-        ...(stateCardWhere ? { cards: { some: stateCardWhere } } : {}),
-        ...(qVariants.length > 0
-          ? {
-              OR: qVariants.map((variant) => ({
-                searchText: { contains: variant },
-              })),
-            }
-          : {}),
-      };
+      const fullWhere = buildDeckNoteFilter(subtreeIds, stateFilter, qVariants, now);
 
       totalFilteredNotes = await prisma.note.count({ where: fullWhere });
       if (sortBy === "newest" || sortBy === "oldest") {

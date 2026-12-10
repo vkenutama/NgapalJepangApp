@@ -1,6 +1,7 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { PrismaClient } from "@prisma/client";
+import { upgradeCardConfigSchema } from "../src/lib/schema-upgrades.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
@@ -846,6 +847,7 @@ server.registerTool(
 );
 
 async function main() {
+  await upgradeCardConfigSchema(prisma);
   const transport = new StdioServerTransport();
   await server.connect(transport);
 }

@@ -89,6 +89,17 @@ export function ReviewCalendarPopover({
     month: "long",
     year: "numeric",
   });
+  const [selectedYear, selectedMonth, selectedDay] = selectedDate.split("-").map(Number);
+  const selectedDateButtonLabel = new Date(
+    selectedYear,
+    selectedMonth - 1,
+    selectedDay
+  ).toLocaleDateString("id-ID", {
+    day: "numeric",
+    month: "short",
+    ...(selectedYear !== Number(todayKey.slice(0, 4)) ? { year: "numeric" } : {}),
+  });
+  const isTodaySelected = selectedDate === todayKey;
 
   function renderDay(day: number | null) {
     if (loading) {
@@ -132,7 +143,7 @@ export function ReviewCalendarPopover({
       >
         <span className="leading-none">{day}</span>
         <span
-          className={`mt-0.5 min-h-2 text-[8px] leading-none tabular-nums ${
+          className={`mt-0.5 min-h-[10px] text-[10px] leading-none tabular-nums ${
             selected ? "text-[var(--accent-fg)]/75" : "text-[var(--muted)]"
           }`}
         >
@@ -155,6 +166,8 @@ export function ReviewCalendarPopover({
         type="button"
         aria-expanded={open}
         aria-controls="review-calendar-popover"
+        aria-label={`Pilih tanggal: ${isTodaySelected ? "Hari Ini" : selectedDateButtonLabel}`}
+        title={isTodaySelected ? "Hari Ini" : selectedDateButtonLabel}
         onClick={() => {
           setVisibleMonth(selectedDate.slice(0, 7));
           setOpen((value) => !value);
@@ -162,7 +175,7 @@ export function ReviewCalendarPopover({
         className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-stone-700 transition-colors hover:bg-stone-100 dark:text-stone-200 dark:hover:bg-zinc-800"
       >
         <CalendarDays className="h-3.5 w-3.5 text-stone-500" />
-        Kalender
+        {isTodaySelected ? "Hari Ini" : selectedDateButtonLabel}
       </button>
 
       {open && (
@@ -251,9 +264,6 @@ export function ReviewCalendarPopover({
               </tbody>
             </table>
           )}
-          <p className="mt-3 text-[10px] text-[var(--muted)]">
-            Angka kecil menunjukkan jumlah review.
-          </p>
         </div>
       )}
     </div>
