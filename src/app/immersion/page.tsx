@@ -328,6 +328,8 @@ export default function ImmersionPage() {
   }
 
   function openReader(item: ImmersionItemRecord) {
+    setShadowingMode(false);
+    setShadowingResults({});
     setActiveItem(item);
     setHideTranscript(item.kind === "douga");
     setShowTranslation(false);
@@ -343,15 +345,11 @@ export default function ImmersionPage() {
     }
   }
 
-  useEffect(() => {
-    setShadowingMode(false);
-    setShadowingResults({});
-  }, [activeItem?.id]);
-
+  const activeContent = activeItem?.content;
   const shadowingSentences = useMemo(() => {
-    if (!activeItem?.content) return [];
-    return splitJapaneseSentences(activeItem.content);
-  }, [activeItem?.content]);
+    if (!activeContent) return [];
+    return splitJapaneseSentences(activeContent);
+  }, [activeContent]);
 
   const avgShadowingScore = useMemo(() => {
     const vals = Object.values(shadowingResults);
@@ -373,7 +371,7 @@ export default function ImmersionPage() {
         <div className="flex items-center gap-2">
           <CalendarIcon className="w-5 h-5 text-[var(--accent)]" />
           <h1 className="text-xl sm:text-2xl font-bold font-editorial tracking-tight text-[var(--foreground)]">
-            Immersion: Dokkai &amp; Douga
+            Materi Belajar
           </h1>
         </div>
 
@@ -503,9 +501,9 @@ export default function ImmersionPage() {
                   setCalView(val as "week" | "month" | "agenda")
                 }
                 options={[
-                  { value: "week", label: "Tampilan: Mingguan" },
-                  { value: "month", label: "Tampilan: Bulanan" },
-                  { value: "agenda", label: "Tampilan: Agenda" },
+                  { value: "week", label: "Mingguan" },
+                  { value: "month", label: "Bulanan" },
+                  { value: "agenda", label: "Agenda" },
                 ]}
               />
             </div>
@@ -560,11 +558,7 @@ export default function ImmersionPage() {
                   </div>
 
                   <div className="space-y-1 flex-1 overflow-hidden">
-                    {previewItems.length === 0 ? (
-                      <div className="text-[10px] text-stone-300 dark:text-stone-700 pt-1">
-                        —
-                      </div>
-                    ) : (
+                    {previewItems.length > 0 && (
                       previewItems.map((m) => (
                         <button
                           key={m.id}

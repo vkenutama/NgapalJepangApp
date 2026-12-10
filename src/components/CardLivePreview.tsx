@@ -22,6 +22,8 @@ interface CardLivePreviewProps {
   deckName?: string;
   noteTypeName?: string;
   createReverse?: boolean;
+  showBack?: boolean;
+  onToggleBack?: () => void;
 }
 
 export function CardLivePreview({
@@ -32,9 +34,15 @@ export function CardLivePreview({
   deckName = "Deck",
   noteTypeName = "Kotoba",
   createReverse = false,
+  showBack: controlledShowBack,
+  onToggleBack,
 }: CardLivePreviewProps) {
   const [previewMode, setPreviewMode] = useState<"review" | "learn">("review");
-  const [showBack, setShowBack] = useState(false);
+  const [internalShowBack, setInternalShowBack] = useState(false);
+  const showBack =
+    controlledShowBack !== undefined ? controlledShowBack : internalShowBack;
+  const toggleBack =
+    onToggleBack ?? (() => setInternalShowBack((v) => !v));
   const { toggleSpeak, isSpeakingText } = useTts();
 
   const mergedDefs = mergeNoteFieldDefs(fieldDefs, fields);
@@ -192,7 +200,7 @@ export function CardLivePreview({
             <div className="flex justify-center pt-1">
               <button
                 type="button"
-                onClick={() => setShowBack((v) => !v)}
+                onClick={toggleBack}
                 className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-stone-100 hover:bg-stone-200 dark:bg-stone-800 dark:hover:bg-zinc-700 text-xs font-semibold text-stone-700 dark:text-stone-200 transition-colors"
               >
                 <RotateCw className="w-3.5 h-3.5" />

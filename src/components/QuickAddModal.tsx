@@ -50,10 +50,18 @@ const ScreenshotScanPanel = dynamic(
   }
 );
 import {
+  buildDefaultStudyFieldRoles,
+  getStudyRoleWarnings,
+  parseStudyFieldRoles,
+  type StudyFieldRoleKey,
+  type StudyFieldRoles,
+} from "@/lib/deck-field-layout";
+import {
   parseFieldDefsJson,
   type FieldDef,
   type FieldInputType,
 } from "@/lib/types";
+import { StudyOptionalRoleFieldsEditor } from "@/components/StudyOptionalRoleFieldsEditor";
 
 interface NoteTypeOption {
   id: string;
@@ -62,6 +70,7 @@ interface NoteTypeOption {
   fieldsJson: string;
   frontField: string;
   backField: string;
+  studyRolesJson?: string | null;
   isBuiltin?: boolean;
 }
 
@@ -108,6 +117,13 @@ export function QuickAddModal({
   const [draftFields, setDraftFields] = useState<FieldDef[]>([]);
   const [draftFront, setDraftFront] = useState("");
   const [draftBack, setDraftBack] = useState("");
+  const [draftRoles, setDraftRoles] = useState<StudyFieldRoles>({
+    frontField: "",
+    meaningField: "",
+    readingField: "",
+    contextField: "",
+    setsuzokuField: "",
+  });
   const [savingFields, setSavingFields] = useState(false);
 
   // Create new NoteType state
@@ -230,9 +246,23 @@ export function QuickAddModal({
       setPanelMode("none");
       return;
     }
-    setDraftFields(parseFieldDefsJson(activeNoteType.fieldsJson));
+    const defs = parseFieldDefsJson(activeNoteType.fieldsJson);
+    const inferredRoles = buildDefaultStudyFieldRoles(
+      defs,
+      activeNoteType.frontField,
+      activeNoteType.backField
+    );
+    const savedRoles = parseStudyFieldRoles(activeNoteType.studyRolesJson);
+    const initialBack = savedRoles.meaningField ?? inferredRoles.meaningField;
+    setDraftFields(defs);
     setDraftFront(activeNoteType.frontField);
-    setDraftBack(activeNoteType.backField);
+    setDraftBack(initialBack);
+    setDraftRoles({
+      ...inferredRoles,
+      ...savedRoles,
+      frontField: activeNoteType.frontField,
+      meaningField: initialBack,
+    });
     setPanelMode("fields");
   }
 
@@ -276,6 +306,11 @@ export function QuickAddModal({
                 })),
                 frontField: draftFront,
                 backField: draftBack,
+                studyRoles: {
+                  ...draftRoles,
+                  frontField: draftFront,
+                  meaningField: draftBack,
+                },
               }
         ),
       });
@@ -375,6 +410,7 @@ export function QuickAddModal({
         fields,
         frontField: fields[0].key,
         backField: fields[1].key,
+        studyRoles: buildDefaultStudyFieldRoles(fields, fields[0].key, fields[1].key),
       }),
     });
 
@@ -509,6 +545,11 @@ export function QuickAddModal({
         {/* Anki-style Fields Editor Panel */}
         {panelMode === "fields" && activeNoteType && (
           <div className="rounded-xl bg-stone-50 dark:bg-stone-900/70 border border-stone-200 dark:border-stone-800 p-4 space-y-3">
+            {getStudyRoleWarnings(activeNoteType).map((warning) => (
+              <div key={warning} className="rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 px-3 py-2 text-[11px] text-amber-800 dark:text-amber-200">
+                {warning}
+              </div>
+            ))}
             <div className="flex items-center justify-between gap-2">
               <div>
                 <div className="text-xs font-bold">
@@ -674,6 +715,20 @@ export function QuickAddModal({
                   </div>
                 </div>
               ))}
+            </div>
+
+            <div className="pt-1">
+              <StudyOptionalRoleFieldsEditor
+                fields={draftFields}
+                roles={{
+                  ...draftRoles,
+                  frontField: draftFront,
+                  meaningField: draftBack,
+                }}
+                onChange={(key: StudyFieldRoleKey, value) =>
+                  setDraftRoles((prev) => ({ ...prev, [key]: value }))
+                }
+              />
             </div>
 
             <div className="flex items-center justify-between pt-1">

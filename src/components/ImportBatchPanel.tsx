@@ -1,8 +1,12 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   AlertTriangle,
+  ArrowDown,
+  ArrowUp,
+  Check,
   CheckCircle2,
   CheckSquare,
   ChevronLeft,
@@ -10,6 +14,7 @@ import {
   Columns3,
   Eye,
   FileSpreadsheet,
+  Pencil,
   Plus,
   RotateCcw,
   Scissors,
@@ -20,11 +25,21 @@ import {
   Upload,
   X,
 } from "lucide-react";
+import { CardLivePreview } from "@/components/CardLivePreview";
+import { useConfirm } from "@/components/ConfirmDialogProvider";
 import { DeckSelect, type DeckSelectItem } from "@/components/DeckSelect";
 import { FuriganaText } from "@/components/FuriganaText";
 import { ModernSelect } from "@/components/ModernSelect";
-import { splitKanaAndMeaning } from "@/lib/deck-field-layout";
+import {
+  buildDefaultStudyFieldRoles,
+  getStudyRoleWarnings,
+  parseStudyFieldRoles,
+  splitKanaAndMeaning,
+  type StudyFieldRoleKey,
+  type StudyFieldRoles,
+} from "@/lib/deck-field-layout";
 import { parseFieldDefsJson, type FieldDef, type NoteFields } from "@/lib/types";
+import { StudyOptionalRoleFieldsEditor } from "@/components/StudyOptionalRoleFieldsEditor";
 
 interface NoteTypeOption {
   id: string;
@@ -33,6 +48,7 @@ interface NoteTypeOption {
   fieldsJson: string;
   frontField: string;
   backField: string;
+  studyRolesJson?: string | null;
   isBuiltin?: boolean;
 }
 
@@ -106,6 +122,7 @@ export function ImportBatchPanel({
   onNoteTypeUpdated,
   onClose,
 }: ImportBatchPanelProps) {
+  const confirmDialog = useConfirm();
   const [createdDecks, setCreatedDecks] = useState<DeckSelectItem[]>([]);
   const localDecks = useMemo(() => {
     const ids = new Set(decks.map((d) => d.id));
@@ -140,6 +157,16 @@ export function ImportBatchPanel({
   const [draftFields, setDraftFields] = useState<FieldDef[]>([]);
   const [draftFront, setDraftFront] = useState("");
   const [draftBack, setDraftBack] = useState("");
+  const [draftRoles, setDraftRoles] = useState<StudyFieldRoles>({
+    frontField: "",
+    meaningField: "",
+    readingField: "",
+    contextField: "",
+    setsuzokuField: "",
+  });
+  const [showFieldManager, setShowFieldManager] = useState(false);
+  const [renamingFieldKey, setRenamingFieldKey] = useState<string | null>(null);
+  const [renamingFieldLabel, setRenamingFieldLabel] = useState("");
   const [savingNt, setSavingNt] = useState(false);
   const [quickFieldLabel, setQuickFieldLabel] = useState("");
   const [files, setFiles] = useState<File[]>([]);
@@ -159,10 +186,37 @@ export function ImportBatchPanel({
   );
   const [fileSummaries, setFileSummaries] = useState<FileSummary[]>([]);
   const [checkedIndices, setCheckedIndices] = useState<Set<number>>(new Set());
+  const [lastClickedIdx, setLastClickedIdx] = useState<number | null>(null);
+  const [flashcardPreviewIdx, setFlashcardPreviewIdx] = useState<number | null>(
+    null
+  );
+  const [modalMode, setModalMode] = useState<"preview" | "edit">("preview");
+  const [previewShowBack, setPreviewShowBack] = useState(false);
+  const [rowOverrides, setRowOverrides] = useState<
+    Record<number, { fields: NoteFields; tags?: string }>
+  >({});
+  const [editCardFields, setEditCardFields] = useState<NoteFields>({});
+  const [editCardTags, setEditCardTags] = useState("");
   const [previewQuery, setPreviewQuery] = useState("");
   const [previewPage, setPreviewPage] = useState(0);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+
+  const isCardModalOpen = flashcardPreviewIdx !== null;
+
+  useEffect(() => {
+    if (isCardModalOpen) {
+      document.body.style.overflow = "hidden";
+      document.documentElement.style.overflow = "hidden";
+    } else {
+      document.body.style.overflow = "";
+      document.documentElement.style.overflow = "";
+    }
+    return () => {
+      document.body.style.overflow = "";
+      document.documentElement.style.overflow = "";
+    };
+  }, [isCardModalOpen]);
 
   useEffect(() => {
     if (!deckId && (defaultDeckId || localDecks[0]?.id)) {
@@ -205,15 +259,38 @@ export function ImportBatchPanel({
     ]);
     setDraftFront("kanji");
     setDraftBack("meaning");
+    setDraftRoles(buildDefaultStudyFieldRoles(
+      [
+        { key: "kanji", label: "Kanji / Kata", type: "text", required: true },
+        { key: "meaning", label: "Cara Baca & Arti", type: "text", required: true },
+      ],
+      "kanji",
+      "meaning"
+    ));
     setErrorMsg(null);
   }
 
   function openEditNoteType() {
     if (!selectedNt) return;
+    const initialFront = selectedNt.frontField || fieldDefs[0]?.key || "";
+    const initialBack = selectedNt.backField || fieldDefs[1]?.key || "";
+    const inferredRoles = buildDefaultStudyFieldRoles(
+      fieldDefs,
+      initialFront,
+      initialBack
+    );
+    const savedRoles = parseStudyFieldRoles(selectedNt.studyRolesJson);
+    const resolvedBack = savedRoles.meaningField ?? inferredRoles.meaningField;
     setNtEditorMode((m) => (m === "edit" ? "none" : "edit"));
     setDraftFields(fieldDefs.map((f) => ({ ...f })));
-    setDraftFront(selectedNt.frontField || fieldDefs[0]?.key || "");
-    setDraftBack(selectedNt.backField || fieldDefs[1]?.key || "");
+    setDraftFront(initialFront);
+    setDraftBack(resolvedBack);
+    setDraftRoles({
+      ...inferredRoles,
+      ...savedRoles,
+      frontField: initialFront,
+      meaningField: resolvedBack,
+    });
     setErrorMsg(null);
   }
 
@@ -256,6 +333,11 @@ export function ImportBatchPanel({
           fields: normalizedFields,
           frontField,
           backField,
+          studyRoles: {
+            ...draftRoles,
+            frontField,
+            meaningField: backField,
+          },
         }),
       });
       const data = await res.json();
@@ -306,7 +388,16 @@ export function ImportBatchPanel({
         const backField = normalizedFields.some((f) => f.key === draftBack)
           ? draftBack
           : normalizedFields[1].key;
-        payload = { fields: normalizedFields, frontField, backField };
+        payload = {
+          fields: normalizedFields,
+          frontField,
+          backField,
+          studyRoles: {
+            ...draftRoles,
+            frontField,
+            meaningField: backField,
+          },
+        };
       }
 
       const res = await fetch(`/api/note-types/${selectedNt.id}`, {
@@ -328,37 +419,52 @@ export function ImportBatchPanel({
     }
   }
 
-  async function handleQuickUpdateFrontBack(
-    nextFront: string,
-    nextBack: string
-  ) {
-    if (!selectedNt || fieldDefs.length < 2) return;
+  async function persistNoteTypePatch(
+    payload: {
+      fields?: FieldDef[];
+      frontField?: string;
+      backField?: string;
+      studyRoles?: Partial<StudyFieldRoles>;
+      resetToDefault?: boolean;
+    },
+    fallbackError: string
+  ): Promise<NoteTypeOption | null> {
+    if (!selectedNt) return null;
     setSavingNt(true);
     setErrorMsg(null);
     try {
       const res = await fetch(`/api/note-types/${selectedNt.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          fields: fieldDefs,
-          frontField: nextFront,
-          backField: nextBack,
-        }),
+        body: JSON.stringify(payload),
       });
       const data = await res.json();
-      if (!res.ok)
-        throw new Error(data.error || "Gagal memperbarui Depan/Belakang");
-
+      if (!res.ok) throw new Error(data.error || fallbackError);
       const updated: NoteTypeOption = data.noteType;
       setUpdatedNoteTypes((prev) => ({ ...prev, [updated.id]: updated }));
       onNoteTypeUpdated?.(updated);
+      return updated;
     } catch (err) {
-      setErrorMsg(
-        err instanceof Error ? err.message : "Gagal memperbarui Depan/Belakang"
-      );
+      setErrorMsg(err instanceof Error ? err.message : fallbackError);
+      return null;
     } finally {
       setSavingNt(false);
     }
+  }
+
+  async function handleQuickUpdateFrontBack(
+    nextFront: string,
+    nextBack: string
+  ) {
+    if (!selectedNt || fieldDefs.length < 2) return;
+    await persistNoteTypePatch(
+      {
+        fields: fieldDefs,
+        frontField: nextFront,
+        backField: nextBack,
+      },
+      "Gagal memperbarui Depan/Belakang"
+    );
   }
 
   async function handleQuickAddField() {
@@ -370,30 +476,123 @@ export function ImportBatchPanel({
       ...fieldDefs,
       { key: newKey, label, type: "text", required: false },
     ];
-    setSavingNt(true);
-    setErrorMsg(null);
-    try {
-      const res = await fetch(`/api/note-types/${selectedNt.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          fields: nextFields,
-          frontField: selectedNt.frontField,
-          backField: selectedNt.backField,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Gagal menambah field");
+    const updated = await persistNoteTypePatch(
+      {
+        fields: nextFields,
+        frontField: selectedNt.frontField,
+        backField: selectedNt.backField,
+      },
+      "Gagal menambah field"
+    );
+    if (updated) setQuickFieldLabel("");
+  }
 
-      const updated: NoteTypeOption = data.noteType;
-      setUpdatedNoteTypes((prev) => ({ ...prev, [updated.id]: updated }));
-      setQuickFieldLabel("");
-      onNoteTypeUpdated?.(updated);
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Gagal menambah field");
-    } finally {
-      setSavingNt(false);
+  async function handleRenameField(key: string) {
+    const label = renamingFieldLabel.trim();
+    if (!selectedNt || !label) return;
+    const nextFields = fieldDefs.map((f) =>
+      f.key === key ? { ...f, label } : f
+    );
+    const updated = await persistNoteTypePatch(
+      {
+        fields: nextFields,
+        frontField: selectedNt.frontField,
+        backField: selectedNt.backField,
+      },
+      "Gagal mengubah nama field"
+    );
+    if (updated) {
+      setRenamingFieldKey(null);
+      setRenamingFieldLabel("");
     }
+  }
+
+  async function handleToggleFieldType(key: string) {
+    if (!selectedNt) return;
+    const nextFields: FieldDef[] = fieldDefs.map((f) =>
+      f.key === key
+        ? { ...f, type: f.type === "textarea" ? "text" : "textarea" }
+        : f
+    );
+    await persistNoteTypePatch(
+      {
+        fields: nextFields,
+        frontField: selectedNt.frontField,
+        backField: selectedNt.backField,
+      },
+      "Gagal mengubah tipe field"
+    );
+  }
+
+  async function handleMoveField(index: number, delta: -1 | 1) {
+    if (!selectedNt) return;
+    const targetIdx = index + delta;
+    if (targetIdx < 0 || targetIdx >= fieldDefs.length) return;
+    const nextFields = [...fieldDefs];
+    const [moved] = nextFields.splice(index, 1);
+    nextFields.splice(targetIdx, 0, moved);
+    await persistNoteTypePatch(
+      {
+        fields: nextFields,
+        frontField: selectedNt.frontField,
+        backField: selectedNt.backField,
+      },
+      "Gagal mengubah urutan field"
+    );
+  }
+
+  async function handleDeleteField(field: FieldDef) {
+    if (!selectedNt || fieldDefs.length <= 2) return;
+    const ok = await confirmDialog({
+      title: "Hapus Field",
+      message: `Hapus field "${field.label}" dari tipe catatan ${selectedNt.name}?`,
+      confirmLabel: "Hapus",
+      variant: "danger",
+    });
+    if (!ok) return;
+
+    const nextFields = fieldDefs.filter((f) => f.key !== field.key);
+    const nextFront =
+      selectedNt.frontField === field.key
+        ? nextFields[0].key
+        : selectedNt.frontField;
+    const nextBack =
+      selectedNt.backField === field.key
+        ? (nextFields.find((f) => f.key !== nextFront)?.key ?? nextFields[0].key)
+        : selectedNt.backField;
+
+    const updated = await persistNoteTypePatch(
+      {
+        fields: nextFields,
+        frontField: nextFront,
+        backField: nextBack,
+      },
+      "Gagal menghapus field"
+    );
+    if (updated) {
+      setColumnMappingMap((prev) => {
+        const next = { ...prev };
+        for (const [k, v] of Object.entries(next)) {
+          if (v === field.key) next[k] = "";
+        }
+        return next;
+      });
+    }
+  }
+
+  async function handleResetNoteTypeDefault() {
+    if (!selectedNt?.isBuiltin) return;
+    const ok = await confirmDialog({
+      title: "Reset Field Bawaan",
+      message: `Kembalikan daftar field "${selectedNt.name}" ke bawaan default?`,
+      confirmLabel: "Reset",
+      variant: "warning",
+    });
+    if (!ok) return;
+    await persistNoteTypePatch(
+      { resetToDefault: true },
+      "Gagal mereset field bawaan"
+    );
   }
 
   async function handlePreview(e: React.FormEvent) {
@@ -436,6 +635,9 @@ export function ImportBatchPanel({
       setSplitColumns(new Set());
       setFileSummaries(data.files ?? []);
       setCheckedIndices(new Set(items.map((_, idx) => idx)));
+      setLastClickedIdx(null);
+      setFlashcardPreviewIdx(null);
+      setRowOverrides({});
       setPreviewQuery("");
       setPreviewPage(0);
     } catch (err) {
@@ -510,18 +712,23 @@ export function ImportBatchPanel({
 
   const mappedPreviewItems = useMemo(() => {
     if (!previewItems) return null;
-    if (expandedColumns.length === 0) return previewItems;
-    return previewItems.map((item) => ({
-      ...item,
-      fields: item.rawColumns
-        ? mapExpandedRawColumns(
-            item.rawColumns,
-            expandedColumns,
-            columnMappingMap
-          )
-        : item.fields,
-    }));
-  }, [previewItems, expandedColumns, columnMappingMap]);
+    return previewItems.map((item, idx) => {
+      const baseFields =
+        expandedColumns.length > 0 && item.rawColumns
+          ? mapExpandedRawColumns(
+              item.rawColumns,
+              expandedColumns,
+              columnMappingMap
+            )
+          : item.fields;
+      const override = rowOverrides[idx];
+      return {
+        ...item,
+        fields: override ? { ...baseFields, ...override.fields } : baseFields,
+        tags: override?.tags !== undefined ? override.tags : item.tags,
+      };
+    });
+  }, [previewItems, expandedColumns, columnMappingMap, rowOverrides]);
 
   function toggleSplitColumn(colIdx: number) {
     setSplitColumns((prev) => {
@@ -587,13 +794,114 @@ export function ImportBatchPanel({
     }
   }
 
-  function toggleRow(idx: number) {
+  function openCardModal(idx: number, mode: "preview" | "edit" = "preview") {
+    const item = mappedPreviewItems?.[idx];
+    setFlashcardPreviewIdx(idx);
+    setModalMode(mode);
+    setEditCardFields(item ? { ...item.fields } : {});
+    setEditCardTags(item?.tags ?? "");
+  }
+
+  function updateDraftField(key: string, value: string) {
+    setEditCardFields((prev) => {
+      const nextFields = { ...prev, [key]: value };
+      if (flashcardPreviewIdx !== null) {
+        setRowOverrides((prevOv) => ({
+          ...prevOv,
+          [flashcardPreviewIdx]: {
+            fields: nextFields,
+            tags: editCardTags,
+          },
+        }));
+      }
+      return nextFields;
+    });
+  }
+
+  function updateDraftTags(value: string) {
+    setEditCardTags(value);
+    if (flashcardPreviewIdx !== null) {
+      setRowOverrides((prevOv) => ({
+        ...prevOv,
+        [flashcardPreviewIdx]: {
+          fields: { ...editCardFields },
+          tags: value,
+        },
+      }));
+    }
+  }
+
+  function saveCardOverride(switchToPreview = false) {
+    if (flashcardPreviewIdx === null) return;
+    setRowOverrides((prev) => ({
+      ...prev,
+      [flashcardPreviewIdx]: {
+        fields: { ...editCardFields },
+        tags: editCardTags,
+      },
+    }));
+    if (switchToPreview) setModalMode("preview");
+  }
+
+  function resetCardOverride(idx: number) {
+    setRowOverrides((prev) => {
+      const next = { ...prev };
+      delete next[idx];
+      return next;
+    });
+    if (previewItems?.[idx]) {
+      const baseFields =
+        expandedColumns.length > 0 && previewItems[idx].rawColumns
+          ? mapExpandedRawColumns(
+              previewItems[idx].rawColumns!,
+              expandedColumns,
+              columnMappingMap
+            )
+          : previewItems[idx].fields;
+      setEditCardFields({ ...baseFields });
+      setEditCardTags(previewItems[idx].tags ?? "");
+    }
+  }
+
+  function toggleRow(
+    idx: number,
+    e?: React.MouseEvent,
+    orderedIndices?: number[]
+  ) {
+    if (
+      e?.shiftKey &&
+      lastClickedIdx !== null &&
+      orderedIndices &&
+      orderedIndices.length > 0
+    ) {
+      e.preventDefault();
+      const posA = orderedIndices.indexOf(lastClickedIdx);
+      const posB = orderedIndices.indexOf(idx);
+      if (posA !== -1 && posB !== -1) {
+        const start = Math.min(posA, posB);
+        const end = Math.max(posA, posB);
+        const targetChecked = !checkedIndices.has(idx);
+        setCheckedIndices((prev) => {
+          const next = new Set(prev);
+          for (let p = start; p <= end; p++) {
+            const rowIdx = orderedIndices[p];
+            if (targetChecked) next.add(rowIdx);
+            else next.delete(rowIdx);
+          }
+          return next;
+        });
+        setLastClickedIdx(idx);
+        return;
+      }
+    }
+
     setCheckedIndices((prev) => {
       const next = new Set(prev);
       if (next.has(idx)) next.delete(idx);
       else next.add(idx);
       return next;
     });
+    setLastClickedIdx(idx);
   }
 
   const allChecked =
@@ -698,6 +1006,12 @@ export function ImportBatchPanel({
           {/* Inline Custom NoteType / Field Editor */}
           {ntEditorMode !== "none" && (
             <div className="rounded-2xl bg-stone-50/90 dark:bg-[#18181B] border border-stone-200 dark:border-stone-800 p-4 space-y-3">
+              {ntEditorMode === "edit" && selectedNt &&
+                getStudyRoleWarnings(selectedNt).map((warning) => (
+                  <div key={warning} className="rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 px-3 py-2 text-[11px] text-amber-800 dark:text-amber-200">
+                    {warning}
+                  </div>
+                ))}
               <div className="flex items-center justify-between gap-2">
                 <div className="text-xs font-semibold text-stone-900 dark:text-stone-100">
                   {ntEditorMode === "create"
@@ -826,6 +1140,18 @@ export function ImportBatchPanel({
                   />
                 </div>
               </div>
+
+              <StudyOptionalRoleFieldsEditor
+                fields={draftFields}
+                roles={{
+                  ...draftRoles,
+                  frontField: draftFront,
+                  meaningField: draftBack,
+                }}
+                onChange={(key: StudyFieldRoleKey, value) =>
+                  setDraftRoles((prev) => ({ ...prev, [key]: value }))
+                }
+              />
 
               <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                 {ntEditorMode === "edit" && selectedNt?.isBuiltin ? (
@@ -1065,21 +1391,40 @@ export function ImportBatchPanel({
                     {checkedIndices.size.toLocaleString("id-ID")}
                   </div>
                 </div>
-                <div className="rounded-xl bg-stone-50 dark:bg-zinc-900/70 border border-stone-200/80 dark:border-stone-800 px-3 py-2">
+                <div className="rounded-xl bg-stone-50 dark:bg-zinc-900/70 border border-stone-200/80 dark:border-stone-800 px-3 py-2 space-y-1">
                   <div className="text-[11px] text-stone-500 dark:text-stone-400">
                     Deck Tujuan
                   </div>
-                  <div className="text-xs sm:text-sm font-semibold truncate mt-0.5 text-stone-900 dark:text-stone-100">
-                    {targetDeckName}
-                  </div>
+                  <DeckSelect
+                    decks={localDecks}
+                    value={deckId}
+                    onChange={setDeckId}
+                    allowCreate
+                    onDeckCreated={(newDeck) => {
+                      setCreatedDecks((prev) =>
+                        prev.some((d) => d.id === newDeck.id)
+                          ? prev
+                          : [...prev, newDeck]
+                      );
+                      setDeckId(newDeck.id);
+                    }}
+                  />
                 </div>
-                <div className="rounded-xl bg-stone-50 dark:bg-zinc-900/70 border border-stone-200/80 dark:border-stone-800 px-3 py-2">
-                  <div className="text-[11px] text-stone-500 dark:text-stone-400">
-                    Tipe & Kolom
+                <div className="rounded-xl bg-stone-50 dark:bg-zinc-900/70 border border-stone-200/80 dark:border-stone-800 px-3 py-2 space-y-1">
+                  <div className="flex items-center justify-between gap-1 text-[11px] text-stone-500 dark:text-stone-400">
+                    <span>Tipe Catatan</span>
+                    <span className="tabular-nums">{visibleColumns.length} kolom</span>
                   </div>
-                  <div className="text-xs sm:text-sm font-semibold truncate mt-0.5 text-stone-900 dark:text-stone-100">
-                    {selectedNt?.name ?? "-"} · {visibleColumns.length} kolom
-                  </div>
+                  <ModernSelect
+                    compact
+                    hideEmptyOption
+                    options={localNoteTypes.map((nt) => ({
+                      value: nt.id,
+                      label: nt.name,
+                    }))}
+                    value={noteTypeId}
+                    onChange={setNoteTypeId}
+                  />
                 </div>
               </div>
 
@@ -1099,21 +1444,37 @@ export function ImportBatchPanel({
                       </div>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const resetMap: Record<string, string> = {};
-                        defaultMapping.forEach((k, idx) => {
-                          resetMap[`${idx}:whole`] = k;
-                        });
-                        setSplitColumns(new Set());
-                        setColumnMappingMap(resetMap);
-                      }}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-stone-200 dark:border-stone-700 text-[11px] font-medium text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-zinc-800 transition-colors"
-                    >
-                      <RotateCcw className="w-3 h-3" />
-                      Reset Default
-                    </button>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {selectedNt && (
+                        <button
+                          type="button"
+                          onClick={() => setShowFieldManager((v) => !v)}
+                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-medium transition-colors ${
+                            showFieldManager
+                              ? "border-[var(--accent)] bg-[var(--accent)]/10 text-[var(--accent)]"
+                              : "border-stone-200 dark:border-stone-700 text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-zinc-800"
+                          }`}
+                        >
+                          <SlidersHorizontal className="w-3 h-3" />
+                          Kelola Field ({fieldDefs.length})
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const resetMap: Record<string, string> = {};
+                          defaultMapping.forEach((k, idx) => {
+                            resetMap[`${idx}:whole`] = k;
+                          });
+                          setSplitColumns(new Set());
+                          setColumnMappingMap(resetMap);
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-stone-200 dark:border-stone-700 text-[11px] font-medium text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-zinc-800 transition-colors"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        Reset Default
+                      </button>
+                    </div>
                   </div>
 
                   {splittableColumns.size > 0 && (
@@ -1263,6 +1624,171 @@ export function ImportBatchPanel({
                     </div>
                   )}
 
+                  {selectedNt && showFieldManager && (
+                    <div className="rounded-xl bg-white dark:bg-[#18181B] border border-stone-200/80 dark:border-stone-800 p-3 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="text-[11px] font-semibold text-stone-700 dark:text-stone-200">
+                          Kelola Field Tipe &ldquo;{selectedNt.name}&rdquo;
+                          <span className="ml-1.5 font-normal text-stone-400">
+                            (edit nama, ubah tipe, urutkan, atau hapus)
+                          </span>
+                        </div>
+                        {selectedNt.isBuiltin && (
+                          <button
+                            type="button"
+                            disabled={savingNt}
+                            onClick={() => void handleResetNoteTypeDefault()}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-stone-200 dark:border-stone-700 text-[11px] font-medium text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-zinc-800 disabled:opacity-40 transition-colors"
+                          >
+                            <RotateCcw className="w-3 h-3" />
+                            Reset Bawaan
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="space-y-1.5">
+                        {fieldDefs.map((f, idx) => {
+                          const isRenaming = renamingFieldKey === f.key;
+                          const isFront = f.key === frontKey;
+                          const isBack = f.key === backKey;
+
+                          return (
+                            <div
+                              key={f.key}
+                              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-stone-200/80 dark:border-stone-800 bg-stone-50/70 dark:bg-zinc-900/50 px-2.5 py-1.5 text-xs"
+                            >
+                              <div className="flex items-center gap-2 min-w-0 flex-1">
+                                <span className="text-[10px] font-mono text-stone-400 w-4 text-center shrink-0">
+                                  {idx + 1}
+                                </span>
+                                {isRenaming ? (
+                                  <div className="flex items-center gap-1 flex-1 min-w-0">
+                                    <input
+                                      type="text"
+                                      value={renamingFieldLabel}
+                                      onChange={(e) =>
+                                        setRenamingFieldLabel(e.target.value)
+                                      }
+                                      onKeyDown={(e) => {
+                                        if (e.key === "Enter") {
+                                          e.preventDefault();
+                                          void handleRenameField(f.key);
+                                        } else if (e.key === "Escape") {
+                                          setRenamingFieldKey(null);
+                                        }
+                                      }}
+                                      autoFocus
+                                      className="min-w-0 flex-1 rounded-md border border-stone-300 dark:border-stone-700 bg-white dark:bg-[#18181B] px-2 py-0.5 text-xs text-stone-900 dark:text-stone-100 focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+                                    />
+                                    <button
+                                      type="button"
+                                      disabled={
+                                        savingNt || !renamingFieldLabel.trim()
+                                      }
+                                      onClick={() => void handleRenameField(f.key)}
+                                      className="p-1 rounded-md bg-[var(--accent)] text-[var(--accent-fg)] disabled:opacity-40"
+                                      title="Simpan nama"
+                                    >
+                                      <Check className="w-3 h-3" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setRenamingFieldKey(null)}
+                                      className="p-1 rounded-md text-stone-500 hover:bg-stone-200 dark:hover:bg-zinc-800"
+                                      title="Batal"
+                                    >
+                                      <X className="w-3 h-3" />
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <div className="flex items-center gap-1.5 min-w-0">
+                                    <span className="font-semibold text-stone-800 dark:text-stone-100 truncate">
+                                      {f.label}
+                                    </span>
+                                    <span className="text-[10px] font-mono text-stone-400 hidden sm:inline">
+                                      ({f.key})
+                                    </span>
+                                    {isFront && (
+                                      <span className="px-1.5 py-0.2 rounded-sm bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 text-[10px] font-semibold">
+                                        Depan
+                                      </span>
+                                    )}
+                                    {isBack && (
+                                      <span className="px-1.5 py-0.2 rounded-sm bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 text-[10px] font-semibold">
+                                        Belakang
+                                      </span>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+
+                              <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  disabled={savingNt}
+                                  onClick={() => void handleToggleFieldType(f.key)}
+                                  title="Ubah tipe input (Teks pendek / Paragraf)"
+                                  className="px-2 py-0.5 rounded-md border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#18181B] text-[10px] font-medium text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-zinc-800 transition-colors"
+                                >
+                                  {f.type === "textarea" ? "Paragraf" : "Teks"}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={savingNt}
+                                  onClick={() => {
+                                    setRenamingFieldKey(f.key);
+                                    setRenamingFieldLabel(f.label);
+                                  }}
+                                  title="Edit nama field"
+                                  aria-label={`Edit nama field ${f.label}`}
+                                  className="p-1 rounded-md text-stone-500 hover:text-stone-800 hover:bg-stone-200/70 dark:text-stone-400 dark:hover:text-stone-100 dark:hover:bg-zinc-800 transition-colors"
+                                >
+                                  <Pencil className="w-3 h-3" />
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={savingNt || idx === 0}
+                                  onClick={() => void handleMoveField(idx, -1)}
+                                  title="Naikkan urutan"
+                                  aria-label={`Naikkan ${f.label}`}
+                                  className="p-1 rounded-md text-stone-500 hover:text-stone-800 hover:bg-stone-200/70 dark:text-stone-400 dark:hover:text-stone-100 dark:hover:bg-zinc-800 disabled:opacity-30 transition-colors"
+                                >
+                                  <ArrowUp className="w-3 h-3" />
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={
+                                    savingNt || idx === fieldDefs.length - 1
+                                  }
+                                  onClick={() => void handleMoveField(idx, 1)}
+                                  title="Turunkan urutan"
+                                  aria-label={`Turunkan ${f.label}`}
+                                  className="p-1 rounded-md text-stone-500 hover:text-stone-800 hover:bg-stone-200/70 dark:text-stone-400 dark:hover:text-stone-100 dark:hover:bg-zinc-800 disabled:opacity-30 transition-colors"
+                                >
+                                  <ArrowDown className="w-3 h-3" />
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={savingNt || fieldDefs.length <= 2}
+                                  onClick={() => void handleDeleteField(f)}
+                                  title={
+                                    fieldDefs.length <= 2
+                                      ? "Minimal harus ada 2 field"
+                                      : "Hapus field"
+                                  }
+                                  aria-label={`Hapus field ${f.label}`}
+                                  className="p-1 rounded-md text-rose-500 hover:text-rose-700 hover:bg-rose-50 dark:text-rose-400 dark:hover:text-rose-300 dark:hover:bg-rose-950/50 disabled:opacity-30 transition-colors"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
                   {(!hasAnyFront || !hasAnyBack) && (
                     <div className="flex items-start gap-2 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900/70 px-3 py-2 text-[11px] text-amber-800 dark:text-amber-200">
                       <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
@@ -1296,7 +1822,7 @@ export function ImportBatchPanel({
                   ))}
                 </div>
 
-                <div className="flex items-center gap-2.5">
+                <div className="flex flex-wrap items-center gap-2.5">
                   <div className="relative flex-1 sm:w-52">
                     <Search className="w-3.5 h-3.5 text-stone-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
                     <input
@@ -1310,6 +1836,16 @@ export function ImportBatchPanel({
                       className="w-full pl-8 pr-2.5 py-1.5 rounded-lg bg-white dark:bg-[#18181B] border border-stone-200 dark:border-stone-800 text-xs focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
                     />
                   </div>
+                  {filteredItems.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => openCardModal(filteredItems[0].idx, "preview")}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#18181B] hover:bg-stone-50 dark:hover:bg-zinc-800 text-xs font-medium text-stone-700 dark:text-stone-200 transition-colors shrink-0"
+                    >
+                      <Eye className="w-3.5 h-3.5 text-[var(--accent)]" />
+                      Preview Flashcard
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() =>
@@ -1324,6 +1860,12 @@ export function ImportBatchPanel({
                     {allChecked ? "Batal semua" : "Pilih semua"}
                   </button>
                 </div>
+              </div>
+
+              <div className="flex items-center justify-between text-[11px] text-stone-500 dark:text-stone-400 px-0.5">
+                <span>
+                  Tip: Gunakan <strong>Shift + Klik</strong> pada baris untuk memilih atau mengecualikan banyak kartu sekaligus.
+                </span>
               </div>
 
               {/* Structured Data Table */}
@@ -1353,6 +1895,7 @@ export function ImportBatchPanel({
                         </button>
                       </th>
                       <th className="w-12 px-2.5 py-2.5 text-center">No.</th>
+                      <th className="w-16 px-2 py-2.5 text-center">Aksi</th>
                       {visibleColumns.map((col) => (
                         <th
                           key={col.key}
@@ -1373,7 +1916,7 @@ export function ImportBatchPanel({
                       <tr>
                         <td
                           colSpan={
-                            2 + visibleColumns.length + (showSourceCol ? 1 : 0)
+                            3 + visibleColumns.length + (showSourceCol ? 1 : 0)
                           }
                           className="px-4 py-8 text-center text-stone-500 dark:text-stone-400"
                         >
@@ -1383,11 +1926,16 @@ export function ImportBatchPanel({
                     ) : (
                       pageRows.map(({ item, idx }) => {
                         const checked = checkedIndices.has(idx);
+                        const orderedFilteredIndices = filteredItems.map(
+                          (f) => f.idx
+                        );
                         return (
                           <tr
                             key={idx}
-                            onClick={() => toggleRow(idx)}
-                            className={`cursor-pointer transition-colors ${
+                            onClick={(e) =>
+                              toggleRow(idx, e, orderedFilteredIndices)
+                            }
+                            className={`cursor-pointer select-none transition-colors ${
                               checked
                                 ? "bg-white dark:bg-[#18181B] hover:bg-stone-50 dark:hover:bg-zinc-900/70"
                                 : "bg-stone-50/70 dark:bg-zinc-900/40 opacity-50 hover:opacity-75"
@@ -1402,6 +1950,38 @@ export function ImportBatchPanel({
                             </td>
                             <td className="px-2.5 py-2.5 text-center align-top tabular-nums text-stone-400 font-mono">
                               {idx + 1}
+                            </td>
+                            <td className="px-2 py-2 text-center align-top whitespace-nowrap">
+                              <div className="inline-flex items-center gap-0.5">
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    openCardModal(idx, "preview");
+                                  }}
+                                  title="Preview sebagai flashcard"
+                                  aria-label={`Preview flashcard baris ${idx + 1}`}
+                                  className="inline-flex items-center justify-center w-6 h-6 rounded-lg text-stone-400 hover:text-[var(--accent)] hover:bg-stone-100 dark:hover:bg-zinc-800 transition-colors"
+                                >
+                                  <Eye className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    openCardModal(idx, "edit");
+                                  }}
+                                  title="Edit calon kartu ini"
+                                  aria-label={`Edit kartu baris ${idx + 1}`}
+                                  className={`inline-flex items-center justify-center w-6 h-6 rounded-lg transition-colors ${
+                                    rowOverrides[idx]
+                                      ? "text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/50 hover:bg-amber-100 dark:hover:bg-amber-900/60"
+                                      : "text-stone-400 hover:text-[var(--accent)] hover:bg-stone-100 dark:hover:bg-zinc-800"
+                                  }`}
+                                >
+                                  <Pencil className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
                             </td>
                             {visibleColumns.map((col) => {
                               const val = item.fields[col.key] ?? "";
@@ -1515,6 +2095,237 @@ export function ImportBatchPanel({
                     : `Simpan ${checkedIndices.size.toLocaleString("id-ID")} Kartu`}
                 </button>
               </div>
+
+              {/* Flashcard Live Preview & Edit Modal */}
+              {flashcardPreviewIdx !== null &&
+                mappedPreviewItems[flashcardPreviewIdx] &&
+                (() => {
+                  const previewItem = mappedPreviewItems[flashcardPreviewIdx];
+                  const posInFiltered = filteredItems.findIndex(
+                    (f) => f.idx === flashcardPreviewIdx
+                  );
+                  const hasPrev = posInFiltered > 0;
+                  const hasNext =
+                    posInFiltered !== -1 &&
+                    posInFiltered < filteredItems.length - 1;
+                  const isIncluded = checkedIndices.has(flashcardPreviewIdx);
+                  const isEdited = Boolean(rowOverrides[flashcardPreviewIdx]);
+
+                  return createPortal(
+                    <div
+                      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs overflow-hidden overscroll-none"
+                      onClick={() => setFlashcardPreviewIdx(null)}
+                    >
+                      <div
+                        style={{ maxWidth: 520, maxHeight: "85dvh" }}
+                        className="w-full rounded-2xl bg-white dark:bg-[#18181B] border border-stone-200 dark:border-stone-800 shadow-2xl flex flex-col overflow-hidden"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <div className="shrink-0 flex items-center justify-between gap-2 px-4 sm:px-5 pt-4 pb-3 border-b border-stone-200/80 dark:border-stone-800">
+                          <div className="flex flex-wrap items-center gap-2 min-w-0">
+                            <span className="text-sm font-semibold text-stone-900 dark:text-stone-100">
+                              Kartu #{flashcardPreviewIdx + 1}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => toggleRow(flashcardPreviewIdx)}
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold transition-colors ${
+                                isIncluded
+                                  ? "bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-500/15 dark:text-emerald-300 dark:hover:bg-emerald-500/25"
+                                  : "bg-rose-50 text-rose-700 hover:bg-rose-100 dark:bg-rose-500/15 dark:text-rose-300 dark:hover:bg-rose-500/25"
+                              }`}
+                            >
+                              {isIncluded ? (
+                                <CheckSquare className="w-3 h-3" />
+                              ) : (
+                                <Square className="w-3 h-3" />
+                              )}
+                              {isIncluded ? "Ikut" : "Skip"}
+                            </button>
+                            <div className="inline-flex rounded-lg bg-stone-100 dark:bg-zinc-900 p-0.5 border border-stone-200 dark:border-stone-800 text-[11px]">
+                              <button
+                                type="button"
+                                onClick={() => setModalMode("preview")}
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-medium transition-colors ${
+                                  modalMode === "preview"
+                                    ? "bg-white dark:bg-[#18181B] text-stone-900 dark:text-stone-100 shadow-xs"
+                                    : "text-stone-500 hover:text-stone-800 dark:text-stone-400 dark:hover:text-stone-200"
+                                }`}
+                              >
+                                <Eye className="w-3 h-3" />
+                                Preview
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditCardFields({ ...previewItem.fields });
+                                  setEditCardTags(previewItem.tags ?? "");
+                                  setModalMode("edit");
+                                }}
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-medium transition-colors ${
+                                  modalMode === "edit"
+                                    ? "bg-white dark:bg-[#18181B] text-stone-900 dark:text-stone-100 shadow-xs"
+                                    : "text-stone-500 hover:text-stone-800 dark:text-stone-400 dark:hover:text-stone-200"
+                                }`}
+                              >
+                                <Pencil className="w-3 h-3" />
+                                Edit
+                              </button>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setFlashcardPreviewIdx(null)}
+                            aria-label="Tutup preview"
+                            className="p-1.5 rounded-lg text-stone-500 hover:text-stone-800 hover:bg-stone-100 dark:text-stone-400 dark:hover:text-stone-100 dark:hover:bg-zinc-800 transition-colors"
+                          >
+                            <X className="w-4 h-4" />
+                          </button>
+                        </div>
+
+                        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 sm:px-5 py-3.5">
+                        {modalMode === "preview" ? (
+                          <CardLivePreview
+                            key={`preview-${flashcardPreviewIdx}-${isEdited}`}
+                            fields={previewItem.fields}
+                            fieldDefs={fieldDefs}
+                            frontField={frontKey}
+                            backField={backKey}
+                            deckName={targetDeckName}
+                            noteTypeName={selectedNt?.name ?? "Kotoba"}
+                            showBack={previewShowBack}
+                            onToggleBack={() => setPreviewShowBack((v) => !v)}
+                          />
+                        ) : (
+                          <div className="space-y-2.5 rounded-xl bg-stone-50/70 dark:bg-zinc-900/50 border border-stone-200 dark:border-stone-800 p-3.5">
+                            {fieldDefs.map((f) => {
+                              const val = editCardFields[f.key] ?? "";
+                              const isLong =
+                                (f.type === "textarea" && f.key !== "reading") ||
+                                val.includes("\n") ||
+                                val.length > 60;
+                              return (
+                                <div key={f.key} className="space-y-1">
+                                  <label className="block text-[11px] font-semibold text-stone-600 dark:text-stone-300">
+                                    {f.label}
+                                  </label>
+                                  {isLong ? (
+                                    <textarea
+                                      rows={Math.min(
+                                        10,
+                                        Math.max(5, val.split("\n").length + 1)
+                                      )}
+                                      value={val}
+                                      onChange={(e) =>
+                                        updateDraftField(f.key, e.target.value)
+                                      }
+                                      className="w-full min-h-[120px] max-h-[260px] overflow-y-auto resize-y px-2.5 py-2 rounded-lg bg-white dark:bg-[#18181B] border border-stone-200 dark:border-stone-700 text-xs leading-relaxed text-stone-900 dark:text-stone-100 focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+                                    />
+                                  ) : (
+                                    <input
+                                      type="text"
+                                      value={val}
+                                      onChange={(e) =>
+                                        updateDraftField(f.key, e.target.value)
+                                      }
+                                      className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-[#18181B] border border-stone-200 dark:border-stone-700 text-xs text-stone-900 dark:text-stone-100 focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+                                    />
+                                  )}
+                                </div>
+                              );
+                            })}
+                            <div className="space-y-1">
+                              <label className="block text-[11px] font-semibold text-stone-600 dark:text-stone-300">
+                                Tags
+                              </label>
+                              <input
+                                type="text"
+                                value={editCardTags}
+                                onChange={(e) => updateDraftTags(e.target.value)}
+                                className="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-[#18181B] border border-stone-200 dark:border-stone-700 text-xs text-stone-900 dark:text-stone-100 focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+                              />
+                            </div>
+                            <div className="flex items-center justify-between gap-2 pt-1">
+                              <div className="flex items-center gap-2">
+                                {isEdited ? (
+                                  <>
+                                    <span className="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium">
+                                      Tersimpan otomatis
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        resetCardOverride(flashcardPreviewIdx)
+                                      }
+                                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors"
+                                    >
+                                      <RotateCcw className="w-3 h-3" />
+                                      Reset Baris
+                                    </button>
+                                  </>
+                                ) : (
+                                  <span className="text-[11px] text-stone-400">
+                                    Perubahan tersimpan otomatis
+                                  </span>
+                                )}
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => saveCardOverride(true)}
+                                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-xs font-semibold transition-colors"
+                              >
+                                <Eye className="w-3.5 h-3.5" />
+                                Lihat Preview
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                        </div>
+
+                        <div className="shrink-0 flex items-center justify-between gap-2 px-4 sm:px-5 py-3 border-t border-stone-200/80 dark:border-stone-800 bg-stone-50/50 dark:bg-zinc-900/40">
+                          <button
+                            type="button"
+                            disabled={!hasPrev}
+                            onClick={() => {
+                              if (hasPrev) {
+                                openCardModal(
+                                  filteredItems[posInFiltered - 1].idx,
+                                  modalMode
+                                );
+                              }
+                            }}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-stone-200 dark:border-stone-700 text-xs font-medium text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-zinc-800 disabled:opacity-40 transition-colors"
+                          >
+                            <ChevronLeft className="w-3.5 h-3.5" />
+                            Sebelumnya
+                          </button>
+                          <span className="text-[11px] text-stone-500 dark:text-stone-400 tabular-nums">
+                            {posInFiltered >= 0
+                              ? `${posInFiltered + 1} / ${filteredItems.length}`
+                              : `1 / ${mappedPreviewItems.length}`}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={!hasNext}
+                            onClick={() => {
+                              if (hasNext) {
+                                openCardModal(
+                                  filteredItems[posInFiltered + 1].idx,
+                                  modalMode
+                                );
+                              }
+                            }}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-stone-200 dark:border-stone-700 text-xs font-medium text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-zinc-800 disabled:opacity-40 transition-colors"
+                          >
+                            Berikutnya
+                            <ChevronRight className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    </div>,
+                    document.body
+                  );
+                })()}
             </div>
           );
         })()

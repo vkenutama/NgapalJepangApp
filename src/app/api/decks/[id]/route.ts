@@ -5,7 +5,11 @@ import { getDescendantDeckIds } from "@/lib/deck-tree";
 import { getDeckTemplateMap } from "@/lib/deck-template-db";
 import { getSearchVariants } from "@/lib/search";
 import { sortNoteItems, type TermSortKey } from "@/lib/card-sort";
-import { parseFieldsJson } from "@/lib/types";
+import { parseFieldDefsJson, parseFieldsJson } from "@/lib/types";
+import {
+  parseDeckCardTemplate,
+  validateDeckCardTemplate,
+} from "@/lib/deck-field-layout";
 
 function buildDeckStateCardFilter(
   stateFilter: string,
@@ -68,6 +72,7 @@ export async function GET(
           fieldsJson: true,
           frontField: true,
           backField: true,
+          studyRolesJson: true,
         },
       },
       cards: {
@@ -516,12 +521,54 @@ export async function PATCH(
         ? null
         : parsedLimit;
 
+    let normalizedName: string | undefined;
+    if (body.name !== undefined) {
+      normalizedName = String(body.name).trim();
+      if (!normalizedName) {
+        return NextResponse.json(
+          { error: "Nama deck tidak boleh kosong" },
+          { status: 400 }
+        );
+      }
+    }
+
+    let nextParentId: string | null | undefined;
+    if (body.parentId !== undefined) {
+      nextParentId = body.parentId ? String(body.parentId).trim() : null;
+      if (nextParentId !== null) {
+        if (nextParentId === id) {
+          return NextResponse.json(
+            { error: "Deck tidak bisa dipindahkan ke dirinya sendiri" },
+            { status: 400 }
+          );
+        }
+        const targetParent = await prisma.deck.findUnique({
+          where: { id: nextParentId },
+          select: { id: true },
+        });
+        if (!targetParent) {
+          return NextResponse.json(
+            { error: "Parent deck tidak ditemukan" },
+            { status: 404 }
+          );
+        }
+        const descendants = await getDescendantDeckIds(id);
+        if (descendants.includes(nextParentId)) {
+          return NextResponse.json(
+            { error: "Deck tidak bisa dipindahkan ke dalam subdeck-nya sendiri" },
+            { status: 400 }
+          );
+        }
+      }
+    }
+
     const baseData = {
-      ...(body.name !== undefined ? { name: String(body.name).trim() } : {}),
+      ...(normalizedName !== undefined ? { name: normalizedName } : {}),
       ...(body.description !== undefined
         ? { description: body.description ? String(body.description).trim() : null }
         : {}),
       ...(body.category !== undefined ? { category: String(body.category) } : {}),
+      ...(nextParentId !== undefined ? { parentId: nextParentId } : {}),
     };
     const nextPinned =
       body.pinned !== undefined ? Boolean(body.pinned) : undefined;
@@ -534,13 +581,35 @@ export async function PATCH(
           typeof body.cardTemplateJson === "string"
             ? body.cardTemplateJson
             : JSON.stringify(body.cardTemplateJson);
-        try {
-          JSON.parse(raw);
-        } catch {
+        const templateError = validateDeckCardTemplate(raw);
+        if (templateError) {
           return NextResponse.json(
-            { error: "cardTemplateJson tidak valid" },
+            { error: templateError },
             { status: 400 }
           );
+        }
+        const template = parseDeckCardTemplate(raw);
+        if (template.roles) {
+          const subtreeIds = await getDescendantDeckIds(id);
+          const usedNoteTypes = await prisma.noteType.findMany({
+            where: { notes: { some: { deckId: { in: subtreeIds } } } },
+            select: { fieldsJson: true },
+          });
+          const availableKeys = new Set(
+            usedNoteTypes.flatMap((noteType) =>
+              parseFieldDefsJson(noteType.fieldsJson).map((field) => field.key)
+            )
+          );
+          if (availableKeys.size > 0) {
+            for (const [role, key] of Object.entries(template.roles)) {
+              if (key && !availableKeys.has(key)) {
+                return NextResponse.json(
+                  { error: `Field ${key} untuk ${role} tidak ditemukan pada tipe catatan di deck ini.` },
+                  { status: 400 }
+                );
+              }
+            }
+          }
         }
         nextCardTemplate = raw;
       }

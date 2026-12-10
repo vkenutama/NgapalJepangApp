@@ -78,12 +78,12 @@ interface DeckTreeItem extends DeckSelectItem {
 
 const STATE_BADGE: Record<number, { label: string; style: string }> = {
   0: {
-    label: "New",
+    label: "Baru",
     style:
       "bg-sky-100 text-sky-700 dark:bg-sky-500/20 dark:text-sky-300",
   },
   1: {
-    label: "Learning",
+    label: "Belajar",
     style:
       "bg-rose-100 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300",
   },
@@ -93,7 +93,7 @@ const STATE_BADGE: Record<number, { label: string; style: string }> = {
       "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300",
   },
   3: {
-    label: "Relearning",
+    label: "Belajar ulang",
     style:
       "bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300",
   },
@@ -108,7 +108,9 @@ function BrowsePageInner() {
   const [totalNotes, setTotalNotes] = useState(0);
   const [browseCounts, setBrowseCounts] = useState({ dueC: 0, weakC: 0 });
   const [decks, setDecks] = useState<DeckTreeItem[]>([]);
+  const [deckLoadError, setDeckLoadError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   // Filters
   const [kindFilter, setKindFilter] = useState<string>(initialKind);
@@ -179,14 +181,21 @@ function BrowsePageInner() {
   const loadDecks = useCallback(async () => {
     try {
       const decksRes = await fetch("/api/decks?minimal=1");
-      if (!decksRes.ok) return;
       const decksData = await decksRes.json();
+      if (!decksRes.ok) {
+        throw new Error(decksData.error || "Gagal memuat daftar deck.");
+      }
       const deckList: DeckTreeItem[] = decksData.decks ?? [];
       setDecks(deckList);
+      setDeckLoadError(null);
       if (!bulkTargetDeckId && deckList[0]) {
         setBulkTargetDeckId(deckList[0].id);
       }
-    } catch {}
+    } catch (error) {
+      setDeckLoadError(
+        error instanceof Error ? error.message : "Gagal memuat daftar deck."
+      );
+    }
   }, [bulkTargetDeckId]);
 
   useEffect(() => {
@@ -195,6 +204,7 @@ function BrowsePageInner() {
 
   const loadCollection = useCallback(async () => {
     setLoading(true);
+    setLoadError(null);
     try {
       const qs = new URLSearchParams();
       if (deckFilter && deckFilter !== "all") qs.set("deckId", deckFilter);
@@ -209,6 +219,9 @@ function BrowsePageInner() {
 
       const notesRes = await fetch(`/api/notes?${qs.toString()}`);
       const notesData = await notesRes.json();
+      if (!notesRes.ok) {
+        throw new Error(notesData.error || "Gagal memuat koleksi.");
+      }
       setNotes(notesData.notes ?? []);
       setTotalNotes(
         typeof notesData.total === "number"
@@ -221,6 +234,13 @@ function BrowsePageInner() {
           weakC: notesData.counts.weak ?? 0,
         });
       }
+    } catch (error) {
+      setNotes([]);
+      setTotalNotes(0);
+      setBrowseCounts({ dueC: 0, weakC: 0 });
+      setLoadError(
+        error instanceof Error ? error.message : "Gagal memuat koleksi."
+      );
     } finally {
       setLoading(false);
     }
@@ -394,12 +414,12 @@ function BrowsePageInner() {
   }
 
   return (
-    <div className="space-y-5">
+    <div className="max-w-5xl mx-auto space-y-5">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <Database className="w-5 h-5 text-[var(--accent)]" />
           <h1 className="text-xl sm:text-2xl font-bold font-editorial tracking-tight text-[var(--foreground)]">
-            Browse Collection
+            Jelajahi Koleksi
           </h1>
         </div>
         <span className="text-xs font-semibold px-3 py-1 rounded-full bg-[var(--surface-muted)] border border-[var(--border)] text-[var(--muted)] self-start sm:self-auto tabular-nums">
@@ -414,13 +434,14 @@ function BrowsePageInner() {
           <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[var(--surface-muted)] border border-[var(--border)]">
             {[
               { id: "all", label: "Semua" },
-              { id: "kotoba", label: "Vocab" },
+              { id: "kotoba", label: "Kotoba" },
               { id: "bunpou", label: "Bunpou" },
-              { id: "custom", label: "Custom" },
+              { id: "custom", label: "Kustom" },
             ].map((t) => (
               <button
                 key={t.id}
                 type="button"
+                aria-pressed={kindFilter === t.id}
                 onClick={() => setKindFilter(t.id)}
                 className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
                   kindFilter === t.id
@@ -442,6 +463,18 @@ function BrowsePageInner() {
               allowRootOption
               rootLabel="Semua Deck"
             />
+            {deckLoadError && (
+              <div className="mt-1 flex items-center gap-2 text-[11px] text-rose-700 dark:text-rose-300">
+                <span>{deckLoadError}</span>
+                <button
+                  type="button"
+                  onClick={() => void loadDecks()}
+                  className="font-semibold underline underline-offset-2"
+                >
+                  Coba lagi
+                </button>
+              </div>
+            )}
           </div>
         </div>
 
@@ -461,7 +494,7 @@ function BrowsePageInner() {
                   },
                   {
                     value: "due",
-                    label: `Due (${browseCounts.dueC})`,
+                    label: `Jatuh tempo (${browseCounts.dueC})`,
                     icon: <Clock className="w-3.5 h-3.5 text-rose-500" />,
                   },
                   {
@@ -486,7 +519,7 @@ function BrowsePageInner() {
                   },
                   {
                     value: "suspended",
-                    label: "Suspended",
+                    label: "Ditangguhkan",
                     icon: <PauseCircle className="w-3.5 h-3.5 text-stone-400" />,
                   },
                 ]}
@@ -530,6 +563,7 @@ function BrowsePageInner() {
               <button
                 key={lvl}
                 type="button"
+                aria-pressed={jlptFilter === lvl}
                 onClick={() => setJlptFilter(lvl)}
                 className={`px-2 py-1 rounded-full text-[11px] font-medium transition-colors ${
                   jlptFilter === lvl
@@ -545,7 +579,7 @@ function BrowsePageInner() {
       </div>
 
       {/* Full-Width Search & Collection List */}
-      <div className="space-y-3">
+      <div className="space-y-3 pb-8">
           {/* Search & Selection Bar */}
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative flex-1 min-w-[200px]">
@@ -554,6 +588,7 @@ function BrowsePageInner() {
                 type="text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
+                aria-label="Cari istilah di koleksi"
                 placeholder="Cari kata, pola bunpou, arti, contoh, atau tag..."
                 className="w-full pl-9 pr-4 py-2 rounded-full bg-white dark:bg-[#18181B] border border-stone-200 dark:border-stone-800 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
               />
@@ -613,6 +648,21 @@ function BrowsePageInner() {
                   className="h-28 rounded-2xl bg-stone-200/60 dark:bg-stone-800/50 animate-pulse"
                 />
               ))}
+            </div>
+          ) : loadError ? (
+            <div
+              role="alert"
+              className="flex flex-col items-start gap-2 rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800 dark:border-rose-900 dark:bg-rose-950/30 dark:text-rose-200"
+            >
+              <span>{loadError}</span>
+              <button
+                type="button"
+                onClick={() => void loadCollection()}
+                className="inline-flex items-center gap-1.5 font-semibold underline underline-offset-2"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                Coba lagi
+              </button>
             </div>
           ) : filteredNotes.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-stone-300 dark:border-stone-800 p-10 text-center text-sm text-stone-500">
@@ -739,7 +789,7 @@ function BrowsePageInner() {
                               className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold tabular-nums ${pillStyle}`}
                             >
                               {card?.suspended
-                                ? "Suspended"
+                                ? "Ditangguhkan"
                                 : dueInfo.shortLabel
                                   ? `${badge.label} · ${dueInfo.shortLabel}`
                                   : badge.label}
@@ -880,9 +930,9 @@ function BrowsePageInner() {
             </div>
           )}
 
-          {/* Fixed Floating Pagination Controls (matching Deck View) */}
+          {/* Pagination stays in document flow so it never covers results. */}
           {filteredNotes.length > 0 && selectedIds.length === 0 && (
-            <div className="fixed bottom-24 md:bottom-6 left-1/2 -translate-x-1/2 z-30 w-[calc(100%-1.5rem)] max-w-3xl rounded-2xl bg-white/95 dark:bg-[#18181B]/95 backdrop-blur-md border border-stone-200 dark:border-stone-700 shadow-2xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs tabular-nums">
+            <div className="mx-auto mt-4 mb-6 flex w-full max-w-3xl flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3 text-xs tabular-nums shadow-xs">
               <div className="flex items-center gap-2">
                 {totalBrowsePages > 1 && (
                   <>

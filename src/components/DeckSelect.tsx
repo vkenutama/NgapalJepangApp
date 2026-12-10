@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   Check,
@@ -68,6 +68,7 @@ export function DeckSelect({
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const panelId = useId();
 
   const canCreate = allowCreate || Boolean(onDeckCreated);
 
@@ -214,6 +215,8 @@ export function DeckSelect({
     <div ref={containerRef} className="relative">
       <button
         type="button"
+        aria-expanded={open}
+        aria-controls={open ? panelId : undefined}
         onClick={() => {
           setOpen((v) => !v);
           setSearch("");
@@ -252,6 +255,9 @@ export function DeckSelect({
 
       {open && (
         <div
+          id={panelId}
+          role="group"
+          aria-label="Daftar deck"
           className={`absolute left-0 right-0 z-50 rounded-2xl bg-[var(--surface)] border border-[var(--border)] shadow-xl ${
             creatingMode ? "overflow-visible" : "overflow-hidden"
           } ${
@@ -420,36 +426,42 @@ export function DeckSelect({
                       <div
                         key={d.id}
                         style={{ paddingLeft: `${10 + d.depth * 14}px` }}
-                        className={`w-full flex items-center justify-between gap-1.5 pr-2.5 py-2 rounded-xl text-xs transition-colors cursor-pointer ${
-                          isSelected
-                            ? "bg-[var(--accent-soft)] text-[var(--accent)] font-semibold"
-                            : "text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800/70"
-                        }`}
-                        onClick={() => {
-                          onChange(d.id);
-                          setOpen(false);
-                        }}
+                        className="flex items-center gap-1.5"
                       >
-                        <span className="flex items-center gap-1.5 min-w-0">
-                          {hasChildren && !search.trim() ? (
-                            <button
-                              type="button"
-                              onClick={(e) => toggleExpand(d.id, e)}
-                              title={isExpanded ? "Sembunyikan subdeck" : "Tampilkan subdeck"}
-                              aria-label={isExpanded ? "Sembunyikan subdeck" : "Tampilkan subdeck"}
-                              className="p-0.5 rounded-md text-stone-400 hover:text-stone-800 dark:hover:text-stone-100 hover:bg-stone-200/70 dark:hover:bg-stone-700/70 transition-colors shrink-0"
-                            >
-                              {isExpanded ? (
-                                <ChevronDown className="w-3.5 h-3.5" />
-                              ) : (
-                                <ChevronRight className="w-3.5 h-3.5" />
-                              )}
-                            </button>
-                          ) : d.depth > 0 ? (
-                            <span className="text-stone-400 text-[11px] pl-1">↳</span>
-                          ) : (
-                            <Layers className="w-3.5 h-3.5 text-stone-400 shrink-0" />
-                          )}
+                        {hasChildren && !search.trim() ? (
+                          <button
+                            type="button"
+                            onClick={(e) => toggleExpand(d.id, e)}
+                            title={isExpanded ? "Sembunyikan subdeck" : "Tampilkan subdeck"}
+                            aria-label={isExpanded ? `Sembunyikan subdeck ${d.name}` : `Tampilkan subdeck ${d.name}`}
+                            aria-expanded={isExpanded}
+                            className="p-0.5 rounded-md text-stone-400 hover:text-stone-800 dark:hover:text-stone-100 hover:bg-stone-200/70 dark:hover:bg-stone-700/70 transition-colors shrink-0"
+                          >
+                            {isExpanded ? (
+                              <ChevronDown className="w-3.5 h-3.5" />
+                            ) : (
+                              <ChevronRight className="w-3.5 h-3.5" />
+                            )}
+                          </button>
+                        ) : d.depth > 0 ? (
+                          <span aria-hidden="true" className="text-stone-400 text-[11px] pl-1">↳</span>
+                        ) : (
+                          <Layers className="w-3.5 h-3.5 text-stone-400 shrink-0" />
+                        )}
+                        <button
+                          type="button"
+                          aria-pressed={isSelected}
+                          onClick={() => {
+                            onChange(d.id);
+                            setOpen(false);
+                          }}
+                          className={`min-w-0 flex-1 flex items-center justify-between gap-1.5 pr-2.5 py-2 rounded-xl text-xs text-left transition-colors ${
+                            isSelected
+                              ? "bg-[var(--accent-soft)] text-[var(--accent)] font-semibold"
+                              : "text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800/70"
+                          }`}
+                        >
+                          <span className="flex items-center gap-1.5 min-w-0">
                           <span
                             className={`w-1.5 h-1.5 rounded-full shrink-0 ${
                               CAT_DOT[cat] ?? CAT_DOT.mixed
@@ -481,6 +493,7 @@ export function DeckSelect({
                             <Check className="w-3.5 h-3.5 text-[var(--accent)]" />
                           )}
                         </span>
+                        </button>
                       </div>
                     );
                   })

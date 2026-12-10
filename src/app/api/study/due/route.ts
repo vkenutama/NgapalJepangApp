@@ -255,6 +255,7 @@ export async function GET(req: NextRequest) {
               backField: true,
               kind: true,
               fieldsJson: true,
+              studyRolesJson: true,
             },
           },
         },

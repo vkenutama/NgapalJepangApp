@@ -19,6 +19,7 @@ import {
   Columns3,
   Copy,
   FileText,
+  FilePlus2,
   FolderInput,
   FolderPlus,
   GraduationCap,
@@ -27,10 +28,10 @@ import {
   Layers,
   LayoutList,
   MoreHorizontal,
+  MoreVertical,
   Package,
   PauseCircle,
   Pencil,
-  Play,
   PlayCircle,
   Plus,
   RotateCcw,
@@ -49,6 +50,12 @@ import {
 } from "lucide-react";
 import { CardProgressModal } from "@/components/CardProgressModal";
 import { useConfirm } from "@/components/ConfirmDialogProvider";
+import {
+  DeckMoveModal,
+  DeckRenameModal,
+  NoteMoveModal,
+  getClientDescendantIds,
+} from "@/components/DeckActionModals";
 import { DeckSelect, type DeckSelectItem } from "@/components/DeckSelect";
 import { FuriganaText } from "@/components/FuriganaText";
 import { MeaningText } from "@/components/MeaningText";
@@ -131,6 +138,7 @@ interface DeckDetail {
   name: string;
   description: string | null;
   category: string;
+  parentId?: string | null;
   dailyReviewLimit?: number | null;
   cardTemplateJson?: string | null;
   breadcrumbs?: { id: string; name: string }[];
@@ -165,12 +173,12 @@ interface DeckDetail {
 
 const STATE_BADGE: Record<number, { label: string; style: string }> = {
   0: {
-    label: "New cards",
+    label: "Baru",
     style:
       "bg-sky-100 text-sky-700 dark:bg-sky-500/20 dark:text-sky-300",
   },
   1: {
-    label: "Learning",
+    label: "Belajar",
     style:
       "bg-rose-100 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300",
   },
@@ -180,7 +188,7 @@ const STATE_BADGE: Record<number, { label: string; style: string }> = {
       "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300",
   },
   3: {
-    label: "Relearning",
+    label: "Belajar ulang",
     style:
       "bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300",
   },
@@ -274,7 +282,11 @@ export default function DeckDetailPage() {
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
   const [editFields, setEditFields] = useState<Record<string, string>>({});
   const [editTags, setEditTags] = useState("");
-  const [editDeckId, setEditDeckId] = useState("");
+  const [moveNoteTarget, setMoveNoteTarget] = useState<{
+    id: string;
+    label: string;
+    deckId: string;
+  } | null>(null);
   const [savingEdit, setSavingEdit] = useState(false);
   const [newEditFieldName, setNewEditFieldName] = useState("");
 
@@ -285,6 +297,7 @@ export default function DeckDetailPage() {
   >({});
   const [savingTemplate, setSavingTemplate] = useState(false);
   const [templateSavedMsg, setTemplateSavedMsg] = useState<string | null>(null);
+  const [templateErrorMsg, setTemplateErrorMsg] = useState<string | null>(null);
   const [cardFieldLayouts, setCardFieldLayouts] = useState<
     Record<string, FieldLayoutMap>
   >({});
@@ -313,8 +326,18 @@ export default function DeckDetailPage() {
     nextLayout: FieldLayoutMap,
     nextRoles: Partial<StudyFieldRoles>
   ) {
+    if (
+      nextRoles.frontField &&
+      nextRoles.meaningField &&
+      nextRoles.frontField === nextRoles.meaningField
+    ) {
+      setTemplateErrorMsg("Field prompt dan jawaban harus berbeda.");
+      setTemplateSavedMsg(null);
+      return;
+    }
     setSavingTemplate(true);
     setTemplateSavedMsg(null);
+    setTemplateErrorMsg(null);
     const payload: DeckCardTemplate = {
       ...(Object.keys(nextLayout).length > 0 ? { fieldLayout: nextLayout } : {}),
       ...(Object.keys(nextRoles).length > 0 ? { roles: nextRoles } : {}),
@@ -329,7 +352,12 @@ export default function DeckDetailPage() {
       });
       if (res.ok) {
         setTemplateSavedMsg("Template deck tersimpan untuk tampilan & Smart Review.");
+      } else {
+        const data = await res.json().catch(() => ({}));
+        setTemplateErrorMsg(data.error || "Template deck tidak valid.");
       }
+    } catch {
+      setTemplateErrorMsg("Gagal menyimpan template deck.");
     } finally {
       setSavingTemplate(false);
     }
@@ -340,6 +368,7 @@ export default function DeckDetailPage() {
     value: string | undefined
   ) {
     setTemplateSavedMsg(null);
+    setTemplateErrorMsg(null);
     setDeckStudyRoles((prev) => {
       const next = { ...prev };
       if (value === undefined) {
@@ -425,11 +454,46 @@ export default function DeckDetailPage() {
   const [deckNameInput, setDeckNameInput] = useState("");
   const [deckDescInput, setDeckDescInput] = useState("");
   const [deckCategoryInput, setDeckCategoryInput] = useState("mixed");
+  const [deckParentInput, setDeckParentInput] = useState("");
   const [limitInput, setLimitInput] = useState("");
   const [savingLimit, setSavingLimit] = useState(false);
   const [limitError, setLimitError] = useState("");
+  const [renameTarget, setRenameTarget] = useState<{
+    id: string;
+    name: string;
+  } | null>(null);
+  const [moveTarget, setMoveTarget] = useState<{
+    id: string;
+    name: string;
+    parentId?: string | null;
+  } | null>(null);
+  const [openSubMenuId, setOpenSubMenuId] = useState<string | null>(null);
   const [showScrollTop, setShowScrollTop] = useState(false);
   const [progressNoteId, setProgressNoteId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (params.id) {
+      try {
+        localStorage.setItem("ngapal:lastDeckId", params.id);
+      } catch {
+        // ignore storage errors
+      }
+    }
+  }, [params.id]);
+
+  useEffect(() => {
+    if (!openSubMenuId) return;
+    const close = () => setOpenSubMenuId(null);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpenSubMenuId(null);
+    };
+    window.addEventListener("click", close);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("click", close);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [openSubMenuId]);
 
   useEffect(() => {
     const onScroll = () => setShowScrollTop(window.scrollY > 280);
@@ -568,7 +632,6 @@ export default function DeckDetailPage() {
     setEditingNoteId(note.id);
     setEditFields(parseFieldsJson(note.fieldsJson));
     setEditTags(note.tags);
-    setEditDeckId(note.deck?.id ?? params.id);
     setNewEditFieldName("");
   }
 
@@ -582,7 +645,6 @@ export default function DeckDetailPage() {
         body: JSON.stringify({
           fields: editFields,
           tags: editTags,
-          ...(editDeckId ? { deckId: editDeckId } : {}),
         }),
       });
       if (res.ok) {
@@ -713,6 +775,23 @@ export default function DeckDetailPage() {
     if (res.ok) router.push("/");
   }
 
+  async function handleDeleteSubdeck(sub: SubdeckItem) {
+    if (
+      !(await confirmDialog({
+        title: `Hapus subdeck "${sub.name}"?`,
+        message: `Subdeck ini memiliki ${sub.cardCount} kartu dan ${sub.subdeckCount} subdeck. Semua data di dalamnya akan ikut terhapus.`,
+        confirmLabel: "Hapus Subdeck",
+        variant: "danger",
+      }))
+    ) {
+      return;
+    }
+    const res = await fetch(`/api/decks/${sub.id}`, { method: "DELETE" });
+    if (res.ok) {
+      await loadDeck();
+    }
+  }
+
   async function handleCreateSubdeck(e: React.FormEvent) {
     e.preventDefault();
     if (!subName.trim() || !deck) return;
@@ -763,6 +842,12 @@ export default function DeckDetailPage() {
     }
     return { total: notes.length, newC, learnC, revC, dueC, weakC, leechC, starredC };
   }, [deck?.noteCounts, deck?.notes]);
+
+  const validParentDecks = useMemo(() => {
+    if (!deck) return allDecks;
+    const excluded = getClientDescendantIds(deck.id, allDecks);
+    return allDecks.filter((d) => !excluded.has(d.id));
+  }, [allDecks, deck]);
 
   const filteredNotes = deck?.notes ?? [];
   const totalFilteredCount = deck?.totalFilteredNotes ?? filteredNotes.length;
@@ -829,6 +914,7 @@ export default function DeckDetailPage() {
     setDeckNameInput(deck?.name ?? "");
     setDeckDescInput(deck?.description ?? "");
     setDeckCategoryInput(deck?.category ?? "mixed");
+    setDeckParentInput(deck?.parentId ?? "");
     setLimitInput(
       deck?.stats?.dailyReviewLimit != null
         ? String(deck.stats.dailyReviewLimit)
@@ -855,6 +941,7 @@ export default function DeckDetailPage() {
           name: trimmedName,
           description: deckDescInput.trim(),
           category: deckCategoryInput,
+          parentId: deckParentInput || null,
           dailyReviewLimit: nextLimit,
         }),
       });
@@ -873,7 +960,7 @@ export default function DeckDetailPage() {
   }
 
   return (
-    <div className="space-y-7">
+    <div className="space-y-7 pb-24 md:pb-20">
       {/* Header & Breadcrumb */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="space-y-2.5">
@@ -901,26 +988,6 @@ export default function DeckDetailPage() {
             <h1 className="text-xl sm:text-2xl font-bold font-editorial tracking-tight">
               {deck.name}
             </h1>
-            {deck.stats &&
-              (readyToday > 0 ? (
-                <span
-                  title={
-                    onlyRelearningLeft
-                      ? `${learningDueToday} kartu Learning/Relearning perlu diulang sekarang`
-                      : `${readyToday} Siap Direview (${deck.stats.dueCount} jatuh tempo + ${deck.stats.newCount} kartu baru)`
-                  }
-                  aria-label={`${readyToday} Siap Direview`}
-                  className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#FF393E] text-white text-xs font-bold tabular-nums shadow-sm"
-                >
-                  <Clock className="w-3.5 h-3.5" />
-                  <span>{readyToday}</span>
-                </span>
-              ) : (
-                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-xs font-semibold">
-                  <CheckCircle2 className="w-3.5 h-3.5" />
-                  <span>Selesai Hari Ini</span>
-                </span>
-              ))}
           </div>
           {deck.description && (
             <p className="text-sm text-stone-500 dark:text-stone-400">
@@ -928,38 +995,38 @@ export default function DeckDetailPage() {
             </p>
           )}
           {deck.stats && (
-            <div className="flex flex-wrap items-center gap-2 pt-0.5 text-xs">
+            <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-xs tabular-nums">
               <span
                 title={`${deck.stats.cardCount} Total Kartu`}
                 aria-label={`${deck.stats.cardCount} Total Kartu`}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-stone-100 text-stone-600 dark:bg-stone-800 dark:text-stone-300 font-medium tabular-nums"
+                className="inline-flex items-center gap-1.5 rounded-full border border-[var(--accent)]/20 bg-[var(--accent-soft)] px-2.5 py-1 font-medium text-[var(--accent)]"
               >
-                <Layers className="w-3.5 h-3.5" />
-                <span>{deck.stats.cardCount} Cards</span>
+                <Layers className="w-3.5 h-3.5 text-[var(--accent)]" aria-hidden="true" />
+                <span>{deck.stats.cardCount} kartu</span>
               </span>
               <span
                 title={`${deck.stats.newCount} Kartu Baru`}
                 aria-label={`${deck.stats.newCount} Kartu Baru`}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-sky-50 text-sky-700 dark:bg-sky-500/15 dark:text-sky-300 font-semibold tabular-nums"
+                className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface-muted)] px-2.5 py-1 font-medium text-[var(--muted)]"
               >
-                <Sparkles className="w-3.5 h-3.5" />
-                <span>{deck.stats.newCount}</span>
+                <FilePlus2 className="w-3.5 h-3.5 text-[var(--muted)]" aria-hidden="true" />
+                <span>{deck.stats.newCount} baru</span>
               </span>
               <span
-                title={`${deck.stats.learningCount} Salah / Belajar`}
-                aria-label={`${deck.stats.learningCount} Salah / Belajar`}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-rose-50 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300 font-semibold tabular-nums"
+                title={`${deck.stats.learningCount} Sedang Belajar`}
+                aria-label={`${deck.stats.learningCount} Sedang Belajar`}
+                className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface-muted)] px-2.5 py-1 font-medium text-[var(--muted)]"
               >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span>{deck.stats.learningCount}</span>
+                <BookOpen className="w-3.5 h-3.5 text-[var(--muted)]" aria-hidden="true" />
+                <span>{deck.stats.learningCount} belajar</span>
               </span>
               <span
-                title={`${deck.stats.reviewDueCount} Sisa Review`}
-                aria-label={`${deck.stats.reviewDueCount} Sisa Review`}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300 font-semibold tabular-nums"
+                title={`${deck.stats.reviewDueCount} Kartu Review Jatuh Tempo`}
+                aria-label={`${deck.stats.reviewDueCount} Kartu Review Jatuh Tempo`}
+                className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface-muted)] px-2.5 py-1 font-medium text-[var(--muted)]"
               >
-                <CheckCircle2 className="w-3.5 h-3.5" />
-                <span>{deck.stats.reviewDueCount}</span>
+                <RotateCcw className="w-3.5 h-3.5 text-[var(--muted)]" aria-hidden="true" />
+                <span>{deck.stats.reviewDueCount} review</span>
               </span>
             </div>
           )}
@@ -1013,105 +1080,75 @@ export default function DeckDetailPage() {
                   </button>
                 </div>
 
-                {/* Clean Geometric Circular Wheel */}
-                <div className="relative mx-auto w-72 h-72 sm:w-80 sm:h-80">
-                  <div className="grid grid-cols-2 grid-rows-2 gap-px w-full h-full rounded-full overflow-hidden bg-stone-200 dark:bg-stone-800 border-2 border-stone-200 dark:border-stone-800 shadow-inner">
-                    {/* Top-Left: Review FSRS */}
-                    {(deck.subdecks?.length ?? 0) > 0 ? (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setShowModePicker(false);
-                          setShowStudyPicker(true);
-                        }}
-                        className="group bg-white dark:bg-[#18181B] hover:bg-indigo-50/90 dark:hover:bg-indigo-950/60 flex flex-col items-center justify-center gap-1 pt-6 pr-3 pb-4 pl-7 transition-colors"
-                      >
-                        <div className="w-9 h-9 rounded-full bg-indigo-100 dark:bg-indigo-500/20 text-indigo-600 dark:text-indigo-300 flex items-center justify-center group-hover:scale-110 transition-transform">
-                          <GraduationCap className="w-4 h-4" />
-                        </div>
-                        <span className="text-xs font-bold text-stone-900 dark:text-stone-100">
-                          Review FSRS
-                        </span>
-                        <span className="text-[10px] text-stone-500 dark:text-stone-400 tabular-nums">
-                          {readyToday > 0 ? `${readyToday} siap • Pilih Subdeck` : "Pilih Subdeck"}
-                        </span>
-                      </button>
-                    ) : (
-                      <Link
-                        href={`/study/${deck.id}?mode=fsrs`}
-                        onClick={() => setShowModePicker(false)}
-                        className="group bg-white dark:bg-[#18181B] hover:bg-indigo-50/90 dark:hover:bg-indigo-950/60 flex flex-col items-center justify-center gap-1 pt-6 pr-3 pb-4 pl-7 transition-colors"
-                      >
-                        <div className="w-9 h-9 rounded-full bg-indigo-100 dark:bg-indigo-500/20 text-indigo-600 dark:text-indigo-300 flex items-center justify-center group-hover:scale-110 transition-transform">
-                          <GraduationCap className="w-4 h-4" />
-                        </div>
-                        <span className="text-xs font-bold text-stone-900 dark:text-stone-100">
-                          Review FSRS
-                        </span>
-                        <span className="text-[10px] font-semibold text-indigo-600 dark:text-indigo-400 tabular-nums">
-                          {onlyRelearningLeft
-                            ? `${learningDueToday} perlu diulang`
-                            : `${readyToday} siap review`}
-                        </span>
-                      </Link>
-                    )}
-
-                    {/* Top-Right: Belajar Kotoba */}
-                    <Link
-                      href={`/learn/${deck.id}`}
-                      onClick={() => setShowModePicker(false)}
-                      className="group bg-white dark:bg-[#18181B] hover:bg-emerald-50/90 dark:hover:bg-emerald-950/60 flex flex-col items-center justify-center gap-1 pt-6 pl-3 pb-4 pr-7 transition-colors"
+                <div className="space-y-2">
+                  {(deck.subdecks?.length ?? 0) > 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowModePicker(false);
+                        setShowStudyPicker(true);
+                      }}
+                      className="study-mode-option group flex min-h-16 w-full items-center gap-3 rounded-2xl border border-stone-200 bg-white px-3.5 py-3 text-left transition-all duration-200 ease-out hover:border-indigo-300 hover:bg-indigo-50/60 hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 motion-reduce:transition-none dark:border-stone-700 dark:bg-[#18181B] dark:hover:border-indigo-500/50 dark:hover:bg-indigo-950/30"
                     >
-                      <div className="w-9 h-9 rounded-full bg-emerald-100 dark:bg-emerald-500/20 text-emerald-600 dark:text-emerald-300 flex items-center justify-center group-hover:scale-110 transition-transform">
-                        <BookOpen className="w-4 h-4" />
-                      </div>
-                      <span className="text-xs font-bold text-stone-900 dark:text-stone-100">
-                        Belajar
+                      <span className="study-mode-icon flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-indigo-100 text-indigo-800 dark:bg-indigo-500/20 dark:text-indigo-200">
+                        <GraduationCap className="h-5 w-5" />
                       </span>
-                      <span className="text-[10px] text-stone-500 dark:text-stone-400">
-                        Fokus Kotoba
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-sm font-semibold text-stone-900 dark:text-stone-100">Review FSRS</span>
+                        <span className="mt-0.5 block text-xs text-stone-500 dark:text-stone-400">Pilih subdeck yang ingin direview</span>
                       </span>
-                    </Link>
-
-                    {/* Bottom-Left: Extra / Ahead */}
+                      <span className="shrink-0 text-xs font-semibold tabular-nums text-indigo-700 dark:text-indigo-300">{readyToday} kartu</span>
+                    </button>
+                  ) : (
                     <Link
-                      href={`/study/${deck.id}?mode=extra_ahead`}
+                      href={`/study/${deck.id}?mode=fsrs`}
                       onClick={() => setShowModePicker(false)}
-                      className="group bg-white dark:bg-[#18181B] hover:bg-rose-50/90 dark:hover:bg-rose-950/60 flex flex-col items-center justify-center gap-1 pb-7 pr-3 pt-3 pl-7 transition-colors"
+                      className="study-mode-option group flex min-h-16 items-center gap-3 rounded-2xl border border-stone-200 bg-white px-3.5 py-3 transition-all duration-200 ease-out hover:border-indigo-300 hover:bg-indigo-50/60 hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 motion-reduce:transition-none dark:border-stone-700 dark:bg-[#18181B] dark:hover:border-indigo-500/50 dark:hover:bg-indigo-950/30"
                     >
-                      <div className="w-9 h-9 rounded-full bg-rose-100 dark:bg-rose-500/20 text-rose-600 dark:text-rose-300 flex items-center justify-center group-hover:scale-110 transition-transform">
-                        <Zap className="w-4 h-4" />
-                      </div>
-                      <span className="text-xs font-bold text-stone-900 dark:text-stone-100">
-                        Extra Ahead
+                      <span className="study-mode-icon flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-indigo-100 text-indigo-800 dark:bg-indigo-500/20 dark:text-indigo-200"><GraduationCap className="h-5 w-5" /></span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-sm font-semibold text-stone-900 dark:text-stone-100">Review FSRS</span>
+                        <span className="mt-0.5 block text-xs text-stone-500 dark:text-stone-400">{onlyRelearningLeft ? `${learningDueToday} kartu perlu diulang` : "Kartu yang sudah jatuh tempo"}</span>
                       </span>
-                      <span className="text-[10px] text-stone-500 dark:text-stone-400">
-                        Review Lebih Awal
-                      </span>
+                      <span className="shrink-0 text-xs font-semibold tabular-nums text-indigo-700 dark:text-indigo-300">{readyToday} kartu</span>
                     </Link>
+                  )}
 
-                    {/* Bottom-Right: Knowt Mode */}
-                    <Link
-                      href={`/study/${deck.id}?mode=free`}
-                      onClick={() => setShowModePicker(false)}
-                      className="group bg-white dark:bg-[#18181B] hover:bg-teal-50/90 dark:hover:bg-teal-950/60 flex flex-col items-center justify-center gap-1 pb-7 pl-3 pt-3 pr-7 transition-colors"
-                    >
-                      <div className="w-9 h-9 rounded-full bg-teal-100 dark:bg-teal-500/20 text-teal-600 dark:text-teal-300 flex items-center justify-center group-hover:scale-110 transition-transform">
-                        <Sparkles className="w-4 h-4" />
-                      </div>
-                      <span className="text-xs font-bold text-stone-900 dark:text-stone-100">
-                        Knowt Mode
-                      </span>
-                      <span className="text-[10px] text-stone-500 dark:text-stone-400">
-                        Latihan Bebas
-                      </span>
-                    </Link>
-                  </div>
+                  <Link
+                    href={`/learn/${deck.id}`}
+                    onClick={() => setShowModePicker(false)}
+                    className="study-mode-option group flex min-h-16 items-center gap-3 rounded-2xl border border-stone-200 bg-white px-3.5 py-3 transition-all duration-200 ease-out hover:border-emerald-300 hover:bg-emerald-50/60 hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 motion-reduce:transition-none dark:border-stone-700 dark:bg-[#18181B] dark:hover:border-emerald-500/50 dark:hover:bg-emerald-950/30"
+                  >
+                    <span className="study-mode-icon flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-200"><BookOpen className="h-5 w-5" /></span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-sm font-semibold text-stone-900 dark:text-stone-100">Belajar terpandu</span>
+                      <span className="mt-0.5 block text-xs text-stone-500 dark:text-stone-400">Kenali kartu baru secara bertahap</span>
+                    </span>
+                  </Link>
 
-                  {/* Center Wheel Hub */}
-                  <div className="pointer-events-none absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-12 h-12 rounded-full bg-white dark:bg-[#18181B] border-2 border-stone-200 dark:border-stone-700 shadow-md flex items-center justify-center">
-                    <Play className="w-4 h-4 text-indigo-600 dark:text-indigo-400 ml-0.5" />
-                  </div>
+                  <Link
+                    href={`/study/${deck.id}?mode=extra_ahead`}
+                    onClick={() => setShowModePicker(false)}
+                    className="study-mode-option group flex min-h-16 items-center gap-3 rounded-2xl border border-stone-200 bg-white px-3.5 py-3 transition-all duration-200 ease-out hover:border-rose-300 hover:bg-rose-50/60 hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400 motion-reduce:transition-none dark:border-stone-700 dark:bg-[#18181B] dark:hover:border-rose-500/50 dark:hover:bg-rose-950/30"
+                  >
+                    <span className="study-mode-icon flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-rose-100 text-rose-800 dark:bg-rose-500/20 dark:text-rose-200"><Zap className="h-5 w-5" /></span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-sm font-semibold text-stone-900 dark:text-stone-100">Review lebih awal</span>
+                      <span className="mt-0.5 block text-xs text-stone-500 dark:text-stone-400">Tinjau kartu sebelum jatuh tempo</span>
+                    </span>
+                  </Link>
+
+                  <Link
+                    href={`/study/${deck.id}?mode=free`}
+                    onClick={() => setShowModePicker(false)}
+                    className="study-mode-option group flex min-h-16 items-center gap-3 rounded-2xl border border-stone-200 bg-white px-3.5 py-3 transition-all duration-200 ease-out hover:border-teal-300 hover:bg-teal-50/60 hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400 motion-reduce:transition-none dark:border-stone-700 dark:bg-[#18181B] dark:hover:border-teal-500/50 dark:hover:bg-teal-950/30"
+                  >
+                    <span className="study-mode-icon flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-teal-100 text-teal-800 dark:bg-teal-500/20 dark:text-teal-300"><Sparkles className="h-5 w-5" /></span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-sm font-semibold text-stone-900 dark:text-stone-100">Latihan bebas</span>
+                      <span className="mt-0.5 block text-xs text-stone-500 dark:text-stone-400">Latihan tanpa mengubah jadwal review</span>
+                    </span>
+                  </Link>
                 </div>
 
                 {/* Today's Review Summary Strip */}
@@ -1135,19 +1172,15 @@ export default function DeckDetailPage() {
                           </>
                         )}
                       </div>
-                      <div className="flex items-center gap-3 text-[11px] text-stone-500 dark:text-stone-400 tabular-nums">
-                        <span title="Jatuh tempo" className="inline-flex items-center gap-1">
-                          <RotateCcw className="w-3 h-3 text-rose-500/85" />
-                          {deck.stats.dueCount}
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-stone-500 dark:text-stone-400 tabular-nums">
+                        <span title={`${reviewedTodayCount} dari ${effectiveDailyLimit} review harian` }>
+                          Hari ini {reviewedTodayCount}/{effectiveDailyLimit} review
                         </span>
-                        <span title="Kartu baru" className="inline-flex items-center gap-1">
-                          <Sparkles className="w-3 h-3 text-sky-500/85" />
-                          {deck.stats.newCount}
-                        </span>
-                        <span title="Selesai hari ini" className="inline-flex items-center gap-1">
-                          <CheckCircle2 className="w-3 h-3 text-emerald-500/85" />
-                          {reviewedTodayCount}/{effectiveDailyLimit}
-                        </span>
+                        {readyToday > 0 && (
+                          <span>
+                            {deck.stats.dueCount} jatuh tempo · {deck.stats.newCount} baru
+                          </span>
+                        )}
                       </div>
                     </div>
                     <span
@@ -1207,26 +1240,14 @@ export default function DeckDetailPage() {
               </div>
             </div>
           )}
-          <button
-            type="button"
-            onClick={openLimitModal}
-            title="Pengaturan Deck"
-            aria-label="Pengaturan Deck"
-            className={`w-9 h-9 rounded-xl border inline-flex items-center justify-center shadow-xs transition-colors ${
-              deck.stats?.dailyReviewLimit != null
-                ? "bg-indigo-50 border-indigo-200 text-indigo-700 hover:bg-indigo-100 dark:bg-[#1e1f33] dark:border-indigo-500/40 dark:text-indigo-300 dark:hover:bg-[#262842]"
-                : "bg-white dark:bg-[#18181B] border-stone-200 dark:border-stone-700 text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-zinc-800"
-            }`}
-          >
-            <Settings className="w-4 h-4" />
-          </button>
           <Link
             href={`/quick-add?deckId=${deck.id}`}
             title="Tambah Kartu"
             aria-label="Tambah Kartu"
-            className="w-9 h-9 rounded-xl border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#18181B] text-stone-700 dark:text-stone-200 flex items-center justify-center shadow-xs hover:bg-stone-100 dark:hover:bg-zinc-800 transition-colors"
+            className="h-9 px-3 rounded-xl border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#18181B] text-stone-700 dark:text-stone-200 inline-flex items-center gap-1.5 text-xs font-medium shadow-xs hover:bg-stone-100 dark:hover:bg-zinc-800 transition-colors"
           >
             <Plus className="w-4 h-4" />
+            <span className="hidden sm:inline">Tambah</span>
           </Link>
           <div className="relative">
             <button
@@ -1235,44 +1256,90 @@ export default function DeckDetailPage() {
                 e.stopPropagation();
                 setExportMenuOpen((v) => !v);
               }}
-              title="Export ke Anki"
-              aria-label="Export ke Anki"
-              className="w-9 h-9 rounded-xl border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#18181B] text-stone-700 dark:text-stone-200 flex items-center justify-center shadow-xs hover:bg-stone-100 dark:hover:bg-zinc-800 transition-colors"
+              title="Opsi Deck"
+              aria-label="Opsi Deck"
+              className={`w-9 h-9 rounded-xl border flex items-center justify-center shadow-xs transition-colors ${
+                exportMenuOpen
+                  ? "border-indigo-300 bg-indigo-50 text-indigo-700 dark:border-indigo-500/40 dark:bg-[#1e1f33] dark:text-indigo-300"
+                  : "border-stone-200 dark:border-stone-700 bg-white dark:bg-[#18181B] text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-zinc-800"
+              }`}
             >
-              <Upload className="w-4 h-4" />
+              <MoreHorizontal className="w-4 h-4" />
             </button>
             {exportMenuOpen && (
               <div
                 onClick={(e) => e.stopPropagation()}
-                className="absolute right-0 top-11 z-30 w-48 rounded-xl bg-white dark:bg-[#222226] border border-stone-200 dark:border-stone-700 shadow-lg py-1.5 text-xs"
+                className="absolute right-0 top-11 z-30 w-52 rounded-xl bg-white dark:bg-[#18181B] border border-stone-200 dark:border-stone-700 shadow-xl py-1.5 text-xs"
               >
+                <button
+                  type="button"
+                  onClick={() => {
+                    setExportMenuOpen(false);
+                    setRenameTarget({ id: deck.id, name: deck.name });
+                  }}
+                  className="w-full flex items-center gap-2.5 px-3 py-2 text-left text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-zinc-800"
+                >
+                  <Pencil className="w-3.5 h-3.5 text-stone-500 dark:text-stone-400" />
+                  Ubah Nama Deck
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setExportMenuOpen(false);
+                    setMoveTarget({
+                      id: deck.id,
+                      name: deck.name,
+                      parentId: deck.parentId ?? null,
+                    });
+                  }}
+                  className="w-full flex items-center gap-2.5 px-3 py-2 text-left text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-zinc-800"
+                >
+                  <FolderInput className="w-3.5 h-3.5 text-stone-500 dark:text-stone-400" />
+                  Pindah Deck
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setExportMenuOpen(false);
+                    openLimitModal();
+                  }}
+                  className="w-full flex items-center gap-2.5 px-3 py-2 text-left text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-zinc-800"
+                >
+                  <Settings className="w-3.5 h-3.5 text-indigo-500 dark:text-indigo-400" />
+                  Pengaturan Deck
+                </button>
+                <div className="my-1 border-t border-stone-100 dark:border-stone-800" />
                 <a
                   href={`/api/export?format=apkg&deckId=${deck.id}&includeSubdecks=true`}
                   onClick={() => setExportMenuOpen(false)}
-                  className="flex items-center gap-2 px-3 py-2 hover:bg-stone-100 dark:hover:bg-stone-800"
+                  className="flex items-center gap-2.5 px-3 py-2 text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-zinc-800"
                 >
                   <Package className="w-3.5 h-3.5 text-amber-500" />
-                  Export .apkg (Anki)
+                  Ekspor .apkg (Anki)
                 </a>
                 <a
                   href={`/api/export?format=txt&deckId=${deck.id}&includeSubdecks=true`}
                   onClick={() => setExportMenuOpen(false)}
-                  className="flex items-center gap-2 px-3 py-2 hover:bg-stone-100 dark:hover:bg-stone-800"
+                  className="flex items-center gap-2.5 px-3 py-2 text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-zinc-800"
                 >
                   <FileText className="w-3.5 h-3.5 text-stone-400" />
-                  Export .txt (Anki)
+                  Ekspor .txt (Anki)
                 </a>
+                <div className="my-1 border-t border-stone-100 dark:border-stone-800" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setExportMenuOpen(false);
+                    void handleDeleteDeck();
+                  }}
+                  className="w-full flex items-center gap-2.5 px-3 py-2 text-left text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  Hapus Deck
+                </button>
               </div>
             )}
           </div>
-          <button
-            onClick={handleDeleteDeck}
-            title="Hapus Deck"
-            aria-label="Hapus Deck"
-            className="w-9 h-9 rounded-xl border border-rose-200 dark:border-rose-900/70 bg-white dark:bg-[#18181B] text-rose-600 dark:text-rose-400 flex items-center justify-center shadow-xs hover:bg-rose-50 dark:hover:bg-rose-950/60 transition-colors"
-          >
-            <Trash2 className="w-4 h-4" />
-          </button>
         </div>
       </div>
 
@@ -1540,28 +1607,84 @@ export default function DeckDetailPage() {
                                 {sub.cardCount}
                               </span>
                             </div>
+                            {(sub.newCount > 0 || sub.learningCount > 0 || sub.reviewDueCount > 0) && (
+                              <div
+                                className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[10px] text-[var(--muted)] tabular-nums"
+                                aria-label="Ringkasan status kartu"
+                              >
+                                {sub.newCount > 0 && <span>Baru {sub.newCount}</span>}
+                                {sub.learningCount > 0 && <span>Belajar {sub.learningCount}</span>}
+                                {sub.reviewDueCount > 0 && <span>Review {sub.reviewDueCount}</span>}
+                              </div>
+                            )}
                           </div>
                         </div>
 
                         <div className="flex items-center gap-2 shrink-0">
-                          {(sub.newCount > 0 ||
-                            sub.learningCount > 0 ||
-                            sub.reviewDueCount > 0) && (
-                            <div
-                              className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-[var(--surface-muted)] text-xs font-semibold tabular-nums font-mono"
-                              title="Biru: Baru • Merah: Salah / Belajar • Hijau: Sisa Review"
+                          <div className="relative">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setOpenSubMenuId(
+                                  openSubMenuId === sub.id ? null : sub.id
+                                );
+                              }}
+                              title="Opsi Subdeck"
+                              aria-label="Opsi Subdeck"
+                              className="w-7 h-7 rounded-lg text-[var(--muted)] hover:text-[var(--foreground)] hover:bg-[var(--surface-muted)] flex items-center justify-center shrink-0 transition-colors"
                             >
-                              <span className="text-[var(--aizome)]">
-                                {sub.newCount}
-                              </span>
-                              <span className="text-rose-500 dark:text-rose-400">
-                                {sub.learningCount}
-                              </span>
-                              <span className="text-[var(--matcha)]">
-                                {sub.reviewDueCount}
-                              </span>
-                            </div>
-                          )}
+                              <MoreVertical className="w-4 h-4" />
+                            </button>
+                            {openSubMenuId === sub.id && (
+                              <div
+                                onClick={(e) => e.stopPropagation()}
+                                className="absolute right-0 bottom-10 z-30 w-44 rounded-xl bg-white dark:bg-[#18181B] border border-stone-200 dark:border-stone-700 shadow-lg py-1.5 text-xs"
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOpenSubMenuId(null);
+                                    setRenameTarget({
+                                      id: sub.id,
+                                      name: sub.name,
+                                    });
+                                  }}
+                                  className="w-full flex items-center gap-2 px-3 py-2 text-left hover:bg-stone-100 dark:hover:bg-zinc-800"
+                                >
+                                  <Pencil className="w-3.5 h-3.5 text-stone-500 dark:text-stone-400" />
+                                  Ubah Nama
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOpenSubMenuId(null);
+                                    setMoveTarget({
+                                      id: sub.id,
+                                      name: sub.name,
+                                      parentId: deck.id,
+                                    });
+                                  }}
+                                  className="w-full flex items-center gap-2 px-3 py-2 text-left hover:bg-stone-100 dark:hover:bg-zinc-800"
+                                >
+                                  <FolderInput className="w-3.5 h-3.5 text-stone-500 dark:text-stone-400" />
+                                  Pindah Deck
+                                </button>
+                                <div className="my-1 border-t border-stone-100 dark:border-stone-800" />
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOpenSubMenuId(null);
+                                    void handleDeleteSubdeck(sub);
+                                  }}
+                                  className="w-full flex items-center gap-2 px-3 py-2 text-left text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                  Hapus Subdeck
+                                </button>
+                              </div>
+                            )}
+                          </div>
                           <Link
                             href={`/study/${sub.id}?mode=${ready > 0 ? "fsrs" : "free"}`}
                             onClick={(e) => e.stopPropagation()}
@@ -1588,7 +1711,7 @@ export default function DeckDetailPage() {
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <h2 className="text-lg font-bold tracking-tight">
-              {stateCounts.total} Terms
+              {stateCounts.total} istilah
             </h2>
             {(deck.subdecks?.length ?? 0) === 0 && !showSubCreate && (
               <button
@@ -1608,7 +1731,7 @@ export default function DeckDetailPage() {
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search terms/definitions"
+              placeholder="Cari istilah atau arti..."
               className="w-full pl-9 pr-4 py-2 rounded-full bg-white dark:bg-[#18181B] border border-stone-200 dark:border-stone-800 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
             />
           </div>
@@ -1635,7 +1758,7 @@ export default function DeckDetailPage() {
                   },
                   {
                     value: "due",
-                    label: `Due (${stateCounts.dueC})`,
+                    label: `Jatuh tempo (${stateCounts.dueC})`,
                     icon: <Clock className="w-3.5 h-3.5 text-rose-500" />,
                   },
                   {
@@ -1887,6 +2010,11 @@ export default function DeckDetailPage() {
                   {templateSavedMsg}
                 </div>
               )}
+              {templateErrorMsg && (
+                <div className="rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 px-3 py-1.5 text-[11px] text-rose-700 dark:text-rose-300">
+                  {templateErrorMsg}
+                </div>
+              )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
                 <div>
@@ -2051,7 +2179,7 @@ export default function DeckDetailPage() {
 
           return (
             <>
-              <div className="space-y-3 pb-24">
+              <div className={`space-y-3 ${selectedIds.length > 0 ? "pb-80 sm:pb-56" : "pb-24"}`}>
                 {paginatedNotes.map((note, idx) => {
                   const fields = parseFieldsJson(note.fieldsJson);
                   let defs = defsCache.get(note.noteType.id);
@@ -2340,6 +2468,24 @@ export default function DeckDetailPage() {
                               type="button"
                               onClick={() => {
                                 setOpenCardMenuId(null);
+                                const parsed = parseFieldsJson(note.fieldsJson);
+                                const label =
+                                  parsed[note.noteType.frontField] || "Kartu";
+                                setMoveNoteTarget({
+                                  id: note.id,
+                                  label,
+                                  deckId: note.deck?.id ?? params.id,
+                                });
+                              }}
+                              className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl text-left text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-zinc-800 transition-colors"
+                            >
+                              <FolderInput className="w-3.5 h-3.5 text-stone-400 shrink-0" />
+                              <span>Pindah ke Deck</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setOpenCardMenuId(null);
                                 handleDeleteNote(note.id);
                               }}
                               className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl text-left text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50 transition-colors"
@@ -2356,15 +2502,25 @@ export default function DeckDetailPage() {
                         const pillStyle = dueInfo.isDueNow
                           ? "bg-rose-50 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300"
                           : badge.style;
+                        const scheduleLabel = dueInfo.isDueNow
+                          ? "Jatuh tempo"
+                          : dueInfo.shortLabel === "Ditunda"
+                            ? "Ditunda"
+                            : dueInfo.shortLabel === "Besok"
+                              ? "Besok"
+                              : dueInfo.shortLabel
+                                ? `Dalam ${dueInfo.shortLabel}`
+                                : null;
                         return (
                           <span
-                            title={dueInfo.label}
+                            title={`${badge.label}${scheduleLabel ? ` · ${scheduleLabel}` : ""}`}
+                            aria-label={`${badge.label}${scheduleLabel ? `, ${scheduleLabel}` : ""}`}
                             className={`ml-1 inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold tabular-nums ${pillStyle}`}
                           >
                             <span className="w-2 h-2 rounded-full bg-current opacity-60" />
                             <span>
-                              {dueInfo.shortLabel
-                                ? `${badge.label} · ${dueInfo.shortLabel}`
+                              {scheduleLabel
+                                ? `${badge.label} · ${scheduleLabel}`
                                 : badge.label}
                             </span>
                           </span>
@@ -2543,28 +2699,16 @@ export default function DeckDetailPage() {
                         </button>
                       </div>
 
-                      <div className="grid sm:grid-cols-2 gap-3 pt-1">
-                        <div>
-                          <label className="block text-[11px] font-semibold uppercase tracking-wider text-[var(--muted)] mb-1.5">
-                            Tag (pisahkan dengan koma)
-                          </label>
-                          <input
-                            type="text"
-                            value={editTags}
-                            onChange={(e) => setEditTags(e.target.value)}
-                            className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface-muted)]/55 px-3.5 py-2 text-sm text-[var(--foreground)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)] transition-colors"
-                          />
-                        </div>
-                        <div>
-                          <label className="block text-[11px] font-semibold uppercase tracking-wider text-[var(--muted)] mb-1.5">
-                            Pindahkan ke Deck / Subdeck
-                          </label>
-                          <DeckSelect
-                            decks={allDecks}
-                            value={editDeckId}
-                            onChange={setEditDeckId}
-                          />
-                        </div>
+                      <div className="pt-1">
+                        <label className="block text-[11px] font-semibold uppercase tracking-wider text-[var(--muted)] mb-1.5">
+                          Tag (pisahkan dengan koma)
+                        </label>
+                        <input
+                          type="text"
+                          value={editTags}
+                          onChange={(e) => setEditTags(e.target.value)}
+                          className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface-muted)]/55 px-3.5 py-2 text-sm text-[var(--foreground)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)] transition-colors"
+                        />
                       </div>
                       <div className="flex justify-end gap-2 pt-1">
                         <button
@@ -2628,9 +2772,9 @@ export default function DeckDetailPage() {
             })}
               </div>
 
-              {/* Fixed Floating Pagination & Card Display Controls */}
+              {/* Pagination & Card Display Controls */}
               {selectedIds.length === 0 && (
-                <div className="fixed bottom-24 md:bottom-6 left-3 right-36 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 z-30 sm:w-[calc(100%-16rem)] sm:max-w-3xl rounded-2xl bg-white/95 dark:bg-[#18181B]/95 backdrop-blur-md border border-stone-200 dark:border-stone-700 shadow-2xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs tabular-nums">
+                <div className="fixed bottom-24 md:bottom-6 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-2rem)] max-w-2xl rounded-2xl bg-white/95 dark:bg-[#18181B]/95 backdrop-blur-md border border-stone-200 dark:border-stone-700 shadow-2xl px-3.5 py-2.5 flex items-center justify-between gap-2 sm:gap-3 text-xs tabular-nums">
                   <div className="flex items-center gap-2">
                     {totalTermPages > 1 && (
                       <>
@@ -2981,6 +3125,25 @@ export default function DeckDetailPage() {
 
             <button
               type="button"
+              onClick={() => {
+                const target = contextMenu.note;
+                setContextMenu(null);
+                const parsed = parseFieldsJson(target.fieldsJson);
+                const label = parsed[target.noteType.frontField] || "Kartu";
+                setMoveNoteTarget({
+                  id: target.id,
+                  label,
+                  deckId: target.deck?.id ?? params.id,
+                });
+              }}
+              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-zinc-800 transition-colors"
+            >
+              <FolderInput className="w-3.5 h-3.5 shrink-0 text-stone-400" />
+              <span>Pindah ke Deck</span>
+            </button>
+
+            <button
+              type="button"
               onClick={async () => {
                 const targetId = contextMenu.note.id;
                 setContextMenu(null);
@@ -3139,6 +3302,20 @@ export default function DeckDetailPage() {
                     ]}
                   />
                 </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-stone-600 dark:text-stone-300 mb-1">
+                    Lokasi / Deck Induk
+                  </label>
+                  <DeckSelect
+                    decks={validParentDecks}
+                    value={deckParentInput}
+                    onChange={setDeckParentInput}
+                    allowRootOption
+                    rootLabel="Deck Utama (Tanpa Induk)"
+                    placeholder="Pilih lokasi deck..."
+                  />
+                </div>
               </div>
 
               <div className="pt-3 border-t border-stone-100 dark:border-stone-800 space-y-3">
@@ -3218,6 +3395,25 @@ export default function DeckDetailPage() {
           </div>
         </div>
       )}
+      <DeckRenameModal
+        deck={renameTarget}
+        onClose={() => setRenameTarget(null)}
+        onSuccess={() => loadDeck()}
+      />
+
+      <DeckMoveModal
+        deck={moveTarget}
+        decks={allDecks}
+        onClose={() => setMoveTarget(null)}
+        onSuccess={() => loadDeck()}
+      />
+
+      <NoteMoveModal
+        note={moveNoteTarget}
+        decks={allDecks}
+        onClose={() => setMoveNoteTarget(null)}
+        onSuccess={() => loadDeck()}
+      />
     </div>
   );
 }

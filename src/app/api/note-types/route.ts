@@ -1,6 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { ensureDefaults } from "@/lib/ensure-defaults";
+import {
+  buildDefaultStudyFieldRoles,
+  validateStudyFieldRoles,
+} from "@/lib/deck-field-layout";
 import type { FieldDef } from "@/lib/types";
 
 export async function GET() {
@@ -34,7 +38,36 @@ export async function POST(req: NextRequest) {
     }
 
     const frontField = String(body.frontField || fields[0].key);
-    const backField = String(body.backField || fields[1].key);
+    let backField = String(body.backField || fields[1].key);
+    const hasExplicitRoleMap = Boolean(body.studyRoles && typeof body.studyRoles === "object");
+    const defaultRoles = buildDefaultStudyFieldRoles(fields, frontField, backField);
+    const roles = {
+      ...defaultRoles,
+      ...(body.studyRoles && typeof body.studyRoles === "object"
+        ? body.studyRoles
+        : {}),
+      frontField,
+      meaningField: String(body.studyRoles?.meaningField ?? defaultRoles.meaningField),
+    };
+    if (
+      (!hasExplicitRoleMap || body.studyRoles?.meaningField === undefined) &&
+      roles.meaningField
+    ) {
+      backField = roles.meaningField;
+    }
+    const roleError = validateStudyFieldRoles(roles, fields);
+    if (
+      roleError ||
+      !fields.some((field) => field.key === frontField) ||
+      !fields.some((field) => field.key === backField) ||
+      roles.frontField !== frontField ||
+      roles.meaningField !== backField
+    ) {
+      return NextResponse.json(
+        { error: roleError || "Pemetaan prompt/jawaban harus sama dengan field depan/belakang dan ada di daftar field." },
+        { status: 400 }
+      );
+    }
 
     const noteType = await prisma.noteType.create({
       data: {
@@ -43,6 +76,7 @@ export async function POST(req: NextRequest) {
         fieldsJson: JSON.stringify(fields),
         frontField,
         backField,
+        studyRolesJson: JSON.stringify(roles),
         isBuiltin: false,
       },
     });

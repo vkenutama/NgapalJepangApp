@@ -359,7 +359,7 @@ export default function BookmarksPage() {
         <div className="flex items-center gap-2">
           <Bookmark className="w-5 h-5 text-[var(--accent)]" />
           <h1 className="text-xl sm:text-2xl font-bold font-editorial tracking-tight text-[var(--foreground)]">
-            Bookmark Kotoba &amp; Bunpou
+            Kotoba &amp; Bunpou Tersimpan
           </h1>
         </div>
 
