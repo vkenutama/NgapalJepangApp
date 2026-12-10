@@ -53,6 +53,7 @@ import {
   buildClozePrompt,
   gradeJapaneseProduction,
   gradeReadingAnswer,
+  resolveChallengeForChoiceCount,
   selectNextChallenge,
   toHiragana,
   type ChallengeType,
@@ -101,6 +102,7 @@ interface StudyCard {
       fieldsJson: string;
       frontField: string;
       backField: string;
+      studyRolesJson?: string | null;
     };
   };
   gradePreviews: GradePreview[];
@@ -442,6 +444,7 @@ function StudyPageInner() {
         readingVal,
         setsuzokuVal,
         contextVal,
+        isReverse,
         frontDefs,
         backDefs,
         front: isReverse ? rawBack : rawFront,
@@ -451,9 +454,9 @@ function StudyPageInner() {
     [deckInfo?.cardTemplateJson, swapFrontBack]
   );
 
-  const activeChallenge: ChallengeType | null = useMemo(() => {
+  const selectedChallenge: ChallengeType | null = useMemo(() => {
     if (!currentCard || cardStyle !== "system") return null;
-    const { fields, front, roles } = getFrontBack(currentCard);
+    const { fields, front, roles, isReverse } = getFrontBack(currentCard);
     const allowSpeechForCard =
       speechEnabled && skippedSpeechCardId !== currentCard.id;
     return selectNextChallenge(
@@ -465,28 +468,22 @@ function StudyPageInner() {
       {
         enableSpeech: allowSpeechForCard,
         reps: currentCard.reps,
+        reverse: isReverse,
       }
     );
   }, [cardStyle, currentCard, getFrontBack, skippedSpeechCardId, speechEnabled]);
-
-  const clozePrompt = useMemo(() => {
-    if (!currentCard || cardStyle !== "system" || activeChallenge !== "cloze_context") {
-      return null;
-    }
-    const { fields, front, roles } = getFrontBack(currentCard);
-    return buildClozePrompt(fields, front, roles);
-  }, [activeChallenge, cardStyle, currentCard, getFrontBack]);
 
   const quizOptions = useMemo(() => {
     const isQuiz =
       cardStyle === "quiz" ||
       (cardStyle === "system" &&
-        (activeChallenge === "quiz_meaning" ||
-          activeChallenge === "quiz_setsuzoku"));
+        (selectedChallenge === "quiz_meaning" ||
+          selectedChallenge === "quiz_setsuzoku"));
     if (!currentCard || !isQuiz) return [];
 
-    if (cardStyle === "system" && activeChallenge === "quiz_setsuzoku") {
+    if (cardStyle === "system" && selectedChallenge === "quiz_setsuzoku") {
       const target = getFrontBack(currentCard).setsuzokuVal;
+      if (!target.trim()) return [];
       const others = cardsRef.current
         .filter((c) => c.id !== currentCard.id)
         .map((c) => getFrontBack(c).setsuzokuVal)
@@ -497,6 +494,7 @@ function StudyPageInner() {
     }
 
     const { back } = getFrontBack(currentCard);
+    if (!back.trim()) return [];
     const others = cardsRef.current
       .filter((c) => c.id !== currentCard.id)
       .map((c) => getFrontBack(c).back)
@@ -505,6 +503,23 @@ function StudyPageInner() {
     const uniqueOthers = Array.from(new Set(others));
     const distractors = shuffleArray(uniqueOthers).slice(0, 3);
     return shuffleArray([back, ...distractors]);
+  }, [cardStyle, currentCard, getFrontBack, selectedChallenge]);
+
+  const activeChallenge: ChallengeType | null =
+    cardStyle === "system" && selectedChallenge
+      ? resolveChallengeForChoiceCount(
+          selectedChallenge,
+          quizOptions.length,
+          Boolean(currentCard && getFrontBack(currentCard).isReverse)
+        )
+      : selectedChallenge;
+
+  const clozePrompt = useMemo(() => {
+    if (!currentCard || cardStyle !== "system" || activeChallenge !== "cloze_context") {
+      return null;
+    }
+    const { fields, front, back, roles, isReverse } = getFrontBack(currentCard);
+    return buildClozePrompt(fields, isReverse ? back : front, roles);
   }, [activeChallenge, cardStyle, currentCard, getFrontBack]);
 
   const submitGrade = useCallback(
@@ -1055,8 +1070,6 @@ function StudyPageInner() {
     writeResult,
   ]);
 
-  const remaining = Math.max(0, cards.length - index);
-
   return (
     <div className="max-w-3xl mx-auto space-y-3 pb-28">
       {/* Combined Compact Back + Deck Status Header */}
@@ -1098,16 +1111,16 @@ function StudyPageInner() {
           <div className="flex items-center gap-2 shrink-0 text-xs">
             <div
               className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-stone-100 dark:bg-stone-800/90 font-semibold tabular-nums"
-              title="Biru: Baru • Merah: Salah / Belajar • Hijau: Sisa Review"
+              aria-label={`Baru ${deckInfo.newCount}, belajar ${deckInfo.learningCount}, review ${deckInfo.reviewDueCount}`}
             >
               <span className="text-sky-600 dark:text-sky-400">
-                {deckInfo.newCount}
+                {deckInfo.newCount} baru
               </span>
               <span className="text-rose-600 dark:text-rose-400">
-                {deckInfo.learningCount}
+                {deckInfo.learningCount} belajar
               </span>
               <span className="text-emerald-600 dark:text-emerald-400">
-                {deckInfo.reviewDueCount}
+                {deckInfo.reviewDueCount} review
               </span>
             </div>
             <span className="text-stone-500 dark:text-stone-400 tabular-nums">
@@ -1131,13 +1144,13 @@ function StudyPageInner() {
               },
               {
                 id: "extra_ahead",
-                label: "Extra",
+                label: "Lebih awal",
                 activeClass:
                   "bg-white dark:bg-[#18181B] text-amber-600 dark:text-amber-400 shadow-xs",
               },
               {
                 id: "free",
-                label: "Knowt",
+                label: "Bebas",
                 activeClass:
                   "bg-white dark:bg-[#18181B] text-teal-600 dark:text-teal-400 shadow-xs",
               },
@@ -1408,7 +1421,6 @@ function StudyPageInner() {
               {completedCount} / {cards.length}
             </span>
           </span>
-          <span className="tabular-nums">Tersisa: {remaining} kartu</span>
         </div>
         <div className="h-2 w-full rounded-full bg-stone-200/80 dark:bg-stone-800 overflow-hidden">
           <div
@@ -1716,6 +1728,7 @@ function StudyPageInner() {
             roles,
             readingVal,
             setsuzokuVal,
+            isReverse,
             frontDefs,
             backDefs,
             front,
@@ -1734,6 +1747,8 @@ function StudyPageInner() {
 
           // SYSTEM-JUDGED MASTERY MODE (Uji Sistem)
           if (cardStyle === "system" && activeChallenge) {
+            const targetJapanese = isReverse ? back : front;
+            const meaningCue = isReverse ? front : back;
             const isSystemQuiz =
               activeChallenge === "quiz_meaning" ||
               activeChallenge === "quiz_setsuzoku";
@@ -1742,18 +1757,18 @@ function StudyPageInner() {
 
             const challengePrompt =
               activeChallenge === "quiz_meaning"
-                ? "Tahap 1 (Kenal) • Pilih arti yang tepat (1–4)"
+                ? `Pilih ${isReverse ? "kata Jepang" : "arti"} yang tepat (${quizOptions.length} pilihan)`
                 : activeChallenge === "type_reading"
-                  ? "Tahap 2 (Baca Kanji) • Ketik cara baca (Hiragana / Romaji)"
+                  ? "Ketik cara baca (hiragana atau romaji)"
                   : activeChallenge === "quiz_setsuzoku"
-                    ? "Tahap 2 (Setsuzoku) • Pilih koneksi tata bahasa yang tepat"
+                    ? `Pilih koneksi tata bahasa (${quizOptions.length} pilihan)`
                     : activeChallenge === "cloze_context"
-                      ? "Tahap 3 (Konteks Cloze) • Lengkapi kata/pola Jepang yang hilang"
+                      ? "Lengkapi bagian yang kosong"
                       : activeChallenge === "produce_japanese"
-                        ? "Tahap 3 (Produksi L1 → L2) • Ketik kata/bacaan Jepang"
+                        ? "Tulis kata atau cara baca dalam bahasa Jepang"
                         : activeChallenge === "speak_japanese"
-                          ? "Tahap Bicara (Speech) • Ucapkan kata Jepang dengan lantang"
-                          : "Tahap 2 (Recall Aktif) • Ketik arti dengan tepat";
+                          ? "Ucapkan dalam bahasa Jepang"
+                          : "Ketik artinya";
 
             const isJapaneseInputChallenge =
               activeChallenge === "type_reading" ||
@@ -1787,11 +1802,11 @@ function StudyPageInner() {
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                   <div className="flex items-center gap-2 text-stone-400">
                     <span>{currentCard.deck.name}</span>
-                    <span>•</span>
-                    <span className="inline-flex items-center gap-1 text-[var(--accent)] font-semibold">
-                      <ShieldCheck className="w-3.5 h-3.5" />
-                      Smart Review{sprintMode ? " (Sprint)" : ""}
-                    </span>
+                    {sprintMode && (
+                      <span className="rounded-full bg-[var(--surface-muted)] px-2 py-0.5 text-[10px] font-semibold text-[var(--muted)]">
+                        Sprint
+                      </span>
+                    )}
                     {currentCard.sessionRetryNum && (
                       <span className="px-2 py-0.5 rounded-full bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-900 text-rose-600 dark:text-rose-300 font-semibold tabular-nums">
                         Ulang #{currentCard.sessionRetryNum}
@@ -1801,10 +1816,10 @@ function StudyPageInner() {
 
                   <div className="flex items-center gap-1.5">
                     <span className="px-2 py-0.5 rounded-full bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-300 font-semibold tabular-nums">
-                      Stage {displayStage}/3
+                      Tahap {displayStage}/3
                     </span>
                     <span className="px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 font-semibold tabular-nums">
-                      Mastery {displayScore}%
+                      Penguasaan {displayScore}%
                     </span>
                   </div>
                 </div>
@@ -1833,7 +1848,7 @@ function StudyPageInner() {
                         Petunjuk arti:{" "}
                         <span className="font-medium text-stone-700 dark:text-stone-200">
                           <MeaningText
-                            text={back}
+                            text={meaningCue}
                             furiganaMode={
                               systemJudgment
                                 ? activeFuriganaMode
@@ -1850,7 +1865,7 @@ function StudyPageInner() {
                     <div className="space-y-1.5">
                       <div className="text-xl sm:text-2xl font-bold text-stone-900 dark:text-stone-100">
                         <MeaningText
-                          text={back}
+                          text={meaningCue}
                           furiganaMode={
                             systemJudgment
                               ? activeFuriganaMode
@@ -1863,7 +1878,7 @@ function StudyPageInner() {
                       </div>
                       {systemJudgment && (
                         <div className="text-lg font-bold text-amber-600 dark:text-amber-400">
-                          <FuriganaText text={front} mode={activeFuriganaMode} />
+                          <FuriganaText text={targetJapanese} mode={activeFuriganaMode} />
                         </div>
                       )}
                     </div>
@@ -1938,7 +1953,7 @@ function StudyPageInner() {
                         setSystemMatchInfo(null);
                         const res = gradeJapaneseSpeech(
                           spoken,
-                          front,
+                          targetJapanese,
                           readingVal
                         );
                         submitSystemAttempt(
@@ -2029,7 +2044,7 @@ function StudyPageInner() {
                         } else if (activeChallenge === "cloze_context") {
                           const res = gradeJapaneseProduction(
                             typedAnswer,
-                            clozePrompt?.targetWord || front,
+                            clozePrompt?.targetWord || targetJapanese,
                             readingVal
                           );
                           setSystemMatchInfo(null);
@@ -2037,7 +2052,7 @@ function StudyPageInner() {
                         } else if (activeChallenge === "produce_japanese") {
                           const res = gradeJapaneseProduction(
                             typedAnswer,
-                            front,
+                            targetJapanese,
                             readingVal
                           );
                           setSystemMatchInfo(null);
@@ -2160,18 +2175,40 @@ function StudyPageInner() {
                       <div className="text-[11px] font-semibold uppercase tracking-wider text-stone-400">
                         Jawaban Referensi
                       </div>
-                      {(activeChallenge === "produce_japanese" ||
-                        activeChallenge === "cloze_context") && (
-                        <div className="text-base font-bold text-stone-900 dark:text-stone-100">
-                          <FuriganaText text={front} mode={activeFuriganaMode} />
+                      {activeChallenge === "type_reading" && readingVal && (
+                        <div className="text-base font-bold text-[var(--accent)]">
+                          {readingVal}
                         </div>
                       )}
-                      <MeaningText
-                        text={back}
-                        furiganaMode={activeFuriganaMode}
-                        compact
-                      />
-                      {setsuzokuVal && (
+                      {activeChallenge === "quiz_setsuzoku" && setsuzokuVal && (
+                        <div className="text-base font-bold text-rose-600 dark:text-rose-400">
+                          {setsuzokuVal}
+                        </div>
+                      )}
+                      {isReverse &&
+                        systemJudgment &&
+                        activeChallenge !== "produce_japanese" &&
+                        activeChallenge !== "speak_japanese" &&
+                        activeChallenge !== "cloze_context" && (
+                          <div className="text-base font-bold text-stone-900 dark:text-stone-100">
+                            <FuriganaText text={targetJapanese} mode={activeFuriganaMode} />
+                          </div>
+                        )}
+                      {(activeChallenge === "produce_japanese" ||
+                        activeChallenge === "speak_japanese" ||
+                        activeChallenge === "cloze_context") && (
+                        <div className="text-base font-bold text-stone-900 dark:text-stone-100">
+                          <FuriganaText text={targetJapanese} mode={activeFuriganaMode} />
+                        </div>
+                      )}
+                      <div className={activeChallenge === "type_reading" || activeChallenge === "quiz_setsuzoku" ? "text-xs text-stone-600 dark:text-stone-300" : ""}>
+                        <MeaningText
+                          text={meaningCue}
+                          furiganaMode={activeFuriganaMode}
+                          compact
+                        />
+                      </div>
+                      {setsuzokuVal && activeChallenge !== "quiz_setsuzoku" && (
                         <div className="text-xs text-rose-600 dark:text-rose-400 pt-1">
                           <span className="font-semibold">Setsuzoku: </span>
                           {setsuzokuVal}
@@ -2265,7 +2302,7 @@ function StudyPageInner() {
 
                 <div className="space-y-2.5">
                   <div className="text-xs font-semibold text-stone-500 dark:text-stone-400">
-                    Pilih jawaban yang cocok (tekan <kbd className="px-1.5 py-0.5 rounded bg-stone-100 dark:bg-stone-800">1</kbd>–<kbd className="px-1.5 py-0.5 rounded bg-stone-100 dark:bg-stone-800">4</kbd>)
+                    Pilih jawaban yang cocok ({quizOptions.length} pilihan · tekan 1–{quizOptions.length})
                   </div>
                   <div className="grid sm:grid-cols-2 gap-3">
                     {quizOptions.map((opt, idx) => {

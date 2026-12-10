@@ -15,6 +15,15 @@ const VALID_GRADES = new Set<number>([
   Rating.Good,
   Rating.Easy,
 ]);
+const VALID_CHALLENGES = new Set<ChallengeType>([
+  "quiz_meaning",
+  "type_reading",
+  "quiz_setsuzoku",
+  "type_meaning",
+  "cloze_context",
+  "produce_japanese",
+  "speak_japanese",
+]);
 
 export async function POST(req: NextRequest) {
   try {
@@ -24,7 +33,7 @@ export async function POST(req: NextRequest) {
     const mode = String(body.mode ?? "fsrs");
     const isSessionRetry = Boolean(body.isSessionRetry);
     const applyFsrs = isSessionRetry ? false : body.applyFsrs !== false; // default true unless retrying in-session
-    const systemJudged = Boolean(body.systemJudged);
+    const systemJudged = body.systemJudged === true;
     const telemetry = body.systemTelemetry as
       | {
           accuracyScore?: number;
@@ -34,6 +43,29 @@ export async function POST(req: NextRequest) {
           challengeType?: ChallengeType;
         }
       | undefined;
+
+    if (systemJudged) {
+      const score = telemetry?.accuracyScore;
+      const elapsed = telemetry?.responseTimeMs;
+      if (
+        !telemetry ||
+        typeof score !== "number" ||
+        !Number.isFinite(score) ||
+        score < 0 ||
+        score > 1 ||
+        typeof elapsed !== "number" ||
+        !Number.isFinite(elapsed) ||
+        elapsed < 0 ||
+        typeof telemetry.peekedFurigana !== "boolean" ||
+        typeof telemetry.sprintMode !== "boolean" ||
+        !VALID_CHALLENGES.has(telemetry.challengeType as ChallengeType)
+      ) {
+        return NextResponse.json(
+          { error: "Data penilaian Smart Review tidak valid" },
+          { status: 400 }
+        );
+      }
+    }
 
     const [card, settings] = await Promise.all([
       prisma.card.findUnique({ where: { id: cardId } }),

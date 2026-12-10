@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 
 export const metadata: Metadata = {
-  title: "Immersion",
+  title: "Materi Belajar",
 };
 
 export default function ImmersionLayout({

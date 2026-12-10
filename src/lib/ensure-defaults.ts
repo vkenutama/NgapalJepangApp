@@ -4,6 +4,7 @@ import {
   BUILTIN_BUNPOU_FIELDS,
   BUILTIN_KOTOBA_FIELDS,
 } from "@/lib/types";
+import { buildDefaultStudyFieldRoles } from "@/lib/deck-field-layout";
 
 const globalForDefaults = globalThis as unknown as {
   ngapalDefaultsPromise: Promise<{
@@ -36,6 +37,9 @@ async function runEnsureDefaults() {
         fieldsJson: JSON.stringify(BUILTIN_BUNPOU_FIELDS),
         frontField: "pattern",
         backField: "meaning",
+        studyRolesJson: JSON.stringify(
+          buildDefaultStudyFieldRoles(BUILTIN_BUNPOU_FIELDS, "pattern", "meaning")
+        ),
         isBuiltin: true,
       },
     }),
@@ -48,6 +52,9 @@ async function runEnsureDefaults() {
         fieldsJson: JSON.stringify(BUILTIN_KOTOBA_FIELDS),
         frontField: "word",
         backField: "meaning",
+        studyRolesJson: JSON.stringify(
+          buildDefaultStudyFieldRoles(BUILTIN_KOTOBA_FIELDS, "word", "meaning")
+        ),
         isBuiltin: true,
       },
     }),
@@ -60,6 +67,9 @@ async function runEnsureDefaults() {
         fieldsJson: JSON.stringify(BUILTIN_BASIC_FIELDS),
         frontField: "front",
         backField: "back",
+        studyRolesJson: JSON.stringify(
+          buildDefaultStudyFieldRoles(BUILTIN_BASIC_FIELDS, "front", "back")
+        ),
         isBuiltin: true,
       },
     }),

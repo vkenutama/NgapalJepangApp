@@ -42,8 +42,11 @@ Catat jadwal materi bacaan dan video/audio per tanggal, lengkapi dengan naskah b
 - **Import Fleksibel (`/import`)**:
   - Mendukung `.apkg`, `.csv`, `.tsv`, dan paste teks.
   - Pratinjau tabel sebelum disimpan, pemetaan kolom ke field, serta pembuatan tipe catatan custom + pengaturan field Depan/Belakang langsung di UI.
+- **Manajemen Deck & Subdeck Lengkap**:
+  - Buat deck utama & subdeck hierarkis, **Ubah Nama (Rename)**, **Pindah Deck/Subdeck** (termasuk mengembalikan ke deck utama dengan proteksi anti-siklus), serta **Hapus Deck** dengan konfirmasi aman langsung dari Dashboard (`/`), detail deck (`/decks/[id]`), maupun kartu subdeck.
+  - Kelola catatan per deck dengan tombol khusus **Pindah ke Deck** (di menu `⋯` & klik kanan kartu) serta form **Edit Kartu** yang fokus pada konten & tag.
 - **Quick Add, Bookmark Inbox & OCR Screenshot**:
-  - Tambah kartu cepat dari mana saja, simpan kata temuan ke Inbox Bookmark sebelum dipromosikan ke deck, atau pindai teks Jepang dari gambar (`tesseract.js`).
+  - Tambah kartu cepat dari mana saja (`/quick-add`) lengkap dengan tombol **Kembali ke Deck** (ke deck asal/terakhir dibuka), simpan kata temuan ke Inbox Bookmark sebelum dipromosikan ke deck, atau pindai teks Jepang dari gambar (`tesseract.js`).
 - **Immersion, Bunpou, Browse & Statistik**:
   - Kalender & daftar materi Immersion (`dokkai` / `douga`), pustaka pola kalimat Bunpou, pencarian lintas kartu (`/browse`), heatmap kartu (`/decks/[id]/heatmap`), dan statistik belajar (`/stats`).
 - **Kustomisasi Tema**:
@@ -55,10 +58,11 @@ Catat jadwal materi bacaan dan video/audio per tanggal, lengkapi dengan naskah b
 
 ## Cara Menggunakan Aplikasi
 
-1. **Buat atau Pilih Deck**: Dari halaman utama (`/`), buat deck baru atau buka subdeck yang sudah ada.
+1. **Buat atau Kelola Deck**: Dari halaman utama (`/`), buat deck atau subdeck baru, lalu gunakan menu `⋮` untuk **Ubah Nama**, **Pindah Deck**, **Buat Subdeck**, **Export**, atau **Hapus Deck**.
 2. **Tambah / Impor Kartu**:
-   - Gunakan **Quick Add** untuk menambah kartu satu per satu atau memindai screenshot.
+   - Gunakan **Quick Add** (`/quick-add`) untuk menambah kartu satu per satu atau memindai screenshot, lalu klik **Kembali ke [Nama Deck]** untuk langsung kembali ke deck tujuan.
    - Gunakan halaman **Import** (`/import`) untuk mengimpor file `.apkg`, `.csv`, `.tsv`, atau teks tab-separated. Pada tahap preview, sesuaikan **Pemetaan Kolom ke Field** serta pastikan **Kartu Depan** dan **Kartu Belakang** sudah tepat agar mode Pilihan Ganda di Uji Sistem berjalan optimal.
+   - Di halaman detail deck (`/decks/[id]`), gunakan menu `⋯` pada kartu untuk **Edit Kartu**, **Atur Field**, **Pindah ke Deck**, atau **Hapus Kartu**.
 3. **Mulai Belajar**:
    - Klik **Mulai Belajar** pada deck untuk masuk ke sesi FSRS / Uji Sistem / Pilihan Ganda / Ketik Jawaban.
    - Gunakan tombol **Belajar Terpandu** untuk mengenalkan kosakata atau bunpou baru secara bertahap.

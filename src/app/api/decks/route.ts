@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { ensureDefaults } from "@/lib/ensure-defaults";
+import { calculateCurrentStreak } from "@/lib/review-stats";
 
 export async function GET(req: NextRequest) {
   try {
@@ -27,7 +28,7 @@ export async function GET(req: NextRequest) {
     const todayStart = new Date();
     todayStart.setHours(0, 0, 0, 0);
 
-    const [decks, settings, todayLogs, recentLogs] = await Promise.all([
+    const [decks, settings, todayLogs, allLogDates] = await Promise.all([
       prisma.deck.findMany({
         orderBy: { createdAt: "asc" },
         include: {
@@ -52,41 +53,28 @@ export async function GET(req: NextRequest) {
       prisma.reviewLog.findMany({
         where: {
           reviewedAt: { gte: todayStart },
-          fsrsApplied: true,
         },
         select: {
+          fsrsApplied: true,
           card: { select: { deckId: true } },
         },
       }),
       prisma.reviewLog.findMany({
-        orderBy: { reviewedAt: "desc" },
         select: { reviewedAt: true },
-        take: 500,
       }),
     ]);
 
     const todayReviews = todayLogs.length;
     const reviewedTodayByDeck = new Map<string, number>();
     for (const log of todayLogs) {
+      if (!log.fsrsApplied) continue;
       const dId = log.card.deckId;
       reviewedTodayByDeck.set(dId, (reviewedTodayByDeck.get(dId) ?? 0) + 1);
     }
-    const activeDays = new Set(
-      recentLogs.map((l) => {
-        const d = new Date(l.reviewedAt);
-        d.setHours(0, 0, 0, 0);
-        return d.getTime();
-      })
+    const dayStreak = calculateCurrentStreak(
+      allLogDates.map((l) => l.reviewedAt),
+      todayStart
     );
-    let dayStreak = 0;
-    const cursor = new Date(todayStart);
-    if (!activeDays.has(cursor.getTime())) {
-      cursor.setDate(cursor.getDate() - 1);
-    }
-    while (activeDays.has(cursor.getTime())) {
-      dayStreak++;
-      cursor.setDate(cursor.getDate() - 1);
-    }
 
     // Build parent -> children map for recursive aggregation
     const childrenByParent = new Map<string, string[]>();

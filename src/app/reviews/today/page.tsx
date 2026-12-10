@@ -5,7 +5,6 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   ArrowLeft,
-  Calendar,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
@@ -20,6 +19,7 @@ import {
 import { FuriganaText } from "@/components/FuriganaText";
 import { MeaningText } from "@/components/MeaningText";
 import { ModernSelect } from "@/components/ModernSelect";
+import { ReviewCalendarPopover } from "@/components/ReviewCalendarPopover";
 import { useTts } from "@/components/TtsProvider";
 
 interface TodayLogItem {
@@ -57,38 +57,38 @@ interface TodaySummary {
 
 const RATING_META: Record<number, { label: string; style: string }> = {
   1: {
-    label: "Again",
+    label: "Ulangi",
     style:
       "bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/40 dark:text-rose-300 dark:border-rose-900",
   },
   2: {
-    label: "Hard",
+    label: "Sulit",
     style:
       "bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-900",
   },
   3: {
-    label: "Good",
+    label: "Baik",
     style:
       "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-900",
   },
   4: {
-    label: "Easy",
+    label: "Mudah",
     style:
       "bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:border-indigo-900",
   },
 };
 
 function formatChallengeLabel(mode: string, challengeType: string): string {
-  if (challengeType === "quiz_meaning") return "Smart Review · Pilihan Arti";
-  if (challengeType === "type_reading") return "Smart Review · Baca Kanji";
-  if (challengeType === "quiz_setsuzoku") return "Smart Review · Setsuzoku";
-  if (challengeType === "type_meaning") return "Smart Review · Ketik Arti";
-  if (challengeType === "cloze_context") return "Smart Review · Cloze Konteks";
-  if (challengeType === "produce_japanese") return "Smart Review · Produksi JP";
-  if (challengeType === "speak_japanese") return "Smart Review · Bicara JP";
-  if (mode.startsWith("free")) return "Knowt / Latihan Bebas";
-  if (mode === "extra_ahead") return "Extra Ahead";
-  return "FSRS Flashcard";
+  if (challengeType === "quiz_meaning") return "Pilihan arti";
+  if (challengeType === "type_reading") return "Baca kanji";
+  if (challengeType === "quiz_setsuzoku") return "Sambung kalimat";
+  if (challengeType === "type_meaning") return "Ketik arti";
+  if (challengeType === "cloze_context") return "Isi rumpang";
+  if (challengeType === "produce_japanese") return "Tulis bahasa Jepang";
+  if (challengeType === "speak_japanese") return "Ucapkan bahasa Jepang";
+  if (mode.startsWith("free")) return "Latihan bebas";
+  if (mode === "extra_ahead") return "Review lebih awal";
+  return "Kartu hafalan";
 }
 
 function toLocalDateKey(date: Date): string {
@@ -110,17 +110,21 @@ function TodayReviewsInner() {
 
   const [logs, setLogs] = useState<TodayLogItem[]>([]);
   const [summary, setSummary] = useState<TodaySummary | null>(null);
-  const [isToday, setIsToday] = useState(selectedDate === todayKey);
+  const isToday = selectedDate === todayKey;
   const [scopedDeck, setScopedDeck] = useState<{ id: string; name: string } | null>(null);
   const [currentStreak, setCurrentStreak] = useState(0);
   const [prevActiveDate, setPrevActiveDate] = useState<string | null>(null);
   const [nextActiveDate, setNextActiveDate] = useState<string | null>(null);
   const [missedCardIds, setMissedCardIds] = useState<string[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [retryCount, setRetryCount] = useState(0);
+  const [completedRequestKey, setCompletedRequestKey] = useState("");
   const [query, setQuery] = useState("");
   const [deckFilter, setDeckFilter] = useState("");
   const [ratingFilter, setRatingFilter] = useState<number | "all">("all");
   const { toggleSpeak, isSpeakingText } = useTts();
+  const requestKey = `${selectedDate}:${deckIdParam}:${retryCount}`;
+  const loading = completedRequestKey !== requestKey;
 
   function navigateToDate(nextDate: string) {
     const qs = new URLSearchParams();
@@ -131,16 +135,21 @@ function TodayReviewsInner() {
   }
 
   useEffect(() => {
-    setLoading(true);
+    const controller = new AbortController();
+    const currentRequestKey = `${selectedDate}:${deckIdParam}:${retryCount}`;
     const qs = new URLSearchParams();
     qs.set("date", selectedDate);
     if (deckIdParam) qs.set("deckId", deckIdParam);
-    fetch(`/api/study/today?${qs.toString()}`)
-      .then((r) => r.json())
+    fetch(`/api/study/today?${qs.toString()}`, { signal: controller.signal })
+      .then(async (r) => {
+        const data = await r.json();
+        if (!r.ok) throw new Error(data.error || "Gagal memuat log review.");
+        return data;
+      })
       .then((data) => {
         setLogs(data.logs ?? []);
         setSummary(data.summary ?? null);
-        setIsToday(Boolean(data.isToday));
+        setLoadError(null);
         setScopedDeck(data.scopedDeck ?? null);
         setCurrentStreak(Number(data.currentStreak ?? 0));
         setPrevActiveDate(data.prevActiveDate ?? null);
@@ -148,9 +157,21 @@ function TodayReviewsInner() {
         setMissedCardIds(
           Array.isArray(data.missedCardIds) ? data.missedCardIds : []
         );
+        setCompletedRequestKey(currentRequestKey);
       })
-      .finally(() => setLoading(false));
-  }, [deckIdParam, selectedDate]);
+      .catch((error: unknown) => {
+        if (error instanceof DOMException && error.name === "AbortError") return;
+        setLogs([]);
+        setSummary(null);
+        setMissedCardIds([]);
+        setLoadError(
+          error instanceof Error ? error.message : "Gagal memuat log review."
+        );
+        setCompletedRequestKey(currentRequestKey);
+      })
+      .finally(() => undefined);
+    return () => controller.abort();
+  }, [deckIdParam, selectedDate, retryCount]);
 
   const filteredLogs = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -199,7 +220,7 @@ function TodayReviewsInner() {
               <span>
                 {isToday ? "Log Review Hari Ini" : "Log Review Harian"}
               </span>
-              {scopedDeck && (
+              {!loading && scopedDeck && (
                 <span className="text-xs font-sans font-semibold px-2.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 dark:bg-indigo-950/50 dark:text-indigo-300">
                   {scopedDeck.name}
                 </span>
@@ -225,7 +246,7 @@ function TodayReviewsInner() {
           <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-white dark:bg-[#18181B] border border-stone-200 dark:border-stone-800">
             <button
               type="button"
-              disabled={!prevActiveDate}
+              disabled={loading || !prevActiveDate}
               onClick={() => prevActiveDate && navigateToDate(prevActiveDate)}
               title={
                 prevActiveDate
@@ -237,22 +258,14 @@ function TodayReviewsInner() {
             >
               <ChevronLeft className="w-4 h-4" />
             </button>
-            <div className="relative flex items-center">
-              <Calendar className="w-3.5 h-3.5 text-stone-400 ml-1.5 pointer-events-none" />
-              <input
-                type="date"
-                value={selectedDate}
-                max={todayKey}
-                onChange={(e) => {
-                  if (e.target.value) navigateToDate(e.target.value);
-                }}
-                aria-label="Pilih tanggal log"
-                className="bg-transparent px-2 py-1 text-xs font-medium text-stone-800 dark:text-stone-100 focus:outline-none"
-              />
-            </div>
+            <ReviewCalendarPopover
+              selectedDate={selectedDate}
+              todayKey={todayKey}
+              onSelectDate={navigateToDate}
+            />
             <button
               type="button"
-              disabled={!nextActiveDate}
+              disabled={loading || !nextActiveDate}
               onClick={() => nextActiveDate && navigateToDate(nextActiveDate)}
               title={
                 nextActiveDate
@@ -287,15 +300,15 @@ function TodayReviewsInner() {
         </div>
       </div>
 
-      {/* Focused Drill Banner for Missed / Hard Cards */}
-      {missedCardIds.length > 0 && (
+      {/* Focused drill for missed cards */}
+      {!loading && missedCardIds.length > 0 && (
         <div className="rounded-2xl bg-rose-50/80 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/70 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
           <div className="text-xs text-rose-800 dark:text-rose-200">
             <span className="font-bold">
               {missedCardIds.length} kartu perlu diperkuat
             </span>{" "}
             <span className="opacity-90">
-              (mendapat rating Again / Hard pada tanggal ini).
+              (mendapat nilai Ulangi atau Sulit pada tanggal ini).
             </span>
           </div>
           <Link
@@ -305,7 +318,7 @@ function TodayReviewsInner() {
             className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 dark:bg-rose-500 dark:hover:bg-rose-600 text-white text-xs font-semibold transition-colors shadow-xs"
           >
             <RotateCcw className="w-3.5 h-3.5" />
-            Latih Kartu Again/Hard ({missedCardIds.length})
+            Latih ulang ({missedCardIds.length})
           </Link>
         </div>
       )}
@@ -317,22 +330,22 @@ function TodayReviewsInner() {
             Total Review
           </div>
           <div className="text-2xl font-bold tabular-nums font-editorial">
-            {summary?.total ?? 0}
+            {loading ? "…" : summary?.total ?? 0}
           </div>
           <div className="text-[11px] text-stone-400 tabular-nums">
-            {summary?.fsrsCount ?? 0} masuk jadwal FSRS
+            {loading ? "Memuat ringkasan…" : `${summary?.fsrsCount ?? 0} terjadwal`}
           </div>
         </div>
 
         <div className="rounded-2xl bg-white dark:bg-[#18181B] border border-stone-200/80 dark:border-stone-800 p-4 space-y-1">
           <div className="text-xs text-stone-500 dark:text-stone-400">
-            Akurasi (Good + Easy)
+            Jawaban benar
           </div>
           <div className="text-2xl font-bold tabular-nums font-editorial text-emerald-600 dark:text-emerald-400">
-            {summary?.accuracyPct ?? 0}%
+            {loading ? "…" : `${summary?.accuracyPct ?? 0}%`}
           </div>
           <div className="text-[11px] text-stone-400 tabular-nums">
-            {(summary?.goodCount ?? 0) + (summary?.easyCount ?? 0)} tepat
+            {loading ? "Memuat ringkasan…" : `${(summary?.goodCount ?? 0) + (summary?.easyCount ?? 0)} tepat`}
           </div>
         </div>
 
@@ -341,7 +354,7 @@ function TodayReviewsInner() {
             Rata-rata Respons
           </div>
           <div className="text-2xl font-bold tabular-nums font-editorial">
-            {summary && summary.avgResponseMs > 0
+            {loading ? "…" : summary && summary.avgResponseMs > 0
               ? `${(summary.avgResponseMs / 1000).toFixed(1)} dtk`
               : "—"}
           </div>
@@ -354,19 +367,31 @@ function TodayReviewsInner() {
           <div className="text-xs text-stone-500 dark:text-stone-400">
             Distribusi Rating
           </div>
-          <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold tabular-nums">
-            <span className="px-2 py-0.5 rounded-full bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300">
-              Again {summary?.againCount ?? 0}
-            </span>
-            <span className="px-2 py-0.5 rounded-full bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300">
-              Hard {summary?.hardCount ?? 0}
-            </span>
-            <span className="px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300">
-              Good {summary?.goodCount ?? 0}
-            </span>
-            <span className="px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300">
-              Easy {summary?.easyCount ?? 0}
-            </span>
+          <div className="grid grid-cols-2 gap-x-4 gap-y-2.5 text-[11px] tabular-nums">
+            {([
+              { label: "Ulangi", count: summary?.againCount ?? 0 },
+              { label: "Sulit", count: summary?.hardCount ?? 0 },
+              { label: "Baik", count: summary?.goodCount ?? 0 },
+              { label: "Mudah", count: summary?.easyCount ?? 0 },
+            ] as const).map((rating) => (
+              <div key={rating.label} className="min-w-0 space-y-1">
+                <div className="flex items-center justify-between gap-2 text-stone-500 dark:text-stone-400">
+                  <span>{rating.label}</span>
+                  <span className="font-semibold text-stone-800 dark:text-stone-200">
+                    {loading ? "—" : rating.count}
+                  </span>
+                </div>
+                <div className="h-1 overflow-hidden rounded-full bg-stone-100 dark:bg-stone-800">
+                  <div
+                    className="h-full rounded-full bg-[var(--accent)] transition-[width]"
+                    style={{
+                      width: `${!loading && summary?.total ? (rating.count / summary.total) * 100 : 0}%`,
+                    }}
+                    aria-hidden="true"
+                  />
+                </div>
+              </div>
+            ))}
           </div>
         </div>
       </div>
@@ -376,11 +401,11 @@ function TodayReviewsInner() {
         <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-stone-200/70 dark:bg-stone-800/70">
           {(
             [
-              { id: "all", label: `Semua (${summary?.total ?? 0})` },
-              { id: 1, label: `Again (${summary?.againCount ?? 0})` },
-              { id: 2, label: `Hard (${summary?.hardCount ?? 0})` },
-              { id: 3, label: `Good (${summary?.goodCount ?? 0})` },
-              { id: 4, label: `Easy (${summary?.easyCount ?? 0})` },
+              { id: "all", label: `Semua (${loading ? "—" : summary?.total ?? 0})` },
+              { id: 1, label: `Ulangi (${loading ? "—" : summary?.againCount ?? 0})` },
+              { id: 2, label: `Sulit (${loading ? "—" : summary?.hardCount ?? 0})` },
+              { id: 3, label: `Baik (${loading ? "—" : summary?.goodCount ?? 0})` },
+              { id: 4, label: `Mudah (${loading ? "—" : summary?.easyCount ?? 0})` },
             ] as const
           ).map((tab) => (
             <button
@@ -426,7 +451,19 @@ function TodayReviewsInner() {
       </div>
 
       {/* Log List */}
-      {loading ? (
+      {loadError && !loading && (
+        <div role="alert" className="rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800 dark:border-rose-900 dark:bg-rose-950/30 dark:text-rose-200">
+          <p>{loadError}</p>
+          <button
+            type="button"
+            onClick={() => setRetryCount((count) => count + 1)}
+            className="mt-2 font-semibold underline underline-offset-2"
+          >
+            Coba lagi
+          </button>
+        </div>
+      )}
+      {loadError && !loading ? null : loading ? (
         <div className="space-y-2.5">
           {[1, 2, 3, 4].map((i) => (
             <div

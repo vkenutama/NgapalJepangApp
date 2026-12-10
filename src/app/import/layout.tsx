@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 
 export const metadata: Metadata = {
-  title: "Import",
+  title: "Impor",
 };
 
 export default function ImportLayout({

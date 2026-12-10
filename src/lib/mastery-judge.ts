@@ -236,6 +236,21 @@ export function gradeJapaneseProduction(
 export interface SelectChallengeOptions {
   enableSpeech?: boolean;
   reps?: number;
+  reverse?: boolean;
+}
+
+export function resolveChallengeForChoiceCount(
+  challenge: ChallengeType,
+  choiceCount: number,
+  reverse: boolean
+): ChallengeType {
+  if (
+    (challenge === "quiz_meaning" || challenge === "quiz_setsuzoku") &&
+    choiceCount < 3
+  ) {
+    return reverse ? "produce_japanese" : "type_meaning";
+  }
+  return challenge;
 }
 
 export function selectNextChallenge(
@@ -268,21 +283,25 @@ export function selectNextChallenge(
         ? (fields[roles.setsuzokuField] ?? "")
         : ""
       : (fields.setsuzoku ?? "");
+  const targetJapanese = options?.reverse
+    ? (roles?.frontField ? fields[roles.frontField] ?? "" : wordVal)
+    : wordVal;
 
   if (
     options?.enableSpeech &&
     masteryStage >= 1 &&
     (options.reps ?? 0) % 4 === 1 &&
-    (wordVal.trim() || readingVal.trim())
+    (targetJapanese.trim() || readingVal.trim())
   ) {
     return "speak_japanese";
   }
 
   if (masteryStage === 1) {
-    const hasKanji = /[\u4E00-\u9FFF]/.test(wordVal);
-    if (readingVal.trim() && hasKanji) {
+    const hasKanji = /[\u4E00-\u9FFF]/.test(targetJapanese);
+    if (readingVal.trim() && hasKanji && targetJapanese.trim()) {
       return "type_reading";
     }
+    if (options?.reverse) return "produce_japanese";
     if (
       (noteTypeKind === "bunpou" || Boolean(roles?.setsuzokuField)) &&
       setsuzokuVal.trim()
@@ -293,10 +312,10 @@ export function selectNextChallenge(
   }
 
   if (masteryStage === 2) {
-    return "type_meaning";
+    return options?.reverse ? "produce_japanese" : "type_meaning";
   }
 
-  if (buildClozePrompt(fields, frontText, roles)) {
+  if (buildClozePrompt(fields, options?.reverse ? targetJapanese : frontText, roles)) {
     return "cloze_context";
   }
 

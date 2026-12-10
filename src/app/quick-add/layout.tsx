@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 
 export const metadata: Metadata = {
-  title: "Quick Add",
+  title: "Tambah Cepat",
 };
 
 export default function QuickAddLayout({

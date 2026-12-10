@@ -184,13 +184,17 @@ Halaman Immersion mendukung materi bacaan (**`dokkai`**) dan materi video/audio 
 
 ---
 
-## 5. Ringkasan Jalur Input di Aplikasi
+## 5. Ringkasan Jalur Input & Manajemen di Aplikasi
 
 1. **Halaman `/import`**: Mendukung unggah/paste **TSV**, **CSV**, dan **`.apkg`** (direktif `#separator:tab` + `#html:true` didukung penuh).
-2. **API Batch `POST /api/import`** (`Content-Type: application/json`): Kirim `{ deckId, noteTypeId, items }` langsung dalam satu transaksi.
-3. **API Immersion `POST /api/immersion`**: Kirim payload JSON materi `dokkai` / `douga` beserta `quizJson`.
-4. **Chrome Extension (`chrome-extension/`)**: Floating bubble lookup dan simpan cepat ke Bookmark / Immersion melalui `/api/extension/*`.
-5. **MCP Server (`ngapal-jepang`)**: Gunakan `list_decks`, `create_deck`, `list_note_types`, `add_note`, dan `add_notes_batch` jika AI terhubung langsung via MCP.
+2. **Halaman `/quick-add`**: Tambah kartu cepat (`?deckId=<id>` opsional) dengan tombol **Kembali ke Deck** ke deck asal atau deck terakhir dibuka (`localStorage`).
+3. **API Batch `POST /api/import`** (`Content-Type: application/json`): Kirim `{ deckId, noteTypeId, items }` langsung dalam satu transaksi.
+4. **API Manajemen Deck & Kartu**:
+   - `PATCH /api/decks/[id]`: Mengubah `name` (validasi non-kosong), `description`, `category`, `dailyReviewLimit`, `pinned`, `cardTemplateJson`, serta **`parentId`** (`string | null`) untuk memindahkan deck/subdeck ke deck lain atau ke root (*Deck Utama*) dengan proteksi anti-siklus.
+   - `PATCH /api/notes/[id]`: Memperbarui `fields`, `tags`, `starred`, atau memindahkan satu catatan ke deck lain melalui `deckId`.
+5. **API Immersion `POST /api/immersion`**: Kirim payload JSON materi `dokkai` / `douga` beserta `quizJson`.
+6. **Chrome Extension (`chrome-extension/`)**: Floating bubble lookup dan simpan cepat ke Bookmark / Immersion melalui `/api/extension/*`.
+7. **MCP Server (`ngapal-jepang`)**: Gunakan `list_decks`, `create_deck`, `list_note_types`, `add_note`, dan `add_notes_batch` jika AI terhubung langsung via MCP.
 
 ---
 

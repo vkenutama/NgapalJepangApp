@@ -127,7 +127,7 @@ function formatDateTimeId(iso: string | null): string {
 
 function formatModeLabel(mode: string): string {
   if (mode === "fsrs") return "Review FSRS";
-  if (mode === "extra_ahead") return "Extra Ahead";
+  if (mode === "extra_ahead") return "Review lebih awal";
   if (mode.startsWith("free")) return "Latihan Bebas";
   return mode;
 }

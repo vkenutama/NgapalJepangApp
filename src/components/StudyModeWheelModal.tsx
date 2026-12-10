@@ -1,15 +1,7 @@
 "use client";
 
-import React from "react";
 import Link from "next/link";
-import {
-  BookOpen,
-  GraduationCap,
-  Play,
-  Sparkles,
-  X,
-  Zap,
-} from "lucide-react";
+import { BookOpen, GraduationCap, Sparkles, X, Zap } from "lucide-react";
 
 interface StudyModeWheelModalProps {
   deckId: string;
@@ -30,133 +22,154 @@ export function StudyModeWheelModal({
   onPickSubdecks,
   onClose,
 }: StudyModeWheelModalProps) {
+  const rowClass = [
+    "group flex min-h-16 w-full items-center gap-3 rounded-2xl border",
+    "border-[var(--border)] bg-[var(--surface)] px-3.5 py-3 text-left transition-colors",
+    "hover:border-[var(--accent)]/45 hover:bg-[var(--surface-muted)]",
+    "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]",
+  ].join(" ");
+
+  const modes = [
+    {
+      id: "fsrs",
+      label: "Review terjadwal",
+      description: "Kartu yang sudah jatuh tempo",
+      icon: GraduationCap,
+      color: "bg-indigo-100 text-indigo-700 dark:bg-indigo-400/15 dark:text-indigo-300",
+    },
+    {
+      id: "learn",
+      label: "Belajar terpandu",
+      description: "Kenali kartu baru secara bertahap",
+      icon: BookOpen,
+      color: "bg-emerald-100 text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-300",
+    },
+    {
+      id: "ahead",
+      label: "Latihan lebih awal",
+      description: "Tinjau kartu yang segera jatuh tempo",
+      icon: Zap,
+      color: "bg-rose-100 text-rose-700 dark:bg-rose-400/15 dark:text-rose-300",
+    },
+    {
+      id: "free",
+      label: "Latihan bebas",
+      description: "Tanpa mengubah jadwal review",
+      icon: Sparkles,
+      color: "bg-teal-100 text-teal-700 dark:bg-teal-400/15 dark:text-teal-300",
+    },
+  ];
+
+  function modeContent(mode: (typeof modes)[number]) {
+    const Icon = mode.icon;
+    const description =
+      mode.id === "fsrs" && hasSubdecks
+        ? "Pilih deck yang ingin direview"
+        : mode.description;
+
+    return (
+      <>
+        <span
+          className={
+            "flex h-10 w-10 shrink-0 items-center justify-center rounded-xl " +
+            mode.color
+          }
+        >
+          <Icon className="h-5 w-5" />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block text-sm font-semibold text-[var(--foreground)]">
+            {mode.label}
+          </span>
+          <span className="mt-0.5 block text-xs text-[var(--muted)]">
+            {description}
+          </span>
+        </span>
+        {mode.id === "fsrs" && (
+          <span className="text-xs font-semibold tabular-nums text-[var(--accent)]">
+            {readyCount} kartu
+          </span>
+        )}
+      </>
+    );
+  }
+
   return (
     <div
       onClick={onClose}
-      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-sm"
     >
-      <div
+      <section
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="study-mode-title"
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md rounded-3xl bg-white dark:bg-[#18181B] border border-stone-200 dark:border-stone-800 shadow-2xl p-6 space-y-5"
+        className="max-h-[calc(100dvh-2rem)] w-full max-w-md space-y-4 overflow-y-auto rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-5 shadow-2xl sm:p-6"
       >
-        <div className="flex items-center justify-between">
+        <div className="flex items-start justify-between gap-4">
           <div className="min-w-0">
-            <h2 className="text-base font-bold font-editorial text-stone-900 dark:text-stone-100 truncate">
+            <h2
+              id="study-mode-title"
+              className="font-editorial text-lg font-bold text-[var(--foreground)]"
+            >
               Pilih Mode Sesi
             </h2>
-            <p className="text-xs text-stone-500 dark:text-stone-400 truncate">
-              {deckName} • {cardCount} total kartu
+            <p className="mt-1 truncate text-sm text-[var(--muted)]">
+              {deckName} · {cardCount} kartu
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Tutup pilihan mode"
-            className="w-8 h-8 rounded-xl border border-stone-200 dark:border-stone-700 flex items-center justify-center text-stone-500 hover:text-stone-900 hover:bg-stone-100 dark:text-stone-400 dark:hover:text-stone-100 dark:hover:bg-stone-800 transition-colors shrink-0"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-[var(--muted)] transition-colors hover:bg-[var(--surface-muted)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
           >
-            <X className="w-4 h-4" />
+            <X className="h-4 w-4" />
           </button>
         </div>
 
-        {/* Clean Geometric Circular Wheel */}
-        <div className="relative mx-auto w-72 h-72 sm:w-80 sm:h-80">
-          <div className="grid grid-cols-2 grid-rows-2 gap-px w-full h-full rounded-full overflow-hidden bg-stone-200 dark:bg-stone-800 border-2 border-stone-200 dark:border-stone-800 shadow-inner">
-            {/* Top-Left: Review FSRS */}
-            {hasSubdecks && onPickSubdecks ? (
-              <button
-                type="button"
-                onClick={() => {
-                  onClose();
-                  onPickSubdecks();
-                }}
-                className="group bg-white dark:bg-[#18181B] hover:bg-indigo-50/90 dark:hover:bg-indigo-950/60 flex flex-col items-center justify-center gap-1 pt-6 pr-3 pb-4 pl-7 transition-colors"
-              >
-                <div className="w-9 h-9 rounded-full bg-indigo-100 dark:bg-indigo-500/20 text-indigo-600 dark:text-indigo-300 flex items-center justify-center group-hover:scale-110 transition-transform">
-                  <GraduationCap className="w-4 h-4" />
-                </div>
-                <span className="text-xs font-bold text-stone-900 dark:text-stone-100">
-                  Review FSRS
-                </span>
-                <span className="text-[10px] text-stone-500 dark:text-stone-400">
-                  Pilih Subdeck
-                </span>
-              </button>
-            ) : (
+        <div className="space-y-2.5">
+          {modes.map((mode) => {
+            const content = modeContent(mode);
+            const pickSubdecks = onPickSubdecks;
+            if (mode.id === "fsrs" && hasSubdecks && pickSubdecks) {
+              return (
+                <button
+                  key={mode.id}
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    pickSubdecks();
+                  }}
+                  className={rowClass}
+                >
+                  {content}
+                </button>
+              );
+            }
+
+            const href =
+              mode.id === "fsrs"
+                ? "/study/" + deckId + "?mode=fsrs"
+                : mode.id === "learn"
+                  ? "/learn/" + deckId
+                  : mode.id === "ahead"
+                    ? "/study/" + deckId + "?mode=extra_ahead"
+                    : "/study/" + deckId + "?mode=free";
+
+            return (
               <Link
-                href={`/study/${deckId}?mode=fsrs`}
+                key={mode.id}
+                href={href}
                 onClick={onClose}
-                className="group bg-white dark:bg-[#18181B] hover:bg-indigo-50/90 dark:hover:bg-indigo-950/60 flex flex-col items-center justify-center gap-1 pt-6 pr-3 pb-4 pl-7 transition-colors"
+                className={rowClass}
               >
-                <div className="w-9 h-9 rounded-full bg-indigo-100 dark:bg-indigo-500/20 text-indigo-600 dark:text-indigo-300 flex items-center justify-center group-hover:scale-110 transition-transform">
-                  <GraduationCap className="w-4 h-4" />
-                </div>
-                <span className="text-xs font-bold text-stone-900 dark:text-stone-100">
-                  Review FSRS
-                </span>
-                <span className="text-[10px] font-semibold text-indigo-600 dark:text-indigo-400 tabular-nums">
-                  {readyCount} siap review
-                </span>
+                {content}
               </Link>
-            )}
-
-            {/* Top-Right: Belajar Kotoba */}
-            <Link
-              href={`/learn/${deckId}`}
-              onClick={onClose}
-              className="group bg-white dark:bg-[#18181B] hover:bg-emerald-50/90 dark:hover:bg-emerald-950/60 flex flex-col items-center justify-center gap-1 pt-6 pl-3 pb-4 pr-7 transition-colors"
-            >
-              <div className="w-9 h-9 rounded-full bg-emerald-100 dark:bg-emerald-500/20 text-emerald-600 dark:text-emerald-300 flex items-center justify-center group-hover:scale-110 transition-transform">
-                <BookOpen className="w-4 h-4" />
-              </div>
-              <span className="text-xs font-bold text-stone-900 dark:text-stone-100">
-                Belajar
-              </span>
-              <span className="text-[10px] text-stone-500 dark:text-stone-400">
-                Fokus Kotoba
-              </span>
-            </Link>
-
-            {/* Bottom-Left: Extra / Ahead */}
-            <Link
-              href={`/study/${deckId}?mode=extra_ahead`}
-              onClick={onClose}
-              className="group bg-white dark:bg-[#18181B] hover:bg-rose-50/90 dark:hover:bg-rose-950/60 flex flex-col items-center justify-center gap-1 pb-7 pr-3 pt-3 pl-7 transition-colors"
-            >
-              <div className="w-9 h-9 rounded-full bg-rose-100 dark:bg-rose-500/20 text-rose-600 dark:text-rose-300 flex items-center justify-center group-hover:scale-110 transition-transform">
-                <Zap className="w-4 h-4" />
-              </div>
-              <span className="text-xs font-bold text-stone-900 dark:text-stone-100">
-                Extra Ahead
-              </span>
-              <span className="text-[10px] text-stone-500 dark:text-stone-400">
-                Review Lebih Awal
-              </span>
-            </Link>
-
-            {/* Bottom-Right: Knowt Mode */}
-            <Link
-              href={`/study/${deckId}?mode=free`}
-              onClick={onClose}
-              className="group bg-white dark:bg-[#18181B] hover:bg-teal-50/90 dark:hover:bg-teal-950/60 flex flex-col items-center justify-center gap-1 pb-7 pl-3 pt-3 pr-7 transition-colors"
-            >
-              <div className="w-9 h-9 rounded-full bg-teal-100 dark:bg-teal-500/20 text-teal-600 dark:text-teal-300 flex items-center justify-center group-hover:scale-110 transition-transform">
-                <Sparkles className="w-4 h-4" />
-              </div>
-              <span className="text-xs font-bold text-stone-900 dark:text-stone-100">
-                Knowt Mode
-              </span>
-              <span className="text-[10px] text-stone-500 dark:text-stone-400">
-                Latihan Bebas
-              </span>
-            </Link>
-          </div>
-
-          {/* Center Wheel Hub */}
-          <div className="pointer-events-none absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-12 h-12 rounded-full bg-white dark:bg-[#18181B] border-2 border-stone-200 dark:border-stone-700 shadow-md flex items-center justify-center">
-            <Play className="w-4 h-4 text-[var(--accent)] ml-0.5" />
-          </div>
+            );
+          })}
         </div>
-      </div>
+      </section>
     </div>
   );
 }

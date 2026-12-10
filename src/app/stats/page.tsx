@@ -6,11 +6,9 @@ import { useRouter } from "next/navigation";
 import {
   ArrowLeft,
   Calendar,
-  Check,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
-  Clock,
   Flame,
   Layers,
   RotateCcw,
@@ -18,7 +16,6 @@ import {
   Sparkles,
   TrendingUp,
   Trophy,
-  Zap,
 } from "lucide-react";
 
 interface HeatmapDay {
@@ -86,23 +83,39 @@ function formatDateId(isoDate: string): string {
 export default function StatsPage() {
   const router = useRouter();
   const [stats, setStats] = useState<StatsResponse | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [retryCount, setRetryCount] = useState(0);
+  const [completedRequestKey, setCompletedRequestKey] = useState("");
   const [hoveredDay, setHoveredDay] = useState<HeatmapDay | null>(null);
   const [selectedYear, setSelectedYear] = useState<number>(() =>
     new Date().getFullYear()
   );
   const calendarScrollRef = useRef<HTMLDivElement>(null);
+  const requestKey = `${selectedYear}:${retryCount}`;
+  const loading = completedRequestKey !== requestKey;
 
   useEffect(() => {
-    setLoading(true);
-    fetch(`/api/stats?year=${selectedYear}`)
-      .then((r) => r.json())
-      .then((data) => {
+    const controller = new AbortController();
+    const currentRequestKey = `${selectedYear}:${retryCount}`;
+    fetch(`/api/stats?year=${selectedYear}`, { signal: controller.signal })
+      .then(async (r) => {
+        const data = await r.json();
+        if (!r.ok) throw new Error(data.error || "Gagal memuat statistik.");
         setStats(data);
+        setLoadError(null);
         setHoveredDay(null);
+        setCompletedRequestKey(currentRequestKey);
       })
-      .finally(() => setLoading(false));
-  }, [selectedYear]);
+      .catch((error: unknown) => {
+        if (error instanceof DOMException && error.name === "AbortError") return;
+        setStats(null);
+        setLoadError(
+          error instanceof Error ? error.message : "Gagal memuat statistik."
+        );
+        setCompletedRequestKey(currentRequestKey);
+      });
+    return () => controller.abort();
+  }, [selectedYear, retryCount]);
 
   useEffect(() => {
     if (!stats?.heatmap?.length) return;
@@ -113,22 +126,23 @@ export default function StatsPage() {
       }
     });
     return () => cancelAnimationFrame(raf);
-  }, [stats?.heatmap]);
+  }, [stats]);
 
   // Group 365 days into Sunday-to-Saturday week columns (GitHub style)
   const weeks = useMemo(() => {
-    if (!stats?.heatmap?.length) return [];
+    const heatmap = stats?.heatmap ?? [];
+    if (heatmap.length === 0) return [];
     const cols: (HeatmapDay | null)[][] = [];
     let currentWeek: (HeatmapDay | null)[] = [];
 
-    const first = stats.heatmap[0];
+    const first = heatmap[0];
     const [fy, fm, fd] = first.date.split("-").map(Number);
     const firstDow = new Date(fy, fm - 1, fd).getDay(); // 0=Sun..6=Sat
     for (let i = 0; i < firstDow; i++) {
       currentWeek.push(null);
     }
 
-    for (const day of stats.heatmap) {
+    for (const day of heatmap) {
       currentWeek.push(day);
       if (currentWeek.length === 7) {
         cols.push(currentWeek);
@@ -172,7 +186,18 @@ export default function StatsPage() {
 
   if (!stats) {
     return (
-      <div className="p-6 text-sm text-stone-500">Gagal memuat statistik.</div>
+      <div className="max-w-5xl mx-auto rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6 text-center">
+        <p className="text-sm text-[var(--muted)]">
+          {loadError ?? "Statistik belum tersedia."}
+        </p>
+        <button
+          type="button"
+          onClick={() => setRetryCount((count) => count + 1)}
+          className="mt-3 rounded-xl bg-[var(--accent)] px-3 py-2 text-xs font-semibold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]"
+        >
+          Coba lagi
+        </button>
+      </div>
     );
   }
 
@@ -199,7 +224,7 @@ export default function StatsPage() {
             className="inline-flex items-center gap-1 text-xs font-medium text-stone-700 hover:text-stone-950 dark:text-stone-200 dark:hover:text-white transition-colors mb-1"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
-            Kembali ke Deck
+            Kembali ke Dashboard
           </Link>
           <h1 className="text-xl sm:text-2xl font-bold font-editorial tracking-tight">
             Streak &amp; Aktivitas Belajar
@@ -458,7 +483,7 @@ export default function StatsPage() {
 
           <div className="grid grid-cols-2 gap-2.5 text-xs">
             <div className="rounded-xl bg-stone-50 dark:bg-stone-900/60 border border-[var(--border)] p-3">
-              <div className="text-[var(--muted)]">Lulus Sistem (Mastered)</div>
+              <div className="text-[var(--muted)]">Kartu tuntas</div>
               <div className="text-lg font-bold text-[var(--foreground)] mt-0.5 tabular-nums">
                 <span className="text-amber-600/90 dark:text-amber-400/90">
                   {stats.masterySummary.masteredCards}
@@ -503,49 +528,40 @@ export default function StatsPage() {
           {/* Rating Breakdown */}
           <div className="space-y-2 pt-1">
             <div className="text-[11px] font-medium text-[var(--muted)]">
-              Distribusi Penilaian ({totalRatings} total)
+              Penilaian <span className="tabular-nums">· {totalRatings}</span>
             </div>
-            <div className="grid grid-cols-4 gap-2 text-center text-xs">
-              <div
-                title={`Again: ${stats.ratingCounts.again}`}
-                aria-label={`Again: ${stats.ratingCounts.again}`}
-                className="rounded-xl bg-stone-50 dark:bg-stone-900/60 border border-[var(--border)] py-2.5 flex flex-col items-center gap-1"
-              >
-                <RotateCcw className="w-3.5 h-3.5 text-rose-500/80 dark:text-rose-400/80" />
-                <div className="font-bold text-[var(--foreground)] tabular-nums">
-                  {stats.ratingCounts.again}
+            <div className="grid grid-cols-2 gap-x-5 gap-y-3 text-xs">
+              {([
+                { label: "Ulangi", value: stats.ratingCounts.again },
+                { label: "Sulit", value: stats.ratingCounts.hard },
+                { label: "Baik", value: stats.ratingCounts.good },
+                { label: "Mudah", value: stats.ratingCounts.easy },
+              ] as const).map((rating) => (
+                <div
+                  key={rating.label}
+                  aria-label={`${rating.label}: ${rating.value}`}
+                  className="min-w-0 space-y-1.5"
+                >
+                  <div className="flex items-center justify-between gap-2 text-[var(--muted)]">
+                    <span>{rating.label}</span>
+                    <span className="font-semibold tabular-nums text-[var(--foreground)]">
+                      {rating.value}
+                    </span>
+                  </div>
+                  <div
+                    className="h-1.5 overflow-hidden rounded-full bg-[var(--surface-muted)]"
+                    role="img"
+                    aria-label={`${totalRatings > 0 ? Math.round((rating.value / totalRatings) * 100) : 0}%`}
+                  >
+                    <div
+                      className="h-full rounded-full bg-[var(--accent)] transition-[width]"
+                      style={{
+                        width: `${totalRatings > 0 ? (rating.value / totalRatings) * 100 : 0}%`,
+                      }}
+                    />
+                  </div>
                 </div>
-              </div>
-              <div
-                title={`Hard: ${stats.ratingCounts.hard}`}
-                aria-label={`Hard: ${stats.ratingCounts.hard}`}
-                className="rounded-xl bg-stone-50 dark:bg-stone-900/60 border border-[var(--border)] py-2.5 flex flex-col items-center gap-1"
-              >
-                <Clock className="w-3.5 h-3.5 text-amber-500/80 dark:text-amber-400/80" />
-                <div className="font-bold text-[var(--foreground)] tabular-nums">
-                  {stats.ratingCounts.hard}
-                </div>
-              </div>
-              <div
-                title={`Good: ${stats.ratingCounts.good}`}
-                aria-label={`Good: ${stats.ratingCounts.good}`}
-                className="rounded-xl bg-stone-50 dark:bg-stone-900/60 border border-[var(--border)] py-2.5 flex flex-col items-center gap-1"
-              >
-                <Check className="w-3.5 h-3.5 text-emerald-500/80 dark:text-emerald-400/80" />
-                <div className="font-bold text-[var(--foreground)] tabular-nums">
-                  {stats.ratingCounts.good}
-                </div>
-              </div>
-              <div
-                title={`Easy: ${stats.ratingCounts.easy}`}
-                aria-label={`Easy: ${stats.ratingCounts.easy}`}
-                className="rounded-xl bg-stone-50 dark:bg-stone-900/60 border border-[var(--border)] py-2.5 flex flex-col items-center gap-1"
-              >
-                <Zap className="w-3.5 h-3.5 text-[var(--accent)]" />
-                <div className="font-bold text-[var(--foreground)] tabular-nums">
-                  {stats.ratingCounts.easy}
-                </div>
-              </div>
+              ))}
             </div>
           </div>
         </section>
@@ -555,7 +571,7 @@ export default function StatsPage() {
           <h2 className="text-sm font-bold">Log Review Harian</h2>
           {stats.recentDays.length === 0 ? (
             <p className="text-xs text-stone-500 py-6 text-center">
-              Belum ada log review. Mulai belajar untuk menyalakan kalender streak Anda!
+              Belum ada log review. Mulai belajar untuk membangun streak.
             </p>
           ) : (
             <div className="space-y-1.5 max-h-60 overflow-y-auto pr-1">
@@ -568,8 +584,8 @@ export default function StatsPage() {
                   <div>
                     <div className="font-semibold">{formatDateId(d.date)}</div>
                     <div className="text-[11px] text-stone-400">
-                      {d.fsrsCount} FSRS • {d.freeCount} Knowt
-                      {d.avgSec > 0 ? ` • ~${d.avgSec} dtk` : ""}
+                      {d.fsrsCount} terjadwal • {d.freeCount} bebas
+                      {d.avgSec > 0 ? ` · ${d.avgSec} dtk rata-rata` : ""}
                     </div>
                   </div>
                   <div className="text-right shrink-0">

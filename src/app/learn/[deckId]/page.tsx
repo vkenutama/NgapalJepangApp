@@ -5,7 +5,6 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import {
   ArrowLeft,
-  ArrowRight,
   ArrowUpDown,
   BarChart3,
   BookOpen,
@@ -73,6 +72,7 @@ interface LearnCard {
       fieldsJson: string;
       frontField: string;
       backField: string;
+      studyRolesJson?: string | null;
     };
   };
   deck: { id: string; name: string; cardTemplateJson?: string | null };
@@ -713,17 +713,19 @@ function LearnPageInner() {
 
                 {/* Meaning & Setsuzoku */}
                 <div className="pt-4 border-t border-stone-100 dark:border-stone-800 space-y-3">
-                  <div>
-                    <div className="text-[11px] font-semibold uppercase tracking-wider text-stone-400 mb-1">
-                      Arti
+                  {back && backKey !== roles.readingField && (
+                    <div>
+                      <div className="text-[11px] font-semibold uppercase tracking-wider text-stone-400 mb-1">
+                        Arti
+                      </div>
+                      <div className="text-lg sm:text-xl font-semibold text-stone-900 dark:text-stone-50">
+                        <MeaningText
+                          text={back}
+                          furiganaMode={furiganaMode}
+                        />
+                      </div>
                     </div>
-                    <div className="text-lg sm:text-xl font-semibold text-stone-900 dark:text-stone-50">
-                      <MeaningText
-                        text={back}
-                        furiganaMode={furiganaMode}
-                      />
-                    </div>
-                  </div>
+                  )}
 
                   {setsuzokuVal && (() => {
                     const patterns = setsuzokuVal

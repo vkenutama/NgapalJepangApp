@@ -679,3 +679,18 @@ html.perf-mode .santa-sleigh-3 {
   transform: rotateY(180deg);
 }
 
+.study-mode-icon {
+  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.study-mode-option:hover .study-mode-icon,
+.study-mode-option:focus-visible .study-mode-icon {
+  transform: scale(1.1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .study-mode-icon {
+    transition: none;
+  }
+}
+

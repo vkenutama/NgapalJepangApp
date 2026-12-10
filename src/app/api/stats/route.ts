@@ -1,13 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { ensureDefaults } from "@/lib/ensure-defaults";
-
-function toLocalDateKey(date: Date): string {
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, "0");
-  const d = String(date.getDate()).padStart(2, "0");
-  return `${y}-${m}-${d}`;
-}
+import { calculateCurrentStreak, toLocalDateKey } from "@/lib/review-stats";
 
 export async function GET(req: NextRequest) {
   try {
@@ -119,15 +113,10 @@ export async function GET(req: NextRequest) {
       allDateKeys.add(toLocalDateKey(d));
     }
 
-    let currentStreak = 0;
-    const cursor = new Date(todayStart);
-    if (!allDateKeys.has(toLocalDateKey(cursor))) {
-      cursor.setDate(cursor.getDate() - 1);
-    }
-    while (allDateKeys.has(toLocalDateKey(cursor))) {
-      currentStreak++;
-      cursor.setDate(cursor.getDate() - 1);
-    }
+    const currentStreak = calculateCurrentStreak(
+      allStreakLogs.map((l) => l.reviewedAt),
+      todayStart
+    );
 
     let longestStreak = 0;
     if (allStreakLogs.length > 0) {

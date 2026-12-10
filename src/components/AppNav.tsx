@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
@@ -8,6 +8,7 @@ import {
   CalendarDays,
   Database,
   Download,
+  Ellipsis,
   Home,
   LogOut,
   Moon,
@@ -19,20 +20,27 @@ import { BrandLogo } from "@/components/BrandLogo";
 import { NavbarSeasonalAccent } from "@/components/NavbarSeasonalAccent";
 
 const NAV_ITEMS = [
-  { href: "/", label: "Deck", icon: Home },
-  { href: "/bookmarks", label: "Bookmark", icon: Bookmark },
-  { href: "/immersion", label: "Immersion", icon: CalendarDays },
-  { href: "/browse", label: "Browse", icon: Database },
-  { href: "/import", label: "Import", icon: Download },
-  { href: "/settings", label: "Settings", icon: Settings },
+  { href: "/", label: "Koleksi", icon: Home },
+  { href: "/bookmarks", label: "Tersimpan", icon: Bookmark },
+  { href: "/immersion", label: "Materi", icon: CalendarDays },
+  { href: "/browse", label: "Cari", icon: Database },
+  { href: "/import", label: "Impor", icon: Download },
+  { href: "/settings", label: "Pengaturan", icon: Settings },
 ];
 
 export function AppNav() {
   const pathname = usePathname();
   const router = useRouter();
   const { theme, toggleTheme, seasonalTheme, performanceMode } = useTheme();
+  const canRenderSeasonal = useSyncExternalStore(
+    () => () => {},
+    () => true,
+    () => false
+  );
+  const hydratedTheme = canRenderSeasonal ? theme : "dark";
   const [pendingBookmarks, setPendingBookmarks] = useState(0);
   const [bookmarkPulse, setBookmarkPulse] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const prevPendingRef = useRef<number | null>(null);
   const pulseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [authEnabled, setAuthEnabled] = useState(false);
@@ -153,12 +161,12 @@ export function AppNav() {
       <header className="sticky top-3 z-30 px-3 sm:px-4 pointer-events-none">
         <div className="relative max-w-5xl mx-auto pointer-events-auto">
           <NavbarSeasonalAccent
-            seasonalTheme={seasonalTheme}
+            seasonalTheme={canRenderSeasonal ? seasonalTheme : "none"}
             layer="back"
             performanceMode={performanceMode}
           />
           <NavbarSeasonalAccent
-            seasonalTheme={seasonalTheme}
+            seasonalTheme={canRenderSeasonal ? seasonalTheme : "none"}
             layer="front"
             performanceMode={performanceMode}
           />
@@ -249,18 +257,18 @@ export function AppNav() {
               type="button"
               onClick={toggleTheme}
               title={
-                theme === "dark"
-                  ? "Ganti ke Light Mode"
-                  : "Ganti ke Dark Mode"
+                hydratedTheme === "dark"
+                  ? "Ganti ke mode terang"
+                  : "Ganti ke mode gelap"
               }
               aria-label={
-                theme === "dark"
+                hydratedTheme === "dark"
                   ? "Ganti ke Light Mode"
                   : "Ganti ke Dark Mode"
               }
               className="liquid-glass-press w-8 h-8 rounded-full border border-black/[0.08] dark:border-white/[0.14] bg-white/75 dark:bg-white/[0.11] hover:bg-white/95 dark:hover:bg-white/[0.18] flex items-center justify-center text-[var(--muted)] hover:text-[var(--foreground)]"
             >
-              {theme === "dark" ? (
+              {hydratedTheme === "dark" ? (
                 <Sun className="w-4 h-4 text-amber-400" />
               ) : (
                 <Moon className="w-4 h-4" />
@@ -271,70 +279,113 @@ export function AppNav() {
         </div>
       </header>
 
-      {/* Mobile Floating Liquid Glass Bottom Tab Bar */}
+      {/* Mobile bottom navigation */}
       <nav
         aria-label="Navigasi bawah"
         className="md:hidden fixed bottom-[max(0.75rem,env(safe-area-inset-bottom))] inset-x-3 z-40"
       >
         <div className="relative">
           <NavbarSeasonalAccent
-            seasonalTheme={seasonalTheme}
+            seasonalTheme={canRenderSeasonal ? seasonalTheme : "none"}
             layer="back"
             performanceMode={performanceMode}
           />
           <NavbarSeasonalAccent
-            seasonalTheme={seasonalTheme}
+            seasonalTheme={canRenderSeasonal ? seasonalTheme : "none"}
             layer="front"
             performanceMode={performanceMode}
           />
+          {moreOpen && (
+            <div
+              id="mobile-more-nav"
+              className="absolute bottom-full right-0 z-20 mb-2 min-w-48 overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-1.5 shadow-xl"
+            >
+              {NAV_ITEMS.slice(3).map((item) => {
+                const Icon = item.icon;
+                const active = pathname.startsWith(item.href);
+                return (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    onClick={() => setMoreOpen(false)}
+                    aria-current={active ? "page" : undefined}
+                    className={
+                      "flex min-h-11 items-center gap-3 rounded-xl px-3 text-sm font-medium transition-colors hover:bg-[var(--surface-muted)] " +
+                      (active ? "text-[var(--accent)]" : "text-[var(--foreground)]")
+                    }
+                  >
+                    <Icon className="h-4 w-4" />
+                    {item.label}
+                  </Link>
+                );
+              })}
+            </div>
+          )}
           <div
             onPointerEnter={handlePointerEnter}
             onPointerMove={handlePointerMove}
             onPointerLeave={handlePointerLeave}
-            className="relative rounded-[28px] liquid-glass overflow-hidden"
+            className="relative overflow-hidden rounded-[28px] liquid-glass"
           >
             <span aria-hidden="true" className="liquid-glass-sheen" />
-        <div className="relative z-10 grid grid-cols-6 h-16 px-1.5 py-1.5 gap-0.5">
-          {NAV_ITEMS.map((item) => {
-            const Icon = item.icon;
-            const active =
-              item.href === "/"
-                ? pathname === "/" ||
-                  pathname.startsWith("/decks") ||
-                  pathname.startsWith("/study") ||
-                  pathname.startsWith("/learn")
-                : pathname.startsWith(item.href);
-
-            return (
-              <Link
-                key={item.href}
-                href={item.href}
-                aria-current={active ? "page" : undefined}
-                className={`liquid-glass-pill flex flex-col items-center justify-center gap-0.5 rounded-[22px] text-[9.5px] sm:text-[10.5px] tracking-tight font-medium ${
-                  active
+            <div className="relative z-10 grid h-[68px] grid-cols-4 gap-1 px-1.5 py-1.5">
+              {NAV_ITEMS.slice(0, 3).map((item) => {
+                const Icon = item.icon;
+                const active =
+                  item.href === "/"
+                    ? pathname === "/" ||
+                      pathname.startsWith("/decks") ||
+                      pathname.startsWith("/study") ||
+                      pathname.startsWith("/learn")
+                    : pathname.startsWith(item.href);
+                return (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    onClick={() => setMoreOpen(false)}
+                    aria-current={active ? "page" : undefined}
+                    className={
+                      "liquid-glass-pill flex min-h-12 flex-col items-center justify-center gap-0.5 rounded-[20px] text-[11px] font-medium " +
+                      (active
+                        ? "liquid-glass-pill-active text-[var(--accent)] font-semibold"
+                        : "text-[var(--muted)] hover:text-[var(--foreground)]")
+                    }
+                  >
+                    <span className="relative inline-flex"><Icon className="h-[19px] w-[19px]" />
+                      {item.href === "/bookmarks" && pendingBookmarks > 0 && (
+                        <span
+                          className={
+                            "absolute -right-2.5 -top-1.5 flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[9px] font-bold leading-none tabular-nums shadow-xs " +
+                            (bookmarkPulse
+                              ? "bg-emerald-500 text-white animate-bounce"
+                              : "bg-[var(--accent)] text-[var(--accent-fg)]")
+                          }
+                        >
+                          {pendingBookmarks > 99 ? "99+" : pendingBookmarks}
+                        </span>
+                      )}
+                    </span><span>{item.label}</span>
+                  </Link>
+                );
+              })}
+              <button
+                type="button"
+                aria-label="Lainnya"
+                aria-haspopup="true"
+                aria-expanded={moreOpen}
+                aria-controls="mobile-more-nav"
+                onClick={() => setMoreOpen((open) => !open)}
+                className={
+                  "liquid-glass-pill flex min-h-12 flex-col items-center justify-center gap-0.5 rounded-[20px] text-[11px] font-medium " +
+                  (moreOpen || NAV_ITEMS.slice(3).some((item) => pathname.startsWith(item.href))
                     ? "liquid-glass-pill-active text-[var(--accent)] font-semibold"
-                    : "text-[var(--muted)] hover:text-[var(--foreground)]"
-                }`}
+                    : "text-[var(--muted)] hover:text-[var(--foreground)]")
+                }
               >
-                <span className="relative inline-flex">
-                  <Icon className="w-[19px] h-[19px]" />
-                  {item.href === "/bookmarks" && pendingBookmarks > 0 && (
-                    <span
-                      className={`absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 rounded-full text-[9px] font-bold flex items-center justify-center tabular-nums leading-none shadow-xs ${
-                        bookmarkPulse
-                          ? "bg-emerald-500 text-white animate-bounce"
-                          : "bg-[var(--accent)] text-[var(--accent-fg)]"
-                      }`}
-                    >
-                      {pendingBookmarks > 99 ? "99+" : pendingBookmarks}
-                    </span>
-                  )}
-                </span>
-                <span className="truncate max-w-full px-0.5">{item.label}</span>
-              </Link>
-            );
-          })}
-          </div>
+                <Ellipsis className="h-[19px] w-[19px]" />
+                <span>Lainnya</span>
+              </button>
+            </div>
           </div>
         </div>
       </nav>

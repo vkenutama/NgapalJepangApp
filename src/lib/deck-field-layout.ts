@@ -156,6 +156,115 @@ export interface StudyFieldRoles {
   setsuzokuField: string;
 }
 
+export type StudyFieldRoleKey = keyof StudyFieldRoles;
+
+export function parseStudyFieldRoles(raw?: string | null): Partial<StudyFieldRoles> {
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const roles: Partial<StudyFieldRoles> = {};
+    for (const key of [
+      "frontField",
+      "meaningField",
+      "readingField",
+      "contextField",
+      "setsuzokuField",
+    ] as const) {
+      if (typeof parsed[key] === "string") roles[key] = parsed[key];
+    }
+    return roles;
+  } catch {
+    return {};
+  }
+}
+
+export function buildDefaultStudyFieldRoles(
+  fields: FieldDef[],
+  frontField: string,
+  backField: string
+): StudyFieldRoles {
+  const keys = new Set(fields.map((field) => field.key));
+  const find = (...candidates: string[]) =>
+    candidates.find((key) => keys.has(key)) ?? "";
+  const answerAlias = find("meaning", "arti", "translation", "back");
+  const answerField =
+    ["reading", "yomi", "furigana"].includes(backField) && answerAlias
+      ? answerAlias
+      : backField;
+  return {
+    frontField,
+    meaningField: answerField,
+    readingField: find("reading", "yomi", "furigana"),
+    contextField: find("contextSentence", "examples", "example", "context"),
+    setsuzokuField: find("setsuzoku", "connection", "conjugation"),
+  };
+}
+
+export function validateStudyFieldRoles(
+  roles: Partial<StudyFieldRoles>,
+  fields: FieldDef[]
+): string | null {
+  if (!roles || typeof roles !== "object" || Array.isArray(roles)) {
+    return "Pemetaan peran field tidak valid.";
+  }
+  if (
+    !Array.isArray(fields) ||
+    fields.some((field) => !field || typeof field.key !== "string" || !field.key.trim())
+  ) {
+    return "Setiap field harus memiliki key yang tidak kosong.";
+  }
+  const keys = new Set(fields.map((field) => field.key));
+  if (keys.size !== fields.length) {
+    return "Setiap field harus memiliki key unik dan tidak kosong.";
+  }
+  const allowedRoles = new Set<StudyFieldRoleKey>([
+    "frontField",
+    "meaningField",
+    "readingField",
+    "contextField",
+    "setsuzokuField",
+  ]);
+  for (const [role, key] of Object.entries(roles)) {
+    if (!allowedRoles.has(role as StudyFieldRoleKey)) {
+      return `Peran field tidak dikenal: ${role}.`;
+    }
+    if (key === "") continue;
+    if (typeof key !== "string") return `Key field untuk ${role} harus berupa teks.`;
+    if (!keys.has(key)) return `Key field untuk ${role} tidak ditemukan.`;
+  }
+  if (
+    roles.frontField &&
+    roles.meaningField &&
+    roles.frontField === roles.meaningField
+  ) {
+    return "Field prompt dan jawaban harus berbeda.";
+  }
+  return null;
+}
+
+export function getStudyRoleWarnings(noteType: {
+  frontField: string;
+  backField: string;
+  fieldsJson: string;
+  studyRolesJson?: string | null;
+}): string[] {
+  const defs = parseFieldDefsJson(noteType.fieldsJson);
+  const keys = new Set(defs.map((field) => field.key));
+  const warnings: string[] = [];
+  if (!keys.has(noteType.frontField)) warnings.push("Field depan lama tidak ada di definisi tipe catatan.");
+  if (!keys.has(noteType.backField)) warnings.push("Field belakang lama tidak ada di definisi tipe catatan.");
+  if (
+    ["reading", "yomi", "furigana"].includes(noteType.backField) &&
+    ["meaning", "arti", "translation", "back"].some((key) => keys.has(key))
+  ) {
+    warnings.push("Field belakang menunjuk ke bacaan, padahal field arti tersedia. Periksa pemetaan jawaban.");
+  }
+  for (const [role, key] of Object.entries(parseStudyFieldRoles(noteType.studyRolesJson))) {
+    if (key && !keys.has(key)) warnings.push(`Peran ${role} menunjuk ke field yang sudah tidak ada.`);
+  }
+  return Array.from(new Set(warnings));
+}
+
 export interface DeckCardTemplate {
   fieldLayout?: FieldLayoutMap;
   roles?: Partial<StudyFieldRoles>;
@@ -174,12 +283,60 @@ export function parseDeckCardTemplate(raw?: string | null): DeckCardTemplate {
   }
 }
 
+export function validateDeckCardTemplate(raw: unknown): string | null {
+  let value = raw;
+  if (typeof value === "string") {
+    try {
+      value = JSON.parse(value);
+    } catch {
+      return "cardTemplateJson tidak valid.";
+    }
+  }
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return "Template deck harus berupa objek.";
+  }
+  const template = value as Record<string, unknown>;
+  if (template.roles !== undefined) {
+    if (!template.roles || typeof template.roles !== "object" || Array.isArray(template.roles)) {
+      return "Peran field template tidak valid.";
+    }
+    const allowed = new Set<StudyFieldRoleKey>([
+      "frontField",
+      "meaningField",
+      "readingField",
+      "contextField",
+      "setsuzokuField",
+    ]);
+    for (const [key, roleValue] of Object.entries(template.roles)) {
+      if (!allowed.has(key as StudyFieldRoleKey) || typeof roleValue !== "string") {
+        return `Peran field template tidak valid: ${key}.`;
+      }
+    }
+    const roles = template.roles as Partial<StudyFieldRoles>;
+    if (roles.frontField && roles.frontField === roles.meaningField) {
+      return "Field prompt dan jawaban pada template harus berbeda.";
+    }
+  }
+  if (template.fieldLayout !== undefined) {
+    if (!template.fieldLayout || typeof template.fieldLayout !== "object" || Array.isArray(template.fieldLayout)) {
+      return "Tata letak field template tidak valid.";
+    }
+    for (const [key, placement] of Object.entries(template.fieldLayout)) {
+      if (!key || !["front", "back", "hide"].includes(String(placement))) {
+        return `Posisi field template tidak valid: ${key}.`;
+      }
+    }
+  }
+  return null;
+}
+
 export function resolveStudyFieldRoles(
   noteType: {
     frontField: string;
     backField: string;
     kind: string;
     fieldsJson: string;
+    studyRolesJson?: string | null;
   },
   fields: NoteFields,
   template?: DeckCardTemplate | null
@@ -189,40 +346,66 @@ export function resolveStudyFieldRoles(
   const hasKey = (k: string) =>
     allDefs.some((d) => d.key === k) || Boolean(fields[k]?.trim());
 
-  const frontField =
-    template?.roles?.frontField || noteType.frontField || allDefs[0]?.key || "";
-  const meaningField =
-    template?.roles?.meaningField ||
-    noteType.backField ||
-    allDefs[1]?.key ||
-    "";
+  const typeRoles = parseStudyFieldRoles(noteType.studyRolesJson);
+  const choose = (
+    role: StudyFieldRoleKey,
+    fallbackCandidates: string[]
+  ): string => {
+    const required = role === "frontField" || role === "meaningField";
+    const deckValue = template?.roles?.[role];
+    if (
+      typeof deckValue === "string" &&
+      ((required && hasKey(deckValue)) || (!required && (!deckValue || hasKey(deckValue))))
+    ) {
+      return deckValue;
+    }
+    const typeValue = typeRoles[role];
+    if (
+      typeof typeValue === "string" &&
+      typeValue &&
+      hasKey(typeValue)
+    ) {
+      return typeValue;
+    }
+    return fallbackCandidates.find((key) => key && hasKey(key)) ?? "";
+  };
 
-  const readingField =
-    template?.roles?.readingField !== undefined
-      ? template.roles.readingField
-      : hasKey("reading")
-        ? "reading"
-        : "";
+  const frontField = choose("frontField", [
+    noteType.frontField,
+    "word",
+    "pattern",
+    "kanji",
+    "front",
+    allDefs[0]?.key ?? "",
+  ]);
+  const legacyBackIsReading =
+    ["reading", "yomi", "furigana"].includes(noteType.backField) &&
+    ["meaning", "arti", "translation", "back"].some(hasKey);
+  const meaningField = choose("meaningField", [
+    legacyBackIsReading ? "" : noteType.backField,
+    "meaning",
+    "arti",
+    "translation",
+    "back",
+    allDefs.find((def) => def.key !== frontField)?.key ?? "",
+  ]);
 
-  const contextField =
-    template?.roles?.contextField !== undefined
-      ? template.roles.contextField
-      : fields.contextSentence?.trim()
-        ? "contextSentence"
-        : fields.examples?.trim()
-          ? "examples"
-          : hasKey("contextSentence")
-            ? "contextSentence"
-            : hasKey("examples")
-              ? "examples"
-              : "";
-
-  const setsuzokuField =
-    template?.roles?.setsuzokuField !== undefined
-      ? template.roles.setsuzokuField
-      : fields.setsuzoku?.trim() || hasKey("setsuzoku")
-        ? "setsuzoku"
-        : "";
+  const readingField = choose("readingField", [
+    "reading",
+    "yomi",
+    "furigana",
+  ]);
+  const contextField = choose("contextField", [
+    "contextSentence",
+    "examples",
+    "example",
+    "context",
+  ]);
+  const setsuzokuField = choose("setsuzokuField", [
+    "setsuzoku",
+    "connection",
+    "conjugation",
+  ]);
 
   return {
     frontField,
@@ -234,7 +417,7 @@ export function resolveStudyFieldRoles(
 }
 
 const KANA_MEANING_SPLIT_RE =
-  /^([\u3040-\u309F\u30A0-\u30FFー・\/／、〜～()（）\s]+?)\s+([^\u3040-\u309F\u30A0-\u30FF].+)$/;
+  /^([\u3040-\u309F\u30A0-\u30FFー・\/／、〜～()（） ]+?)\s+([^\u3040-\u309F\u30A0-\u30FF][\s\S]+)$/;
 
 /**
  * Splits legacy combined cells such as "あいだ/ま Saat,sambil,antara"

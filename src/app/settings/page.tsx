@@ -247,7 +247,7 @@ export default function SettingsPage() {
       <div className="rounded-2xl bg-[var(--surface)] border border-[var(--border)] p-5 sm:p-6 space-y-5 shadow-xs">
         <div className="flex items-center gap-2 text-sm font-semibold text-[var(--foreground)]">
           <Palette className="w-4 h-4 text-[var(--accent)]" />
-          Tampilan &amp; Tema Musiman
+          Tampilan
         </div>
 
         {/* Light / Dark Mode */}
@@ -255,9 +255,6 @@ export default function SettingsPage() {
           <div>
             <div className="text-xs font-semibold text-[var(--foreground)]">
               Mode Warna
-            </div>
-            <div className="text-[11px] text-[var(--muted)]">
-              Pilih tampilan terang atau gelap sesuai kenyamanan mata.
             </div>
           </div>
           <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[var(--surface-muted)] border border-[var(--border)] text-xs">
@@ -292,7 +289,7 @@ export default function SettingsPage() {
         <div className="pt-4 border-t border-stone-100 dark:border-stone-800 space-y-2.5">
           <div className="flex items-center justify-between gap-2">
             <div className="text-xs font-semibold text-stone-800 dark:text-stone-100">
-              Warna Aksen (Theme Color)
+              Warna Aksen
             </div>
             <span className="text-[11px] font-mono text-stone-500 dark:text-stone-400">
               {accentPreset === "custom"
@@ -347,40 +344,34 @@ export default function SettingsPage() {
         {/* Seasonal Theme */}
         <div className="pt-4 border-t border-stone-100 dark:border-stone-800 space-y-2.5">
           <div className="text-xs font-semibold text-stone-800 dark:text-stone-100">
-            Tema Musiman (Seasonal Background)
+            Latar Musiman
           </div>
           <div className="grid sm:grid-cols-3 gap-2.5">
             {(
               [
                 {
                   id: "sakura",
-                  title: "Sakura & Torii",
-                  desc: "Kelopak sakura jatuh & siluet gerbang kuil.",
+                  title: "Sakura",
                   Icon: Flower2,
                   iconCls: "text-rose-400",
                 },
                 {
                   id: "christmas",
-                  title: "Natal (Christmas)",
-                  desc: "Salju lembut, pohon pinus & nuansa hangat Desember.",
+                  title: "Natal",
                   Icon: Snowflake,
                   iconCls: "text-sky-400",
-                  badge: "Musim Ini",
                 },
                 {
                   id: "none",
-                  title: "Polos (Minimal)",
-                  desc: "Latar bersih tanpa animasi partikel.",
+                  title: "Tanpa dekorasi",
                   Icon: EyeOff,
                   iconCls: "text-stone-400",
                 },
               ] as Array<{
                 id: SeasonalTheme;
                 title: string;
-                desc: string;
                 Icon: React.ComponentType<{ className?: string }>;
                 iconCls: string;
-                badge?: string;
               }>
             ).map((opt) => {
               const Icon = opt.Icon;
@@ -401,14 +392,6 @@ export default function SettingsPage() {
                       <Icon className={`w-4 h-4 ${opt.iconCls}`} />
                       {opt.title}
                     </span>
-                    {opt.badge && (
-                      <span className="px-1.5 py-0.5 rounded-md bg-emerald-100 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold">
-                        {opt.badge}
-                      </span>
-                    )}
-                  </div>
-                  <div className="text-[11px] text-stone-500 dark:text-stone-400 mt-1">
-                    {opt.desc}
                   </div>
                 </button>
               );
@@ -421,10 +404,10 @@ export default function SettingsPage() {
           <div>
             <div className="text-xs font-semibold text-stone-800 dark:text-stone-100 flex items-center gap-1.5">
               <Gauge className="w-3.5 h-3.5 text-[var(--accent)]" />
-              Mode Hemat GPU (Performa Maksimal)
+              Efek Visual
             </div>
             <div className="text-[11px] text-stone-500 dark:text-stone-400">
-              Nonaktifkan animasi partikel dan blur kaca untuk menjaga GPU tetap dingin &amp; responsif.
+              Pilih hemat jika animasi terasa lambat.
             </div>
           </div>
           <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[var(--surface-muted)] border border-[var(--border)] text-xs">
@@ -450,7 +433,7 @@ export default function SettingsPage() {
               }`}
             >
               <Gauge className="w-3.5 h-3.5 text-emerald-500" />
-              Hemat GPU
+              Hemat
             </button>
           </div>
         </div>
@@ -474,7 +457,7 @@ export default function SettingsPage() {
 
         <div>
           <div className="flex items-center justify-between text-xs font-medium mb-1.5">
-            <span className="text-[var(--foreground)]">Target Retensi (Desired Retention)</span>
+            <span className="text-[var(--foreground)]">Retensi target</span>
             <span className="text-[var(--accent)] font-bold text-sm tabular-nums">
               {Math.round(requestRetention * 100)}%
             </span>
@@ -490,9 +473,9 @@ export default function SettingsPage() {
           />
           <div className="flex flex-wrap gap-2 mt-2">
             {[
-              { label: "90% (Standar Anki)", val: 0.9 },
-              { label: "92% (Rekomendasi)", val: 0.92 },
-              { label: "95% (Review Padat)", val: 0.95 },
+              { label: "90% · Standar Anki", val: 0.9 },
+              { label: "92% · Disarankan", val: 0.92 },
+              { label: "95% · Lebih sering", val: 0.95 },
             ].map((preset) => (
               <button
                 key={preset.val}
@@ -509,7 +492,7 @@ export default function SettingsPage() {
             ))}
           </div>
           <p className="text-[11px] text-[var(--muted)] mt-1.5">
-            Semakin tinggi target retensi (mis. 94%–95%), interval FSRS menjadi lebih pendek sehingga kartu lebih sering muncul untuk direview.
+            Target lebih tinggi membuat kartu lebih sering muncul.
           </p>
         </div>
 
@@ -562,7 +545,7 @@ export default function SettingsPage() {
             onChange={(e) => setEnableFuzz(e.target.checked)}
             className="rounded border-[var(--border)] accent-[var(--accent)]"
           />
-          Aktifkan Fuzzing (sedikit acak jadwal agar review tidak menumpuk di satu hari)
+          Acak jadwal review agar beban harian lebih merata
         </label>
 
         {/* Furigana Display Mode */}
@@ -576,18 +559,15 @@ export default function SettingsPage() {
               [
                 {
                   id: "hover",
-                  title: "Hover (Default)",
-                  desc: "Tersembunyi, muncul saat kanji diarahkan kursor.",
+                  title: "Saat diarahkan",
                 },
                 {
                   id: "show",
-                  title: "Always Show",
-                  desc: "Selalu tampilkan furigana di semua kartu.",
+                  title: "Selalu tampil",
                 },
                 {
                   id: "hide",
-                  title: "Always Hide",
-                  desc: "Sembunyikan furigana sepenuhnya.",
+                  title: "Sembunyikan",
                 },
               ] as const
             ).map((opt) => (
@@ -602,9 +582,6 @@ export default function SettingsPage() {
                 }`}
               >
                 <div className="text-xs font-semibold text-[var(--foreground)]">{opt.title}</div>
-                <div className="text-[11px] text-[var(--muted)] mt-0.5">
-                  {opt.desc}
-                </div>
               </button>
             ))}
           </div>
@@ -623,10 +600,10 @@ export default function SettingsPage() {
       <div className="rounded-2xl bg-[var(--surface)] border border-[var(--border)] p-5 sm:p-6 space-y-4 shadow-xs">
         <div className="flex items-center gap-2 text-sm font-semibold text-[var(--foreground)]">
           <Download className="w-4 h-4 text-[var(--accent)]" />
-          Backup &amp; Export ke Anki
+          Cadangan &amp; Ekspor
         </div>
         <p className="text-xs text-[var(--muted)] leading-relaxed">
-          Ekspor seluruh koleksi atau deck tertentu ke format <code>.apkg</code> (mempertahankan struktur deck/subdeck, field, tag, furigana, dan progres dasar) atau <code>.txt</code> (tab-separated Anki).
+          Simpan seluruh koleksi atau deck tertentu sebagai <code>.apkg</code> atau <code>.txt</code>.
         </p>
 
         <div className="space-y-3">
@@ -672,7 +649,7 @@ export default function SettingsPage() {
             <Package className="w-4 h-4" />
             {exportingFormat === "apkg"
               ? "Menyiapkan .apkg..."
-              : "Export .apkg (Anki Package)"}
+              : "Ekspor .apkg"}
           </button>
           <button
             type="button"
@@ -683,7 +660,7 @@ export default function SettingsPage() {
             <FileText className="w-4 h-4 text-[var(--muted)]" />
             {exportingFormat === "txt"
               ? "Menyiapkan .txt..."
-              : "Export .txt (Anki Text)"}
+              : "Ekspor .txt"}
           </button>
         </div>
       </div>
@@ -717,7 +694,7 @@ export default function SettingsPage() {
         </div>
 
         <p className="text-xs text-[var(--muted)] leading-relaxed">
-          Menggunakan suara neural Microsoft (<code>Nanami</code>, <code>Keita</code>, dll.) yang natural dan konsisten di semua browser &amp; HP tanpa install aplikasi tambahan. Audio otomatis di-cache ke <code>data/tts-cache</code> agar review ulang instan &amp; bisa offline; jika offline untuk kata baru, otomatis fallback ke suara browser.
+          Audio yang sudah diputar disimpan agar bisa diputar ulang secara offline.
         </p>
 
         <div className="space-y-3">
@@ -833,7 +810,7 @@ export default function SettingsPage() {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-sm font-semibold text-[var(--foreground)]">
             <Brain className="w-4 h-4 text-[var(--accent)]" />
-            AI Semantik Offline (Write &amp; Smart Review)
+            Penilaian Jawaban
           </div>
           <span
             className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full ${
@@ -856,7 +833,7 @@ export default function SettingsPage() {
           </span>
         </div>
         <p className="text-xs text-[var(--muted)] leading-relaxed">
-          Menilai jawaban arti berdasarkan kemiripan makna dan sinonim (<code>paraphrase-multilingual-MiniLM-L12-v2</code>). Model (~120 MB) cukup diunduh satu kali dan disimpan lokal di <code>.cache/huggingface</code> agar bisa dipakai 100% offline.
+          Mencocokkan jawaban berdasarkan kemiripan makna. Model unduhan sekitar 120 MB dan berjalan offline.
         </p>
         {semanticError && (
           <div className="rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-900 px-3.5 py-2 text-xs text-rose-700 dark:text-rose-200">
@@ -884,9 +861,14 @@ export default function SettingsPage() {
           <Cloud className="w-4 h-4 text-[var(--accent)]" />
           Sinkronisasi HP ↔ PC
         </div>
-        <p className="text-xs text-stone-600 dark:text-stone-400 leading-relaxed">
-          Saat ini aplikasi berjalan dengan database SQLite lokal (<code>prisma/dev.db</code>). Anda bisa mengaksesnya dari HP dalam jaringan Wi-Fi yang sama dengan menjalankan <code>npm run dev -- -H 0.0.0.0</code>, atau saat siap deploy ke cloud, cukup ubah <code>provider = &quot;postgresql&quot;</code> di <code>prisma/schema.prisma</code> dan arahkan <code>DATABASE_URL</code> ke Supabase/PostgreSQL.
-        </p>
+        <details className="text-xs text-stone-600 dark:text-stone-400">
+          <summary className="cursor-pointer font-medium text-[var(--foreground)]">
+            Akses dari HP
+          </summary>
+          <p className="mt-2 leading-relaxed">
+            Saat pengembangan, jalankan aplikasi dengan <code>npm run dev -- -H 0.0.0.0</code>, lalu buka alamat komputer dari HP yang terhubung ke Wi-Fi yang sama.
+          </p>
+        </details>
       </div>
     </div>
   );
