@@ -3,6 +3,7 @@ import path from "node:path";
 import JSZip from "jszip";
 import initSqlJs from "sql.js";
 import { parseFieldDefsJson, type FieldDef } from "@/lib/types";
+import { parseNoteConfig } from "./card-config";
 
 export interface ExportDeckInput {
   id: string;
@@ -36,13 +37,14 @@ export interface ExportNoteInput {
   noteTypeId: string;
   fieldsJson: string;
   tags: string;
+  cardConfigJson?: string | null;
   createdAt: Date;
   updatedAt: Date;
   cards: ExportCardInput[];
 }
 
 export function buildDeckPathMap(
-  decks: ExportDeckInput[]
+  decks: ExportDeckInput[],
 ): Map<string, string> {
   const byId = new Map(decks.map((d) => [d.id, d]));
   const cache = new Map<string, string>();
@@ -86,7 +88,7 @@ export function formatFieldForAnkiHtml(raw: string): string {
   const escaped = escapeHtml(raw ?? "");
   const withRuby = escaped.replace(
     /([^\s\[\]]+)\[([^\[\]]+)\]/g,
-    "<ruby>$1<rt>$2</rt></ruby>"
+    "<ruby>$1<rt>$2</rt></ruby>",
   );
   return withRuby.replace(/\r\n|\r|\n/g, "<br>");
 }
@@ -119,6 +121,44 @@ function escapeCsvField(val: string): string {
   return val;
 }
 
+/** Export every stored value, including custom, hidden and archived fields.
+ * APKG/TXT remain interchange formats, rather than a full app backup.
+ */
+function exportValues(note: ExportNoteInput): Record<string, string> {
+  const values = parseNoteFields(note.fieldsJson);
+  for (const [i, item] of (
+    parseNoteConfig(note.cardConfigJson).archive ?? []
+  ).entries()) {
+    values[`archive_${i}_${item.key}`] = item.value;
+  }
+  return values;
+}
+function exportDefs(
+  type: ExportNoteTypeInput,
+  notes: ExportNoteInput[],
+): FieldDef[] {
+  const defs = new Map(
+    parseFieldDefsJson(type.fieldsJson).map((f) => [f.key, f]),
+  );
+  for (const note of notes) {
+    if (note.noteTypeId !== type.id) continue;
+    const config = parseNoteConfig(note.cardConfigJson);
+    for (const f of config.fields ?? [])
+      if (!defs.has(f.key)) defs.set(f.key, f);
+    for (const key of Object.keys(exportValues(note)))
+      if (!defs.has(key)) defs.set(key, { key, label: key, type: "textarea" });
+    for (const [i, item] of (config.archive ?? []).entries()) {
+      const key = `archive_${i}_${item.key}`;
+      defs.set(key, {
+        key,
+        label: `Arsip ${i + 1}: ${item.label}`,
+        type: "textarea",
+      });
+    }
+  }
+  return [...defs.values()];
+}
+
 export function buildAnkiTxt(params: {
   decks: ExportDeckInput[];
   noteTypes: ExportNoteTypeInput[];
@@ -131,7 +171,7 @@ export function buildAnkiTxt(params: {
   let maxFields = 2;
   const ntFieldsMap = new Map<string, FieldDef[]>();
   for (const nt of noteTypes) {
-    const defs = parseFieldDefsJson(nt.fieldsJson);
+    const defs = exportDefs(nt, notes);
     ntFieldsMap.set(nt.id, defs);
     if (defs.length > maxFields) maxFields = defs.length;
   }
@@ -147,7 +187,7 @@ export function buildAnkiTxt(params: {
   for (const note of notes) {
     const deckPath = deckPathMap.get(note.deckId) ?? "Default";
     const defs = ntFieldsMap.get(note.noteTypeId) ?? [];
-    const parsed = parseNoteFields(note.fieldsJson);
+    const parsed = exportValues(note);
 
     const fieldCells: string[] = [];
     for (let i = 0; i < maxFields; i++) {
@@ -313,7 +353,7 @@ export async function buildApkgBuffer(params: {
     for (const nt of noteTypes) {
       const mid = nextModelNumId++;
       modelNumIdMap.set(nt.id, mid);
-      const defs = parseFieldDefsJson(nt.fieldsJson);
+      const defs = exportDefs(nt, notes);
       const safeDefs: FieldDef[] =
         defs.length > 0
           ? defs
@@ -334,7 +374,7 @@ export async function buildApkgBuffer(params: {
         .filter((f) => f.key !== frontDef.key && f.key !== backDef.key)
         .map(
           (f) =>
-            `{{#${f.label}}}<div class="extra"><b>${escapeHtml(f.label)}:</b> {{${f.label}}}</div>{{/${f.label}}}`
+            `{{#${f.label}}}<div class="extra"><b>${escapeHtml(f.label)}:</b> {{${f.label}}}</div>{{/${f.label}}}`,
         )
         .join("\n");
 
@@ -346,7 +386,7 @@ export async function buildApkgBuffer(params: {
       const hasReverse = notes.some(
         (n) =>
           n.noteTypeId === nt.id &&
-          n.cards.some((c) => c.direction === "reverse")
+          n.cards.some((c) => c.direction === "reverse"),
       );
 
       const tmpls = [
@@ -415,7 +455,9 @@ ruby rt { font-size: 0.6em; color: #78716c; }`,
     }
 
     const firstModelId =
-      noteTypes.length > 0 ? (modelNumIdMap.get(noteTypes[0].id) ?? nowMs) : nowMs;
+      noteTypes.length > 0
+        ? (modelNumIdMap.get(noteTypes[0].id) ?? nowMs)
+        : nowMs;
 
     const conf = {
       activeDecks: [firstDeckNumId],
@@ -469,30 +511,27 @@ ruby rt { font-size: 0.6em; color: #78716c; }`,
       },
     };
 
-    db.run(
-      `INSERT INTO col VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        1,
-        crtDayStartSec,
-        nowMs,
-        nowMs,
-        11,
-        0,
-        0,
-        0,
-        JSON.stringify(conf),
-        JSON.stringify(ankiModels),
-        JSON.stringify(ankiDecks),
-        JSON.stringify(dconf),
-        "{}",
-      ]
-    );
+    db.run(`INSERT INTO col VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [
+      1,
+      crtDayStartSec,
+      nowMs,
+      nowMs,
+      11,
+      0,
+      0,
+      0,
+      JSON.stringify(conf),
+      JSON.stringify(ankiModels),
+      JSON.stringify(ankiDecks),
+      JSON.stringify(dconf),
+      "{}",
+    ]);
 
     const insertNoteStmt = db.prepare(
-      `INSERT INTO notes VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO notes VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     const insertCardStmt = db.prepare(
-      `INSERT INTO cards VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO cards VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
 
     let nextNoteNumId = nowMs + 20000;
@@ -504,10 +543,10 @@ ruby rt { font-size: 0.6em; color: #78716c; }`,
       const mid = modelNumIdMap.get(note.noteTypeId) ?? firstModelId;
       const did = deckNumIdMap.get(note.deckId) ?? 1;
       const defs = modelFieldsMap.get(note.noteTypeId) ?? [];
-      const parsed = parseNoteFields(note.fieldsJson);
+      const parsed = exportValues(note);
 
       const fieldValues = defs.map((def) =>
-        formatFieldForAnkiHtml(String(parsed[def.key] ?? ""))
+        formatFieldForAnkiHtml(String(parsed[def.key] ?? "")),
       );
       const sfld = defs.length > 0 ? String(parsed[defs[0].key] ?? "") : "";
       const flds = fieldValues.join("\u001f");
@@ -564,9 +603,7 @@ ruby rt { font-size: 0.6em; color: #78716c; }`,
           // Days since collection creation
           due = Math.max(
             0,
-            Math.floor(
-              (card.due.getTime() / 1000 - crtDayStartSec) / 86400
-            )
+            Math.floor((card.due.getTime() / 1000 - crtDayStartSec) / 86400),
           );
         } else if (type === 1 || type === 3) {
           due = Math.floor(card.due.getTime() / 1000);
@@ -603,7 +640,10 @@ ruby rt { font-size: 0.6em; color: #78716c; }`,
     zip.file("collection.anki2", sqliteBytes);
     zip.file("media", "{}");
 
-    return await zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" });
+    return await zip.generateAsync({
+      type: "nodebuffer",
+      compression: "DEFLATE",
+    });
   } finally {
     db.close();
   }

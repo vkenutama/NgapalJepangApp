@@ -1,4 +1,5 @@
 "use client";
+import { parseNoteConfig, resolveNoteConfig } from "@/lib/card-config";
 
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
@@ -53,8 +54,10 @@ import {
   buildClozePrompt,
   gradeJapaneseProduction,
   gradeReadingAnswer,
+  parseCardSkillStats,
   resolveChallengeForChoiceCount,
-  selectNextChallenge,
+  selectNextChallengeDetailed,
+  SKILL_LABELS,
   toHiragana,
   type ChallengeType,
   type SystemJudgmentResult,
@@ -89,11 +92,13 @@ interface StudyCard {
   readingHits: number;
   recallHits: number;
   avgResponseMs: number;
+  skillStatsJson?: string | null;
   sessionRetryNum?: number;
   deck: { id: string; name: string; cardTemplateJson?: string | null };
   note: {
     id: string;
     fieldsJson: string;
+    cardConfigJson?: string | null;
     tags: string;
     noteType: {
       id: string;
@@ -139,6 +144,15 @@ interface HistoryEntry {
   requeued: boolean;
   requeuedAtIndex?: number;
   requeuedCard?: StudyCard;
+  systemJudged?: boolean;
+  isSessionRetry?: boolean;
+  systemTelemetry?: {
+    accuracyScore: number;
+    responseTimeMs: number;
+    peekedFurigana: boolean;
+    sprintMode: boolean;
+    challengeType: ChallengeType;
+  };
   beforeSnapshot: {
     due: string;
     stability: number;
@@ -154,6 +168,7 @@ interface HistoryEntry {
     readingHits?: number;
     recallHits?: number;
     avgResponseMs?: number;
+    skillStatsJson?: string | null;
   };
 }
 
@@ -223,6 +238,11 @@ function StudyPageInner() {
   }
 
   const [cards, setCards] = useState<StudyCard[]>([]);
+  const [distractorPool, setDistractorPool] = useState<{
+    meanings: string[];
+    fronts: string[];
+    setsuzoku: string[];
+  }>({ meanings: [], fronts: [], setsuzoku: [] });
   const [deckInfo, setDeckInfo] = useState<DeckInfo | null>(null);
   const [index, setIndex] = useState(0);
   const [flipped, setFlipped] = useState(false);
@@ -337,6 +357,17 @@ function StudyPageInner() {
       const loaded: StudyCard[] = data.cards ?? [];
       setDeckInfo(data.deckInfo ?? null);
       setQueueMeta(data.queueMeta ?? null);
+      setDistractorPool({
+        meanings: Array.isArray(data.distractorPool?.meanings)
+          ? data.distractorPool.meanings
+          : [],
+        fronts: Array.isArray(data.distractorPool?.fronts)
+          ? data.distractorPool.fronts
+          : [],
+        setsuzoku: Array.isArray(data.distractorPool?.setsuzoku)
+          ? data.distractorPool.setsuzoku
+          : [],
+      });
       setCards(mode === "free" ? shuffleArray(loaded) : loaded);
     } catch {
       setQueueError("Gagal terhubung ke server saat memuat antrean belajar.");
@@ -413,17 +444,18 @@ function StudyPageInner() {
     (card: StudyCard) => {
       const fields = parseFieldsJson(card.note.fieldsJson);
       const rawDefs = parseFieldDefsJson(card.note.noteType.fieldsJson);
-      const defs = mergeNoteFieldDefs(rawDefs, fields);
+      let defs = mergeNoteFieldDefs(rawDefs, fields);
       const template = parseDeckCardTemplate(
         card.deck.cardTemplateJson ?? deckInfo?.cardTemplateJson
       );
-      const roles = resolveStudyFieldRoles(card.note.noteType, fields, template);
+      defs = resolveNoteConfig(card.note.noteType, fields, template, parseNoteConfig(card.note.cardConfigJson)).fields;
+      const roles = resolveStudyFieldRoles(card.note.noteType, fields, template, parseNoteConfig(card.note.cardConfigJson));
       const { frontDefs, backDefs } = resolveCardFieldGroups(
         defs,
         fields,
         roles.frontField,
         roles.meaningField,
-        template.fieldLayout
+        template.fieldLayout, undefined, { type: card.note.noteType, template, note: parseNoteConfig(card.note.cardConfigJson) }
       );
       const rawFront = fields[roles.frontField] ?? "";
       const rawBack = fields[roles.meaningField] ?? "";
@@ -445,8 +477,8 @@ function StudyPageInner() {
         setsuzokuVal,
         contextVal,
         isReverse,
-        frontDefs,
-        backDefs,
+        frontDefs: isReverse ? backDefs : frontDefs,
+        backDefs: isReverse ? frontDefs : backDefs,
         front: isReverse ? rawBack : rawFront,
         back: isReverse ? rawFront : rawBack,
       };
@@ -454,12 +486,18 @@ function StudyPageInner() {
     [deckInfo?.cardTemplateJson, swapFrontBack]
   );
 
-  const selectedChallenge: ChallengeType | null = useMemo(() => {
+  const selectedChallengeDetail = useMemo(() => {
     if (!currentCard || cardStyle !== "system") return null;
     const { fields, front, roles, isReverse } = getFrontBack(currentCard);
+    const skillStats = parseCardSkillStats(currentCard.skillStatsJson, {
+      masteryStage: currentCard.masteryStage,
+      masteryScore: currentCard.masteryScore,
+      readingHits: currentCard.readingHits,
+      recallHits: currentCard.recallHits,
+    });
     const allowSpeechForCard =
       speechEnabled && skippedSpeechCardId !== currentCard.id;
-    return selectNextChallenge(
+    return selectNextChallengeDetailed(
       currentCard.masteryStage ?? 0,
       currentCard.note.noteType.kind,
       fields,
@@ -469,9 +507,11 @@ function StudyPageInner() {
         enableSpeech: allowSpeechForCard,
         reps: currentCard.reps,
         reverse: isReverse,
+        skillStats,
       }
     );
   }, [cardStyle, currentCard, getFrontBack, skippedSpeechCardId, speechEnabled]);
+  const selectedChallenge = selectedChallengeDetail?.challenge ?? null;
 
   const quizOptions = useMemo(() => {
     const isQuiz =
@@ -484,10 +524,10 @@ function StudyPageInner() {
     if (cardStyle === "system" && selectedChallenge === "quiz_setsuzoku") {
       const target = getFrontBack(currentCard).setsuzokuVal;
       if (!target.trim()) return [];
-      const others = cardsRef.current
-        .filter((c) => c.id !== currentCard.id)
-        .map((c) => getFrontBack(c).setsuzokuVal)
-        .filter((s) => s && s !== target);
+      const others = [
+        ...cardsRef.current.filter((c) => c.id !== currentCard.id).map((c) => getFrontBack(c).setsuzokuVal),
+        ...distractorPool.setsuzoku,
+      ].filter((s) => s && s !== target);
       const uniqueOthers = Array.from(new Set(others));
       const distractors = shuffleArray(uniqueOthers).slice(0, 3);
       return shuffleArray([target, ...distractors]);
@@ -495,15 +535,15 @@ function StudyPageInner() {
 
     const { back } = getFrontBack(currentCard);
     if (!back.trim()) return [];
-    const others = cardsRef.current
-      .filter((c) => c.id !== currentCard.id)
-      .map((c) => getFrontBack(c).back)
-      .filter((b) => b && b !== back);
+    const others = [
+      ...cardsRef.current.filter((c) => c.id !== currentCard.id).map((c) => getFrontBack(c).back),
+      ...distractorPool.meanings,
+    ].filter((b) => b && b !== back);
 
     const uniqueOthers = Array.from(new Set(others));
     const distractors = shuffleArray(uniqueOthers).slice(0, 3);
     return shuffleArray([back, ...distractors]);
-  }, [cardStyle, currentCard, getFrontBack, selectedChallenge]);
+  }, [cardStyle, currentCard, distractorPool, getFrontBack, selectedChallenge]);
 
   const activeChallenge: ChallengeType | null =
     cardStyle === "system" && selectedChallenge
@@ -513,6 +553,10 @@ function StudyPageInner() {
           Boolean(currentCard && getFrontBack(currentCard).isReverse)
         )
       : selectedChallenge;
+  const challengeReason =
+    selectedChallengeDetail && activeChallenge !== selectedChallengeDetail.challenge
+      ? "Pilihan terbatas; lanjutkan dengan recall aktif"
+      : selectedChallengeDetail?.reason;
 
   const clozePrompt = useMemo(() => {
     if (!currentCard || cardStyle !== "system" || activeChallenge !== "cloze_context") {
@@ -675,6 +719,7 @@ function StudyPageInner() {
         readingHits: currentCard.readingHits ?? 0,
         recallHits: currentCard.recallHits ?? 0,
         avgResponseMs: currentCard.avgResponseMs ?? 0,
+        skillStatsJson: currentCard.skillStatsJson ?? null,
       };
 
       try {
@@ -752,6 +797,15 @@ function StudyPageInner() {
               requeued,
               requeuedAtIndex,
               requeuedCard,
+              systemJudged: true,
+              isSessionRetry,
+              systemTelemetry: {
+                accuracyScore,
+                responseTimeMs,
+                peekedFurigana,
+                sprintMode,
+                challengeType,
+              },
               beforeSnapshot,
             },
           ]);
@@ -903,9 +957,13 @@ function StudyPageInner() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           cardId: entry.cardId,
-          rating: entry.rating,
+          ...(entry.systemJudged ? {} : { rating: entry.rating }),
           mode: entry.logMode,
           applyFsrs: entry.applyFsrs,
+          isSessionRetry: entry.isSessionRetry ?? false,
+          ...(entry.systemJudged
+            ? { systemJudged: true, systemTelemetry: entry.systemTelemetry }
+            : {}),
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -1824,6 +1882,20 @@ function StudyPageInner() {
                   </div>
                 </div>
 
+                {challengeReason && !systemJudgment && (
+                  <div className="-mt-2 text-center">
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-[11px] font-medium text-indigo-700 dark:border-indigo-900 dark:bg-indigo-950/40 dark:text-indigo-300">
+                      <Sparkles className="h-3 w-3" />
+                      {challengeReason}
+                    </span>
+                  </div>
+                )}
+                {systemJudgment && (
+                  <div className="-mt-2 text-center text-xs font-semibold text-[var(--accent)]" aria-live="polite">
+                    {SKILL_LABELS[systemJudgment.skillKey]}: {systemJudgment.skillScoreBefore}% → {systemJudgment.skillScoreAfter}%
+                  </div>
+                )}
+
                 {/* Front Prompt Area */}
                 <div className="text-center py-3 space-y-2">
                   {activeChallenge === "cloze_context" && clozePrompt ? (
@@ -2588,12 +2660,12 @@ function StudyPageInner() {
             <div className="flex items-center justify-between text-xs text-stone-400">
               <span>{currentCard.deck.name}</span>
               <div className="flex items-center gap-1.5">
-                {fields.partOfSpeech && (
+                {[...frontDefs, ...backDefs].some(d => d.key === "partOfSpeech") && fields.partOfSpeech && (
                   <span className="px-2 py-0.5 rounded-full bg-teal-50 text-teal-700 dark:bg-teal-950/60 dark:text-teal-300 font-semibold">
                     {formatPartOfSpeech(fields.partOfSpeech)}
                   </span>
                 )}
-                {fields.jlptLevel && (
+                {[...frontDefs, ...backDefs].some(d => d.key === "jlptLevel") && fields.jlptLevel && (
                   <span className="px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300 font-semibold">
                     {fields.jlptLevel}
                   </span>
@@ -2630,7 +2702,7 @@ function StudyPageInner() {
                       {frontDefs
                         .filter(
                           (d) =>
-                            d.key !== roles.frontField &&
+                            d.key !== (isReverse ? roles.meaningField : roles.frontField) &&
                             d.key !== "partOfSpeech" &&
                             d.key !== "jlptLevel" &&
                             fields[d.key]
@@ -2675,7 +2747,7 @@ function StudyPageInner() {
                         <div className="text-2xl sm:text-3xl font-bold tracking-tight">
                           <FuriganaText text={front} mode={activeFuriganaMode} />
                         </div>
-                        {readingVal && (
+                        {backDefs.some(d => d.key === roles.readingField) && readingVal && (
                           <div className="text-base text-[var(--accent)] font-medium">
                             {readingVal}
                           </div>
@@ -2693,7 +2765,7 @@ function StudyPageInner() {
                           />
                         </div>
 
-                        {setsuzokuVal && (
+                        {backDefs.some(d => d.key === roles.setsuzokuField) && setsuzokuVal && (
                           <div className="rounded-xl bg-rose-50/70 dark:bg-rose-950/30 border border-rose-200/70 dark:border-rose-900/50 px-3.5 py-2 text-xs">
                             <span className="font-semibold text-rose-700 dark:text-rose-300">
                               Koneksi (Setsuzoku):{" "}

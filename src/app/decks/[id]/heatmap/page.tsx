@@ -1,4 +1,5 @@
 "use client";
+import { parseNoteConfig, resolveNoteConfig } from "@/lib/card-config";
 
 import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
@@ -25,6 +26,7 @@ import {
   resolveStudyFieldRoles,
 } from "@/lib/deck-field-layout";
 import { matchesSearchQuery } from "@/lib/search";
+import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import {
   formatPartOfSpeech,
   parseFieldDefsJson,
@@ -44,6 +46,7 @@ interface HeatmapCard {
 interface HeatmapNote {
   id: string;
   fieldsJson: string;
+  cardConfigJson?: string | null;
   tags: string;
   deck: { id: string; name: string; cardTemplateJson?: string | null };
   noteType: {
@@ -127,6 +130,7 @@ export default function DeckHeatmapPage() {
   const [page, setPage] = useState(0);
   const [pageInput, setPageInput] = useState("1");
   const [query, setQuery] = useState("");
+  const debouncedQuery = useDebouncedValue(query.trim());
   const [selectedTile, setSelectedTile] = useState<TileItem | null>(null);
 
   useEffect(() => {
@@ -183,19 +187,21 @@ export default function DeckHeatmapPage() {
     return deck.notes.map((note) => {
       const fields = parseFieldsJson(note.fieldsJson);
       const rawDefs = parseFieldDefsJson(note.noteType.fieldsJson);
-      const defs = mergeNoteFieldDefs(rawDefs, fields);
+      let defs = mergeNoteFieldDefs(rawDefs, fields);
       const template = parseDeckCardTemplate(
         note.deck.cardTemplateJson ?? deck.cardTemplateJson
       );
+      defs = resolveNoteConfig(note.noteType, fields, template, parseNoteConfig(note.cardConfigJson)).fields;
       const roles = resolveStudyFieldRoles(
         {
+          id: note.noteType.id,
           kind: note.noteType.kind ?? "kotoba",
           frontField: note.noteType.frontField,
           backField: note.noteType.backField,
           fieldsJson: note.noteType.fieldsJson,
         },
         fields,
-        template
+        template, parseNoteConfig(note.cardConfigJson)
       );
       const front =
         fields[roles.frontField] ||
@@ -247,7 +253,7 @@ export default function DeckHeatmapPage() {
   }, [deck]);
 
   const filteredTiles = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const q = debouncedQuery.toLowerCase();
     return tiles.filter((t) => {
       if (subdeckFilter !== "all" && t.deckId !== subdeckFilter) return false;
       if (tierFilter === "dim" && t.level > 1) return false;
@@ -258,7 +264,7 @@ export default function DeckHeatmapPage() {
       }
       return true;
     });
-  }, [query, subdeckFilter, tierFilter, tiles]);
+  }, [debouncedQuery, subdeckFilter, tierFilter, tiles]);
 
   const tierCounts = useMemo(() => {
     let dim = 0;

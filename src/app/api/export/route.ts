@@ -32,7 +32,7 @@ export async function GET(req: NextRequest) {
     });
 
     let targetDeckIds: string[] | null = null;
-    let baseName = "ngapal-jepang-backup";
+    let baseName = "ngapal-jepang-ekspor";
 
     if (deckId && deckId !== "all") {
       const rootDeck = allDecks.find((d) => d.id === deckId);

@@ -27,7 +27,7 @@ async function main() {
 
   // 1. Ensure Prisma Client is generated (skip if already present to avoid Windows DLL lock)
   const prismaClientEntry = path.join(rootDir, "node_modules", ".prisma", "client", "index.js");
-  if (!fs.existsSync(prismaClientEntry)) {
+  if (!fs.existsSync(prismaClientEntry) || !fs.readFileSync(path.join(rootDir, "node_modules", ".prisma", "client", "schema.prisma"), "utf8").includes("cardConfigJson")) {
     run("npx prisma generate");
   } else {
     console.log("\n> Prisma Client already generated, skipping prisma generate.");

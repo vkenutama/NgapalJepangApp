@@ -17,12 +17,15 @@ import {
   Volume2,
   X,
 } from "lucide-react";
+import { BookmarkTextExport } from "@/components/BookmarkTextExport";
 import { useConfirm } from "@/components/ConfirmDialogProvider";
 import { DeckSelect, type DeckSelectItem } from "@/components/DeckSelect";
 import { FuriganaText } from "@/components/FuriganaText";
 import { ModernSelect } from "@/components/ModernSelect";
 import { ScreenshotScanPanel } from "@/components/ScreenshotScanPanel";
 import { useTts } from "@/components/TtsProvider";
+import { TypeIcon } from "@/components/TypeIcon";
+import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 
 interface InboxItemRecord {
   id: string;
@@ -69,6 +72,7 @@ export default function BookmarksPage() {
     "pending"
   );
   const [query, setQuery] = useState("");
+  const debouncedQuery = useDebouncedValue(query);
 
   // Add & Scan form state
   const [showAdd, setShowAdd] = useState(false);
@@ -105,7 +109,7 @@ export default function BookmarksPage() {
       const params = new URLSearchParams({
         kind: kindFilter,
         status: statusFilter,
-        ...(query.trim() ? { q: query.trim() } : {}),
+        ...(debouncedQuery.trim() ? { q: debouncedQuery.trim() } : {}),
       });
       const [inboxRes, decksRes] = await Promise.all([
         fetch(`/api/inbox?${params.toString()}`),
@@ -128,7 +132,7 @@ export default function BookmarksPage() {
     } finally {
       setLoading(false);
     }
-  }, [kindFilter, query, statusFilter]);
+  }, [kindFilter, debouncedQuery, statusFilter]);
 
   useEffect(() => {
     loadData();
@@ -345,12 +349,12 @@ export default function BookmarksPage() {
     );
   }
 
-  const pendingVisibleIds = items
-    .filter((i) => i.status === "pending")
-    .map((i) => i.id);
+  const visibleIds = items.map((i) => i.id);
+  const selectedItems = items.filter((i) => selectedIds.includes(i.id));
+  const selectedPendingIds = selectedItems.filter((i) => i.status === "pending").map((i) => i.id);
   const allVisibleSelected =
-    pendingVisibleIds.length > 0 &&
-    pendingVisibleIds.every((id) => selectedIds.includes(id));
+    visibleIds.length > 0 &&
+    visibleIds.every((id) => selectedIds.includes(id));
 
   return (
     <div className="max-w-5xl mx-auto space-y-5">
@@ -373,7 +377,7 @@ export default function BookmarksPage() {
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-muted)] text-[var(--foreground)] text-xs font-semibold shadow-xs transition-colors"
           >
             {showScan ? <X className="w-4 h-4" /> : <Camera className="w-4 h-4 text-[var(--accent)]" />}
-            {showScan ? "Tutup Scan" : "Scan Screenshot"}
+            {showScan ? "Tutup" : "Pindai Gambar"}
           </button>
 
           <button
@@ -385,7 +389,7 @@ export default function BookmarksPage() {
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-xs font-semibold shadow-xs transition-colors"
           >
             {showAdd ? <X className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
-            {showAdd ? "Tutup Form" : "Simpan Baru"}
+            {showAdd ? "Tutup" : "Tambah"}
           </button>
         </div>
       </div>
@@ -461,7 +465,7 @@ export default function BookmarksPage() {
                       : "text-[var(--muted)] hover:text-[var(--foreground)]"
                   }`}
                 >
-                  {k === "kotoba" ? "Kotoba (Kosakata)" : "Bunpou (Tata Bahasa)"}
+                  {k === "kotoba" ? "Kotoba" : "Bunpou"}
                 </button>
               ))}
             </div>
@@ -618,7 +622,7 @@ export default function BookmarksPage() {
               className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-xs font-semibold transition-colors disabled:opacity-50"
             >
               <Plus className="w-4 h-4" />
-              {savingAdd ? "Menyimpan..." : "Simpan ke Bookmark"}
+              {savingAdd ? "Menyimpan..." : "Simpan"}
             </button>
           </div>
         </form>
@@ -671,7 +675,7 @@ export default function BookmarksPage() {
                   : "text-stone-500 hover:text-stone-900 dark:text-stone-400 dark:hover:text-stone-100"
               }`}
             >
-              Sudah Dipindah ({counts.promotedTotal})
+              Di Deck ({counts.promotedTotal})
             </button>
           </div>
         </div>
@@ -688,15 +692,15 @@ export default function BookmarksPage() {
         </div>
       </div>
 
-      {/* Target Deck Bar for Promoting */}
-      {statusFilter === "pending" && items.length > 0 && (
-        <div className="rounded-2xl bg-[var(--surface)] border border-[var(--border)] p-3.5 flex flex-col sm:flex-row sm:items-center gap-3 justify-between">
-          <div className="flex items-center gap-2">
+      {!loading && items.length > 0 && (
+        <BookmarkTextExport items={selectedItems}>
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={() =>
-                setSelectedIds(allVisibleSelected ? [] : pendingVisibleIds)
+                setSelectedIds(allVisibleSelected ? [] : visibleIds)
               }
+              aria-pressed={allVisibleSelected}
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-medium transition-colors ${
                 allVisibleSelected
                   ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)] font-semibold"
@@ -708,11 +712,22 @@ export default function BookmarksPage() {
               ) : (
                 <Square className="w-3.5 h-3.5 text-[var(--muted)]" />
               )}
-              {selectedIds.length > 0
-                ? `${selectedIds.length} dipilih`
+              {selectedItems.length > 0
+                ? `${selectedItems.length} dipilih`
                 : "Pilih Semua"}
             </button>
 
+            {selectedItems.length > 0 && (
+              <button type="button" onClick={() => setSelectedIds([])} className="px-3 py-2 text-xs font-medium text-[var(--muted)] hover:text-[var(--foreground)] rounded-xl focus-visible:outline-2 focus-visible:outline-[var(--accent)]">Batal Pilih</button>
+            )}
+          </div>
+        </BookmarkTextExport>
+      )}
+
+      {/* Target Deck Bar for Promoting */}
+      {statusFilter === "pending" && items.length > 0 && (
+        <div className="rounded-2xl bg-[var(--surface)] border border-[var(--border)] p-3.5 flex flex-col sm:flex-row sm:items-center gap-3 justify-between">
+          <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={() => setCreateReverse((v) => !v)}
@@ -752,14 +767,14 @@ export default function BookmarksPage() {
             </div>
             <button
               type="button"
-              disabled={promoting || selectedIds.length === 0 || !targetDeckId}
-              onClick={() => handlePromote(selectedIds)}
+              disabled={promoting || selectedPendingIds.length === 0 || !targetDeckId}
+              onClick={() => handlePromote(selectedPendingIds)}
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-xs font-semibold disabled:opacity-40 transition-colors shrink-0 shadow-xs"
             >
               <ArrowRightCircle className="w-4 h-4" />
               {promoting
                 ? "Memindahkan..."
-                : `Pindahkan (${selectedIds.length}) ke Deck`}
+                : `Ke Deck (${selectedPendingIds.length})`}
             </button>
           </div>
         </div>
@@ -784,7 +799,7 @@ export default function BookmarksPage() {
               : "Belum ada item yang dipindahkan ke deck."}
           </p>
           <p className="text-xs text-stone-400">
-            Klik &ldquo;Simpan Baru&rdquo; atau minta AI via MCP untuk menyimpan
+            Klik &ldquo;Tambah&rdquo; atau minta AI via MCP untuk menyimpan
             Kotoba/Bunpou yang ditemukan online.
           </p>
         </div>
@@ -798,10 +813,10 @@ export default function BookmarksPage() {
             return (
               <div
                 key={item.id}
-                className={`rounded-2xl bg-white dark:bg-[#18181B] border p-4 transition-colors ${
+                className={`rounded-2xl bg-[var(--surface)] border p-3 sm:p-4 transition-colors ${
                   isSelected
-                    ? "border-indigo-500 ring-1 ring-indigo-500/40"
-                    : "border-stone-200/80 dark:border-stone-800"
+                    ? "border-[var(--accent)]"
+                    : "border-[var(--border)]"
                 }`}
               >
                 {isEditing ? (
@@ -888,13 +903,14 @@ export default function BookmarksPage() {
                     </div>
                   </div>
                 ) : (
-                  <div className="flex items-start gap-3">
-                    {item.status === "pending" && (
+                  <div className="flex items-start gap-2 sm:gap-3">
+                    {(
                       <button
                         type="button"
                         onClick={() => toggleSelect(item.id)}
-                        className="mt-1 text-stone-400 hover:text-[var(--accent)] shrink-0"
-                        aria-label="Pilih item"
+                        className="mt-0.5 p-1 rounded-md text-[var(--muted)] hover:text-[var(--accent)] shrink-0 focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+                        aria-label={`Pilih ${item.term}`}
+                        aria-pressed={isSelected}
                       >
                         {isSelected ? (
                           <CheckSquare className="w-4 h-4 text-[var(--accent)]" />
@@ -906,15 +922,15 @@ export default function BookmarksPage() {
 
                     <div className="flex-1 min-w-0 space-y-1.5">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span
-                          className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
-                            isBunpou
-                              ? "bg-rose-100 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300"
-                              : "bg-teal-100 text-teal-700 dark:bg-teal-500/20 dark:text-teal-300"
-                          }`}
-                        >
-                          {isBunpou ? "Bunpou" : "Kotoba"}
+                        <TypeIcon kind={item.kind} plain />
+                        <span className="text-base font-semibold text-[var(--foreground)] break-words [overflow-wrap:anywhere]">
+                          {item.term}
                         </span>
+                        {item.reading && (
+                          <span className="text-xs text-[var(--muted)] break-words [overflow-wrap:anywhere]">
+                            {item.reading}
+                          </span>
+                        )}
                         {item.subLabel && (
                           <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-300">
                             {item.subLabel}
@@ -922,24 +938,13 @@ export default function BookmarksPage() {
                         )}
                         {item.status === "promoted" && (
                           <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300">
-                            Sudah di Deck
-                          </span>
-                        )}
-                      </div>
-
-                      <div className="flex flex-wrap items-baseline gap-2">
-                        <span className="text-base font-bold text-stone-900 dark:text-stone-100">
-                          {item.term}
-                        </span>
-                        {item.reading && (
-                          <span className="text-xs text-stone-500 dark:text-stone-400">
-                            ({item.reading})
+                            Di Deck
                           </span>
                         )}
                         <button
                           type="button"
                           onClick={() => speakJapanese(item.term)}
-                          className={`p-1 rounded-md transition-colors ${
+                          className={`p-1.5 rounded-md focus-visible:outline-2 focus-visible:outline-[var(--accent)] transition-colors ${
                             isSpeakingText(item.term)
                               ? "text-rose-500 bg-rose-50 dark:bg-rose-950/40"
                               : "text-stone-400 hover:text-[var(--accent)] hover:bg-stone-100 dark:hover:bg-stone-800"
@@ -976,7 +981,7 @@ export default function BookmarksPage() {
                         </p>
                       )}
 
-                      <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                      {(item.sourceUrl || item.tags) && <div className="flex flex-wrap items-center gap-2 pt-0.5">
                         {item.sourceUrl && (
                           <a
                             href={item.sourceUrl}
@@ -1001,7 +1006,7 @@ export default function BookmarksPage() {
                                 #{tag}
                               </span>
                             ))}
-                      </div>
+                      </div>}
                     </div>
 
                     <div className="flex items-center gap-1 shrink-0">
@@ -1011,7 +1016,7 @@ export default function BookmarksPage() {
                           disabled={promoting || !targetDeckId}
                           onClick={() => handlePromote([item.id])}
                           title="Pindahkan ke deck terpilih"
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[var(--accent-soft)] hover:bg-[var(--accent)] hover:text-[var(--accent-fg)] text-[var(--accent)] text-xs font-semibold disabled:opacity-40 transition-colors"
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[var(--accent-soft)] hover:bg-[var(--accent)] hover:text-[var(--accent-fg)] text-[var(--accent)] text-xs font-semibold disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-[var(--accent)] transition-colors"
                         >
                           <ArrowRightCircle className="w-3.5 h-3.5" />
                           <span className="hidden sm:inline">Ke Deck</span>
@@ -1031,7 +1036,8 @@ export default function BookmarksPage() {
                           });
                         }}
                         title="Edit"
-                        className="p-1.5 rounded-lg text-stone-400 hover:text-stone-700 dark:hover:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800"
+                        aria-label={`Edit ${item.term}`}
+                        className="p-2 rounded-lg text-[var(--muted)] hover:text-[var(--foreground)] hover:bg-[var(--surface-muted)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
                       >
                         <Pencil className="w-3.5 h-3.5" />
                       </button>
@@ -1039,7 +1045,8 @@ export default function BookmarksPage() {
                         type="button"
                         onClick={() => handleDelete(item.id)}
                         title="Hapus"
-                        className="p-1.5 rounded-lg text-stone-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                        aria-label={`Hapus ${item.term}`}
+                        className="p-2 rounded-lg text-[var(--muted)] hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>

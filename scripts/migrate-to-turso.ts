@@ -110,6 +110,12 @@ async function main() {
     await tursoClient.execute(stmt);
   }
 
+  // CREATE TABLE IF NOT EXISTS cannot upgrade an existing remote Note table.
+  const noteColumns = await tursoClient.execute('PRAGMA table_info("Note")');
+  if (!noteColumns.rows.some(column => column.name === "cardConfigJson")) {
+    await tursoClient.execute('ALTER TABLE "Note" ADD COLUMN "cardConfigJson" TEXT');
+  }
+
   console.log("Memigrasikan data per tabel...");
   for (const table of TABLE_ORDER) {
     const res = await localClient.execute(`SELECT * FROM "${table}"`);

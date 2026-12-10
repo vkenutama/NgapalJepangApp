@@ -33,6 +33,7 @@ import {
   type QuizQuestion,
 } from "@/components/QuickImmersionModal";
 import { useTts } from "@/components/TtsProvider";
+import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { stripFurigana } from "@/lib/furigana";
 import {
   gradeJapaneseSpeech,
@@ -162,6 +163,7 @@ export default function ImmersionPage() {
     "all" | "pending" | "completed"
   >("all");
   const [query, setQuery] = useState("");
+  const debouncedQuery = useDebouncedValue(query.trim());
 
   const [addModalOpen, setAddModalOpen] = useState(false);
   const [activeItem, setActiveItem] = useState<ImmersionItemRecord | null>(
@@ -189,7 +191,7 @@ export default function ImmersionPage() {
         kind: kindFilter,
         status: statusFilter,
         ...(selectedDate ? { date: selectedDate } : {}),
-        ...(query.trim() ? { q: query.trim() } : {}),
+        ...(debouncedQuery ? { q: debouncedQuery } : {}),
       });
       const res = await fetch(`/api/immersion?${params.toString()}`);
       if (res.ok) {
@@ -201,7 +203,7 @@ export default function ImmersionPage() {
     } finally {
       setLoading(false);
     }
-  }, [kindFilter, query, selectedDate, statusFilter]);
+  }, [kindFilter, debouncedQuery, selectedDate, statusFilter]);
 
   useEffect(() => {
     loadData();

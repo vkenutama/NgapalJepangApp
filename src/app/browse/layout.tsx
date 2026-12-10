@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 
 export const metadata: Metadata = {
-  title: "Jelajahi Koleksi",
+  title: "Cari & Kelola",
 };
 
 export default function BrowseLayout({

@@ -9,6 +9,7 @@
     "vercel-build": "prisma generate && next build",
     "start": "next start",
     "lint": "eslint",
+    "test:card-fields": "tsx --test tests/card-fields.test.ts",
     "mcp": "tsx mcp/server.ts",
     "db:migrate:turso": "tsx scripts/migrate-to-turso.ts",
     "enrich:n2-n3": "tsx scripts/enrich-n2-n3.ts",

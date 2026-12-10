@@ -1,15 +1,35 @@
 import type { StudyFieldRoles } from "@/lib/deck-field-layout";
+import { levenshtein } from "@/lib/answer-grader";
 import { stripFurigana } from "@/lib/furigana";
 import type { NoteFields } from "@/lib/types";
+import {
+  challengeToSkillKey,
+  computeDerivedMastery,
+  getApplicableCoreSkills,
+  parseCardSkillStats,
+  pickAdaptiveCoreSkill,
+  type CardSkillStats,
+  type ChallengeType,
+  type CoreSkillKey,
+  type SkillKey,
+} from "@/lib/skill-mastery";
 
-export type ChallengeType =
-  | "quiz_meaning"
-  | "type_reading"
-  | "quiz_setsuzoku"
-  | "type_meaning"
-  | "cloze_context"
-  | "produce_japanese"
-  | "speak_japanese";
+export {
+  challengeToSkillKey,
+  computeDerivedMastery,
+  CORE_SKILL_KEYS,
+  createEmptyCardSkillStats,
+  createEmptySkillProgress,
+  getApplicableCoreSkills,
+  parseCardSkillStats,
+  serializeCardSkillStats,
+  SKILL_LABELS,
+  type CardSkillStats,
+  type ChallengeType,
+  type CoreSkillKey,
+  type SkillKey,
+  type SkillProgress,
+} from "@/lib/skill-mastery";
 
 export interface SystemJudgmentInput {
   accuracyScore: number; // 0..1
@@ -19,6 +39,10 @@ export interface SystemJudgmentInput {
   masteryStage: number;
   masteryScore: number;
   challengeType: ChallengeType;
+  isSessionRetry?: boolean;
+  skillStats?: CardSkillStats;
+  applicableSkills?: CoreSkillKey[];
+  nowIso?: string;
 }
 
 export interface SystemJudgmentResult {
@@ -32,13 +56,21 @@ export interface SystemJudgmentResult {
   readingHitDelta: number;
   recallHitDelta: number;
   shouldRequeue: boolean;
+  skillKey: SkillKey;
+  skillScoreBefore: number;
+  skillScoreAfter: number;
+  nextSkillStats: CardSkillStats;
+  nonDestructiveSpeech?: boolean;
 }
 
 const ROMAJI_TABLE: [string, string][] = [
+  ["ltsu", "っ"], ["xtu", "っ"], ["xtsu", "っ"],
   ["shya", "しゃ"], ["shyu", "しゅ"], ["shyo", "しょ"],
+  ["chya", "ちゃ"], ["chyu", "ちゅ"], ["chyo", "ちょ"],
   ["sha", "しゃ"], ["shu", "しゅ"], ["sho", "しょ"],
   ["cha", "ちゃ"], ["chu", "ちゅ"], ["cho", "ちょ"],
   ["ja", "じゃ"], ["ju", "じゅ"], ["jo", "じょ"],
+  ["jya", "じゃ"], ["jyu", "じゅ"], ["jyo", "じょ"],
   ["kya", "きゃ"], ["kyu", "きゅ"], ["kyo", "きょ"],
   ["gya", "ぎゃ"], ["gyu", "ぎゅ"], ["gyo", "ぎょ"],
   ["nya", "にゃ"], ["nyu", "にゅ"], ["nyo", "にょ"],
@@ -47,6 +79,9 @@ const ROMAJI_TABLE: [string, string][] = [
   ["pya", "ぴゃ"], ["pyu", "ぴゅ"], ["pyo", "ぴょ"],
   ["mya", "みゃ"], ["myu", "みゅ"], ["myo", "みょ"],
   ["rya", "りゃ"], ["ryu", "りゅ"], ["ryo", "りょ"],
+  ["fa", "ふぁ"], ["fi", "ふぃ"], ["fe", "ふぇ"], ["fo", "ふぉ"],
+  ["va", "ゔぁ"], ["vi", "ゔぃ"], ["vu", "ゔ"], ["ve", "ゔぇ"], ["vo", "ゔぉ"],
+  ["wi", "うぃ"], ["we", "うぇ"],
   ["shi", "し"], ["chi", "ち"], ["tsu", "つ"], ["fu", "ふ"],
   ["ka", "か"], ["ki", "き"], ["ku", "く"], ["ke", "け"], ["ko", "こ"],
   ["ga", "が"], ["gi", "ぎ"], ["gu", "ぐ"], ["ge", "げ"], ["go", "ご"],
@@ -62,12 +97,13 @@ const ROMAJI_TABLE: [string, string][] = [
   ["ya", "や"], ["yu", "ゆ"], ["yo", "よ"],
   ["ra", "ら"], ["ri", "り"], ["ru", "る"], ["re", "れ"], ["ro", "ろ"],
   ["wa", "わ"], ["wo", "を"],
+  ["xa", "ぁ"], ["xi", "ぃ"], ["xu", "ぅ"], ["xe", "ぇ"], ["xo", "ぉ"],
+  ["la", "ぁ"], ["li", "ぃ"], ["lu", "ぅ"], ["le", "ぇ"], ["lo", "ぉ"],
   ["a", "あ"], ["i", "い"], ["u", "う"], ["e", "え"], ["o", "お"],
 ];
 
 export function toHiragana(input: string): string {
-  // Convert katakana to hiragana first
-  let s = input
+  const s = input
     .trim()
     .toLowerCase()
     .replace(/[\u30A1-\u30F6]/g, (ch) =>
@@ -75,13 +111,17 @@ export function toHiragana(input: string): string {
     )
     .replace(/\s+/g, "");
 
-  // If pure kana already, return directly
   if (/^[\u3040-\u309Fー]+$/.test(s)) return s;
 
-  // Convert romaji (including double consonants -> っ and n -> ん)
   let out = "";
   let i = 0;
   while (i < s.length) {
+    if (s[i] === "n" && s[i + 1] === "n") {
+      out += "ん";
+      i += 2;
+      continue;
+    }
+
     if (
       i + 1 < s.length &&
       s[i] === s[i + 1] &&
@@ -112,6 +152,12 @@ export function toHiragana(input: string): string {
       }
     }
 
+    if (s[i] === "-") {
+      out += "ー";
+      i++;
+      continue;
+    }
+
     out += s[i];
     i++;
   }
@@ -123,24 +169,44 @@ export function gradeReadingAnswer(
   targetReading: string
 ): { score: number; normalizedInput: string; normalizedTarget: string } {
   const normIn = toHiragana(userInput);
-  const normTarget = toHiragana(targetReading);
-  if (!normIn || !normTarget) {
-    return { score: 0, normalizedInput: normIn, normalizedTarget: normTarget };
+  const targets = targetReading
+    .split(/[/／、,・\n]+/)
+    .map((t) => toHiragana(t))
+    .filter(Boolean);
+
+  if (!normIn || targets.length === 0) {
+    return {
+      score: 0,
+      normalizedInput: normIn,
+      normalizedTarget: targets[0] ?? "",
+    };
   }
-  if (normIn === normTarget) {
-    return { score: 1, normalizedInput: normIn, normalizedTarget: normTarget };
+
+  let bestScore = 0;
+  let bestTarget = targets[0];
+
+  for (const normTarget of targets) {
+    if (normIn === normTarget) {
+      return { score: 1, normalizedInput: normIn, normalizedTarget: normTarget };
+    }
+    const maxLen = Math.max(normIn.length, normTarget.length);
+    const dist = levenshtein(normIn, normTarget);
+    const sim = maxLen > 0 ? Math.max(0, 1 - dist / maxLen) : 0;
+    const calibrated =
+      sim >= 0.72 || (dist === 1 && normTarget.length >= 4)
+        ? Math.max(0.65, sim * 0.8)
+        : sim * 0.55;
+
+    if (calibrated > bestScore) {
+      bestScore = calibrated;
+      bestTarget = normTarget;
+    }
   }
-  // Partial match check for slight kana typos
-  let same = 0;
-  const maxLen = Math.max(normIn.length, normTarget.length);
-  for (let i = 0; i < Math.min(normIn.length, normTarget.length); i++) {
-    if (normIn[i] === normTarget[i]) same++;
-  }
-  const ratio = maxLen > 0 ? same / maxLen : 0;
+
   return {
-    score: ratio >= 0.7 ? 0.65 : ratio * 0.5,
+    score: bestScore,
     normalizedInput: normIn,
-    normalizedTarget: normTarget,
+    normalizedTarget: bestTarget,
   };
 }
 
@@ -150,6 +216,22 @@ export interface ClozePrompt {
 }
 
 const JAPANESE_CHAR_RE = /[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF]/;
+
+function buildClozeCandidates(rawTarget: string): string[] {
+  const candidates: string[] = [rawTarget];
+  if (rawTarget.endsWith("する") && rawTarget.length >= 3) {
+    candidates.push(rawTarget.slice(0, -2));
+  }
+  const lastChar = rawTarget[rawTarget.length - 1];
+  const VERB_ENDINGS = "うくぐすつぬぶむる";
+  if (rawTarget.length >= 2 && (VERB_ENDINGS.includes(lastChar) || lastChar === "い")) {
+    const stem = rawTarget.slice(0, -1);
+    if (stem.length >= 2 || /[\u4E00-\u9FFF]/.test(stem)) {
+      candidates.push(stem);
+    }
+  }
+  return Array.from(new Set(candidates));
+}
 
 export function buildClozePrompt(
   fields: NoteFields,
@@ -175,10 +257,7 @@ export function buildClozePrompt(
 
   if (!source || !rawTarget) return null;
 
-  const candidates = [rawTarget];
-  if (rawTarget.endsWith("する") && rawTarget.length >= 3) {
-    candidates.push(rawTarget.slice(0, -2));
-  }
+  const candidates = buildClozeCandidates(rawTarget);
 
   const lines = source
     .split(/\r?\n/)
@@ -237,6 +316,14 @@ export interface SelectChallengeOptions {
   enableSpeech?: boolean;
   reps?: number;
   reverse?: boolean;
+  skillStats?: CardSkillStats;
+  nowMs?: number;
+}
+
+export interface ChallengeSelection {
+  challenge: ChallengeType;
+  targetSkill: SkillKey;
+  reason: string;
 }
 
 export function resolveChallengeForChoiceCount(
@@ -253,18 +340,14 @@ export function resolveChallengeForChoiceCount(
   return challenge;
 }
 
-export function selectNextChallenge(
+export function selectNextChallengeDetailed(
   masteryStage: number,
   noteTypeKind: string,
   fields: NoteFields,
   frontText?: string,
   roles?: Partial<StudyFieldRoles>,
   options?: SelectChallengeOptions
-): ChallengeType {
-  if (masteryStage <= 0) {
-    return "quiz_meaning";
-  }
-
+): ChallengeSelection {
   const wordVal =
     frontText ||
     (roles?.frontField ? fields[roles.frontField] : "") ||
@@ -284,8 +367,19 @@ export function selectNextChallenge(
         : ""
       : (fields.setsuzoku ?? "");
   const targetJapanese = options?.reverse
-    ? (roles?.frontField ? fields[roles.frontField] ?? "" : wordVal)
+    ? (roles?.frontField ? (fields[roles.frontField] ?? "") : wordVal)
     : wordVal;
+
+  const hasKanjiReading =
+    Boolean(readingVal.trim()) &&
+    /[\u4E00-\u9FFF]/.test(targetJapanese) &&
+    Boolean(targetJapanese.trim());
+  const hasSetsuzoku =
+    (noteTypeKind === "bunpou" || Boolean(roles?.setsuzokuField)) &&
+    Boolean(setsuzokuVal.trim());
+  const hasCloze = Boolean(
+    buildClozePrompt(fields, options?.reverse ? targetJapanese : frontText, roles)
+  );
 
   if (
     options?.enableSpeech &&
@@ -293,37 +387,106 @@ export function selectNextChallenge(
     (options.reps ?? 0) % 4 === 1 &&
     (targetJapanese.trim() || readingVal.trim())
   ) {
-    return "speak_japanese";
+    return {
+      challenge: "speak_japanese",
+      targetSkill: "speech",
+      reason: "Latihan pelafalan berkala",
+    };
+  }
+
+  const stats = options?.skillStats;
+  const noSkillHistory =
+    !stats ||
+    (stats.recognition.attempts === 0 &&
+      stats.reading.attempts === 0 &&
+      stats.recall.attempts === 0 &&
+      stats.production.attempts === 0);
+  if (masteryStage <= 0 && noSkillHistory) {
+    return {
+      challenge: "quiz_meaning",
+      targetSkill: "recognition",
+      reason: "Pengenalan awal arti",
+    };
+  }
+
+  if (stats) {
+    const applicable = getApplicableCoreSkills({
+      fields,
+      frontText,
+      roles,
+      reverse: options?.reverse,
+    });
+    if (stats.recognition.score < 40 && stats.recognition.attempts === 0) {
+      return {
+        challenge: "quiz_meaning",
+        targetSkill: "recognition",
+        reason: "Bangun pengenalan arti",
+      };
+    }
+
+    const { skill: chosenSkill, reason } = pickAdaptiveCoreSkill(
+      stats,
+      applicable,
+      options?.nowMs
+    );
+
+    if (chosenSkill === "reading" && hasKanjiReading) {
+      return { challenge: "type_reading", targetSkill: "reading", reason };
+    }
+    if (chosenSkill === "recall") {
+      return {
+        challenge: options?.reverse ? "produce_japanese" : "type_meaning",
+        targetSkill: options?.reverse ? "production" : "recall",
+        reason,
+      };
+    }
+    if (chosenSkill === "production") {
+      if (hasCloze && (stats.production.attempts % 2 === 0 || stats.production.score >= 50)) {
+        return { challenge: "cloze_context", targetSkill: "production", reason };
+      }
+      if (targetJapanese.trim() || readingVal.trim()) {
+        return { challenge: "produce_japanese", targetSkill: "production", reason };
+      }
+      return { challenge: "type_meaning", targetSkill: "recall", reason };
+    }
+    if (hasSetsuzoku && stats.recognition.attempts > 0) {
+      return { challenge: "quiz_setsuzoku", targetSkill: "recognition", reason };
+    }
+    return { challenge: "quiz_meaning", targetSkill: "recognition", reason };
   }
 
   if (masteryStage === 1) {
-    const hasKanji = /[\u4E00-\u9FFF]/.test(targetJapanese);
-    if (readingVal.trim() && hasKanji && targetJapanese.trim()) {
-      return "type_reading";
-    }
-    if (options?.reverse) return "produce_japanese";
-    if (
-      (noteTypeKind === "bunpou" || Boolean(roles?.setsuzokuField)) &&
-      setsuzokuVal.trim()
-    ) {
-      return "quiz_setsuzoku";
-    }
-    return "type_meaning";
+    if (hasKanjiReading) return { challenge: "type_reading", targetSkill: "reading", reason: "Latih bacaan kanji" };
+    if (options?.reverse) return { challenge: "produce_japanese", targetSkill: "production", reason: "Latih produksi Jepang" };
+    if (hasSetsuzoku) return { challenge: "quiz_setsuzoku", targetSkill: "recognition", reason: "Latih koneksi bunpou" };
+    return { challenge: "type_meaning", targetSkill: "recall", reason: "Latih ingat arti" };
   }
-
   if (masteryStage === 2) {
-    return options?.reverse ? "produce_japanese" : "type_meaning";
+    return options?.reverse
+      ? { challenge: "produce_japanese", targetSkill: "production", reason: "Latih produksi Jepang" }
+      : { challenge: "type_meaning", targetSkill: "recall", reason: "Latih ingat arti" };
   }
+  if (hasCloze) return { challenge: "cloze_context", targetSkill: "production", reason: "Uji konteks kalimat" };
+  if (readingVal.trim() || wordVal.trim()) return { challenge: "produce_japanese", targetSkill: "production", reason: "Uji produksi Jepang" };
+  return { challenge: "type_meaning", targetSkill: "recall", reason: "Uji ingat arti" };
+}
 
-  if (buildClozePrompt(fields, options?.reverse ? targetJapanese : frontText, roles)) {
-    return "cloze_context";
-  }
-
-  if (readingVal.trim() || wordVal.trim()) {
-    return "produce_japanese";
-  }
-
-  return "type_meaning";
+export function selectNextChallenge(
+  masteryStage: number,
+  noteTypeKind: string,
+  fields: NoteFields,
+  frontText?: string,
+  roles?: Partial<StudyFieldRoles>,
+  options?: SelectChallengeOptions
+): ChallengeType {
+  return selectNextChallengeDetailed(
+    masteryStage,
+    noteTypeKind,
+    fields,
+    frontText,
+    roles,
+    options
+  ).challenge;
 }
 
 export function computeSystemJudgment(
@@ -337,50 +500,72 @@ export function computeSystemJudgment(
     masteryStage,
     masteryScore,
     challengeType,
+    isSessionRetry = false,
+    applicableSkills,
+    nowIso = new Date().toISOString(),
   } = input;
 
-  let rating: 1 | 2 | 3 | 4;
-  let ratingLabel: "Again" | "Hard" | "Good" | "Easy";
-  let verdict: SystemJudgmentResult["verdict"];
-  let reason: string;
-  let masteryDelta: number;
-  let nextStage = masteryStage;
-  let readingHitDelta = 0;
-  let recallHitDelta = 0;
+  const skillKey = challengeToSkillKey(challengeType);
+  const currentStats: CardSkillStats = input.skillStats
+    ? {
+        version: 1,
+        recognition: { ...input.skillStats.recognition },
+        reading: { ...input.skillStats.reading },
+        recall: { ...input.skillStats.recall },
+        production: { ...input.skillStats.production },
+        speech: { ...input.skillStats.speech },
+      }
+    : parseCardSkillStats(null, { masteryStage, masteryScore });
 
+  const prevSkill = currentStats[skillKey];
+  const skillScoreBefore = prevSkill.score;
+
+  const isMultipleChoice =
+    challengeType === "quiz_meaning" || challengeType === "quiz_setsuzoku";
+  const isSpeech = challengeType === "speak_japanese";
   const isRecallChallenge =
     challengeType === "type_meaning" ||
     challengeType === "cloze_context" ||
     challengeType === "produce_japanese" ||
     challengeType === "speak_japanese";
 
+  let rating: 1 | 2 | 3 | 4;
+  let ratingLabel: "Again" | "Hard" | "Good" | "Easy";
+  let verdict: SystemJudgmentResult["verdict"];
+  let reason: string;
+  let skillDelta = 0;
+  let readingHitDelta = 0;
+  let recallHitDelta = 0;
+
   if (accuracyScore < 0.52) {
     rating = 1;
     ratingLabel = "Again";
     verdict = "wrong";
-    masteryDelta = -25;
-    nextStage = Math.max(0, masteryStage - 1);
-    reason = "Jawaban belum tepat → akan diulang otomatis dalam sesi ini (Again).";
+    skillDelta = -25;
+    reason = isSpeech
+      ? "Transkrip suara belum cocok → coba lagi atau lewati tanpa penalti FSRS."
+      : "Jawaban belum tepat → akan diulang otomatis dalam sesi ini (Again).";
   } else if (accuracyScore < 0.82) {
     rating = 2;
     ratingLabel = "Hard";
     verdict = "almost";
-    masteryDelta = 5;
+    skillDelta = 6;
     reason = "Hampir benar, namun masih kurang tepat → Hard.";
   } else if (peekedFurigana) {
     rating = 2;
     ratingLabel = "Hard";
     verdict = "peeked";
-    masteryDelta = 5;
+    skillDelta = 5;
     reason =
       "Jawaban benar, tetapi menggunakan hint bacaan → dibatasi ke Hard.";
   } else if (sprintMode && responseTimeMs > 10000) {
     rating = 2;
     ratingLabel = "Hard";
     verdict = "slow_sprint";
-    masteryDelta = 8;
+    skillDelta = 8;
     reason = `Benar dalam ${(responseTimeMs / 1000).toFixed(1)} dtk (melebihi batas Sprint 10 dtk) → Hard.`;
   } else if (
+    !isMultipleChoice &&
     accuracyScore >= 0.92 &&
     responseTimeMs > 0 &&
     responseTimeMs <= 4000
@@ -388,8 +573,7 @@ export function computeSystemJudgment(
     rating = 4;
     ratingLabel = "Easy";
     verdict = "mastered_fast";
-    masteryDelta = 25;
-    nextStage = Math.min(3, masteryStage + 1);
+    skillDelta = 30;
     if (challengeType === "type_reading") readingHitDelta = 1;
     if (isRecallChallenge) recallHitDelta = 1;
     reason = `Tepat & cepat (${(responseTimeMs / 1000).toFixed(1)} dtk) → Easy!`;
@@ -397,14 +581,55 @@ export function computeSystemJudgment(
     rating = 3;
     ratingLabel = "Good";
     verdict = "passed";
-    masteryDelta = 20;
-    nextStage = Math.min(3, masteryStage + 1);
+    skillDelta = isMultipleChoice ? 25 : 28;
     if (challengeType === "type_reading") readingHitDelta = 1;
     if (isRecallChallenge) recallHitDelta = 1;
-    reason = "Jawaban akurat → Good!";
+    reason = isMultipleChoice
+      ? "Pengenalan tepat → Good! (Easy hanya untuk recall/produksi aktif)"
+      : "Jawaban akurat → Good!";
   }
 
-  const nextScore = Math.max(0, Math.min(100, masteryScore + masteryDelta));
+  if (isSessionRetry) {
+    if (rating >= 3) {
+      reason =
+        "Berhasil diulang dalam sesi ini (penguasaan akan naik pada review terjadwal berikutnya).";
+    }
+    return {
+      rating,
+      ratingLabel,
+      verdict,
+      reason,
+      nextStage: masteryStage,
+      nextScore: masteryScore,
+      masteryDelta: 0,
+      readingHitDelta: 0,
+      recallHitDelta: 0,
+      shouldRequeue: rating === 1,
+      skillKey,
+      skillScoreBefore,
+      skillScoreAfter: skillScoreBefore,
+      nextSkillStats: currentStats,
+      nonDestructiveSpeech: isSpeech,
+    };
+  }
+
+  const passed = rating >= 3;
+  const nextSkillScore = Math.max(0, Math.min(100, prevSkill.score + skillDelta));
+  currentStats[skillKey] = {
+    attempts: prevSkill.attempts + 1,
+    correct: prevSkill.correct + (passed ? 1 : 0),
+    streak: passed ? prevSkill.streak + 1 : 0,
+    score: nextSkillScore,
+    lastTestedAt: nowIso,
+  };
+
+  let nextScore = masteryScore;
+  let nextStage = masteryStage;
+  if (!isSpeech) {
+    const derived = computeDerivedMastery(currentStats, applicableSkills);
+    nextScore = derived.masteryScore;
+    nextStage = derived.masteryStage;
+  }
 
   return {
     rating,
@@ -413,9 +638,14 @@ export function computeSystemJudgment(
     reason,
     nextStage,
     nextScore,
-    masteryDelta,
+    masteryDelta: nextScore - masteryScore,
     readingHitDelta,
     recallHitDelta,
-    shouldRequeue: rating === 1,
+    shouldRequeue: rating === 1 && !isSpeech,
+    skillKey,
+    skillScoreBefore,
+    skillScoreAfter: nextSkillScore,
+    nextSkillStats: currentStats,
+    nonDestructiveSpeech: isSpeech,
   };
 }

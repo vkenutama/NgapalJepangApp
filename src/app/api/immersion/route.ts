@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { getSearchVariants } from "@/lib/search";
 
 interface ImmersionInput {
   kind?: string;
@@ -21,6 +22,7 @@ export async function GET(req: NextRequest) {
     const status = searchParams.get("status") ?? "all"; // "all" | "pending" | "completed"
     const date = searchParams.get("date")?.trim() ?? ""; // YYYY-MM-DD or ""
     const q = searchParams.get("q")?.trim().toLowerCase() ?? "";
+    const qVariants = getSearchVariants(q);
 
     const [items, allCalendarMeta] = await Promise.all([
       prisma.immersionItem.findMany({
@@ -32,15 +34,15 @@ export async function GET(req: NextRequest) {
               ? { completed: true }
               : {}),
           ...(date ? { scheduledDate: date } : {}),
-          ...(q
+          ...(qVariants.length > 0
             ? {
-                OR: [
-                  { title: { contains: q } },
-                  { content: { contains: q } },
-                  { translation: { contains: q } },
-                  { notes: { contains: q } },
-                  { tags: { contains: q } },
-                ],
+                OR: qVariants.flatMap((variant) => [
+                  { title: { contains: variant } },
+                  { content: { contains: variant } },
+                  { translation: { contains: variant } },
+                  { notes: { contains: variant } },
+                  { tags: { contains: variant } },
+                ]),
               }
             : {}),
         },

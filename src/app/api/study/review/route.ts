@@ -3,8 +3,17 @@ import { Rating, type Grade } from "ts-fsrs";
 import { prisma } from "@/lib/prisma";
 import { ensureDefaults } from "@/lib/ensure-defaults";
 import { computeFsrsNext } from "@/lib/fsrs";
+import { parseNoteConfig } from "@/lib/card-config";
+import {
+  parseDeckCardTemplate,
+  resolveStudyFieldRoles,
+} from "@/lib/deck-field-layout";
+import { parseFieldsJson } from "@/lib/types";
 import {
   computeSystemJudgment,
+  getApplicableCoreSkills,
+  parseCardSkillStats,
+  serializeCardSkillStats,
   type ChallengeType,
   type SystemJudgmentResult,
 } from "@/lib/mastery-judge";
@@ -68,7 +77,13 @@ export async function POST(req: NextRequest) {
     }
 
     const [card, settings] = await Promise.all([
-      prisma.card.findUnique({ where: { id: cardId } }),
+      prisma.card.findUnique({
+        where: { id: cardId },
+        include: {
+          note: { include: { noteType: true } },
+          deck: { select: { cardTemplateJson: true } },
+        },
+      }),
       prisma.appSettings.findUnique({ where: { id: "default" } }),
     ]);
     if (!card) {
@@ -86,8 +101,31 @@ export async function POST(req: NextRequest) {
     );
     const peekedFurigana = Boolean(telemetry?.peekedFurigana);
     const challengeType = String(telemetry?.challengeType ?? "flip");
+    const isSpeechChallenge = challengeType === "speak_japanese";
+    const now = new Date();
 
     if (systemJudged && telemetry) {
+      const fields = parseFieldsJson(card.note.fieldsJson);
+      const template = parseDeckCardTemplate(card.deck.cardTemplateJson);
+      const roles = resolveStudyFieldRoles(
+        card.note.noteType,
+        fields,
+        template,
+        parseNoteConfig(card.note.cardConfigJson)
+      );
+      const isReverse = card.direction === "reverse";
+      const applicableSkills = getApplicableCoreSkills({
+        fields,
+        roles,
+        reverse: isReverse,
+      });
+      const existingSkillStats = parseCardSkillStats(card.skillStatsJson, {
+        masteryStage: card.masteryStage,
+        masteryScore: card.masteryScore,
+        readingHits: card.readingHits,
+        recallHits: card.recallHits,
+      });
+
       judgment = computeSystemJudgment({
         accuracyScore: Number(telemetry.accuracyScore ?? 0),
         responseTimeMs,
@@ -97,6 +135,10 @@ export async function POST(req: NextRequest) {
         masteryScore: card.masteryScore,
         challengeType: (telemetry.challengeType ??
           "type_meaning") as ChallengeType,
+        isSessionRetry,
+        skillStats: existingSkillStats,
+        applicableSkills,
+        nowIso: now.toISOString(),
       });
       ratingNum = judgment.rating;
     }
@@ -108,7 +150,10 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const now = new Date();
+    // Speech STT failures are non-destructive: do not penalize FSRS when browser mic/STT mishears
+    const effectiveApplyFsrs =
+      applyFsrs && !(systemJudged && isSpeechChallenge && ratingNum === 1);
+
     let updatedCard = card;
 
     const nextAvgResponseMs =
@@ -122,32 +167,38 @@ export async function POST(req: NextRequest) {
       cardId,
       mode,
       rating: ratingNum,
-      fsrsApplied: applyFsrs,
+      fsrsApplied: effectiveApplyFsrs,
       stateBefore: card.state,
+      scheduledDaysBefore: card.scheduledDays,
       stabilityBefore: card.stability,
       difficultyBefore: card.difficulty,
       responseTimeMs,
       peekedFurigana,
       challengeType,
+      skillKey: judgment?.skillKey ?? null,
+      accuracyScore:
+        systemJudged && telemetry ? Number(telemetry.accuracyScore ?? 0) : null,
       systemJudged,
       reviewedAt: now,
     };
 
     let log;
-    if (applyFsrs || judgment) {
-      const fsrsPatch = applyFsrs
+    if (effectiveApplyFsrs || (judgment && !isSessionRetry)) {
+      const fsrsPatch = effectiveApplyFsrs
         ? computeFsrsNext(card, ratingNum as Grade, settings, now)
         : {};
 
-      const masteryPatch = judgment
-        ? {
-            masteryScore: judgment.nextScore,
-            masteryStage: judgment.nextStage,
-            readingHits: card.readingHits + judgment.readingHitDelta,
-            recallHits: card.recallHits + judgment.recallHitDelta,
-            avgResponseMs: nextAvgResponseMs,
-          }
-        : {};
+      const masteryPatch =
+        judgment && !isSessionRetry
+          ? {
+              masteryScore: judgment.nextScore,
+              masteryStage: judgment.nextStage,
+              readingHits: card.readingHits + judgment.readingHitDelta,
+              recallHits: card.recallHits + judgment.recallHitDelta,
+              avgResponseMs: nextAvgResponseMs,
+              skillStatsJson: serializeCardSkillStats(judgment.nextSkillStats),
+            }
+          : {};
 
       const [nextCard, createdLog] = await prisma.$transaction([
         prisma.card.update({
@@ -161,7 +212,7 @@ export async function POST(req: NextRequest) {
           data: reviewLogData,
         }),
       ]);
-      updatedCard = nextCard;
+      updatedCard = { ...card, ...nextCard };
       log = createdLog;
     } else {
       log = await prisma.reviewLog.create({

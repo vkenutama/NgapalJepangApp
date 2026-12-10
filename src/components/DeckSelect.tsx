@@ -1,6 +1,8 @@
 "use client";
 
 import React, { useEffect, useId, useMemo, useRef, useState } from "react";
+import { matchesSearchQuery } from "@/lib/search";
+import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import {
   ArrowLeft,
   Check,
@@ -60,6 +62,7 @@ export function DeckSelect({
 }: DeckSelectProps) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
+  const debouncedSearch = useDebouncedValue(search.trim());
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
   const [creatingMode, setCreatingMode] = useState(false);
   const [newName, setNewName] = useState("");
@@ -131,9 +134,8 @@ export function DeckSelect({
   }, [decks]);
 
   const orderedItems = useMemo(() => {
-    if (search.trim()) {
-      const q = search.toLowerCase();
-      return allOrderedItems.filter((d) => d.name.toLowerCase().includes(q));
+    if (debouncedSearch) {
+      return allOrderedItems.filter((d) => matchesSearchQuery(debouncedSearch, d.name));
     }
 
     // Hide subdecks by default unless their parent chain is expanded
@@ -148,7 +150,7 @@ export function DeckSelect({
       }
       return true;
     });
-  }, [allOrderedItems, decks, expandedIds, search]);
+  }, [allOrderedItems, decks, expandedIds, debouncedSearch]);
 
   function toggleExpand(deckId: string, e: React.MouseEvent) {
     e.stopPropagation();

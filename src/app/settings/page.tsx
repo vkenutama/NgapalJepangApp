@@ -186,7 +186,7 @@ export default function SettingsPage() {
       const blob = await res.blob();
       const disposition = res.headers.get("Content-Disposition") ?? "";
       const match = disposition.match(/filename\*?=(?:UTF-8'')?"?([^";]+)"?/i);
-      const fallbackName = `ngapal-jepang-backup.${format}`;
+      const fallbackName = `ngapal-jepang-ekspor.${format}`;
       const filename = match?.[1] ? decodeURIComponent(match[1]) : fallbackName;
 
       const url = URL.createObjectURL(blob);
@@ -616,7 +616,7 @@ export default function SettingsPage() {
               value={exportDeckId}
               onChange={setExportDeckId}
               allowRootOption
-              rootLabel="Semua Deck (Full Backup)"
+              rootLabel="Semua Deck (Ekspor Anki)"
             />
           </div>
 

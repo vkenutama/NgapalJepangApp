@@ -25,7 +25,8 @@ export async function POST(req: NextRequest) {
           restoreState.masteryStage !== undefined ||
           restoreState.readingHits !== undefined ||
           restoreState.recallHits !== undefined ||
-          restoreState.avgResponseMs !== undefined);
+          restoreState.avgResponseMs !== undefined ||
+          restoreState.skillStatsJson !== undefined);
 
       if (hasRestoreObj && (applyFsrs || hasMasteryFields)) {
         await tx.card.update({
@@ -62,6 +63,14 @@ export async function POST(req: NextRequest) {
               : {}),
             ...(restoreState.avgResponseMs !== undefined
               ? { avgResponseMs: Number(restoreState.avgResponseMs) }
+              : {}),
+            ...(restoreState.skillStatsJson !== undefined
+              ? {
+                  skillStatsJson:
+                    restoreState.skillStatsJson === null
+                      ? null
+                      : String(restoreState.skillStatsJson),
+                }
               : {}),
           },
         });

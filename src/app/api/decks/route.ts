@@ -28,7 +28,7 @@ export async function GET(req: NextRequest) {
     const todayStart = new Date();
     todayStart.setHours(0, 0, 0, 0);
 
-    const [decks, settings, todayLogs, allLogDates] = await Promise.all([
+    const [decks, settings, todayLogs, allLogDates, totalCards] = await Promise.all([
       prisma.deck.findMany({
         orderBy: { createdAt: "asc" },
         include: {
@@ -62,6 +62,7 @@ export async function GET(req: NextRequest) {
       prisma.reviewLog.findMany({
         select: { reviewedAt: true },
       }),
+      prisma.card.count(),
     ]);
 
     const todayReviews = todayLogs.length;
@@ -165,6 +166,7 @@ export async function GET(req: NextRequest) {
       const learningCount = rawLearningCount;
       const reviewDueCount = Math.min(rawReviewDueCount, remainingToday);
       const dueCount = learningCount + reviewDueCount;
+      const pendingDueCount = rawLearningCount + rawReviewDueCount;
       const remainingAfterReview = Math.max(0, remainingToday - reviewDueCount);
       const newCount = Math.min(rawNewCount, remainingAfterReview);
 
@@ -183,6 +185,7 @@ export async function GET(req: NextRequest) {
         cardCount,
         newCount,
         dueCount,
+        pendingDueCount,
         reviewDueCount,
         learningCount,
         studiedCount,
@@ -194,6 +197,7 @@ export async function GET(req: NextRequest) {
 
     return NextResponse.json({
       decks: result,
+      totalCards,
       todayReviews,
       dayStreak,
       settings,

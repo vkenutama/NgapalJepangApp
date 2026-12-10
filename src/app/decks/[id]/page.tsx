@@ -43,11 +43,16 @@ import {
   Star,
   Trash2,
   TrendingDown,
-  Upload,
   Volume2,
   X,
   Zap,
 } from "lucide-react";
+import { DeckFieldsPanel } from "@/components/DeckFieldsPanel";
+import { TypeIcon } from "@/components/TypeIcon";
+import { NoteFieldEditor } from "@/components/NoteFieldEditor";
+import { NoteConversionDialog } from "@/components/NoteConversionDialog";
+import { parseNoteConfig, resolveNoteConfig } from "@/lib/card-config";
+import { resolveStudyFieldRoles } from "@/lib/deck-field-layout";
 import { CardProgressModal } from "@/components/CardProgressModal";
 import { useConfirm } from "@/components/ConfirmDialogProvider";
 import {
@@ -66,21 +71,15 @@ import {
   formatDueStatus,
   isCardDueNow,
   isCardWeak,
-  sortNoteItems,
   TERM_SORT_OPTIONS,
   type TermSortKey,
 } from "@/lib/card-sort";
 import {
-  getOptimalDefaultPlacement,
-  mergeNoteFieldDefs,
   parseDeckCardTemplate,
   resolveCardFieldGroups,
-  type DeckCardTemplate,
-  type FieldLayoutMap,
-  type FieldPlacement,
-  type StudyFieldRoles,
 } from "@/lib/deck-field-layout";
 import { matchesSearchQuery } from "@/lib/search";
+import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { stripFurigana } from "@/lib/furigana";
 import {
   formatPartOfSpeech,
@@ -92,12 +91,15 @@ import {
 interface NoteItem {
   id: string;
   fieldsJson: string;
+  cardConfigJson?: string | null;
+  updatedAt?: string;
   tags: string;
   starred?: boolean;
   createdAt?: string;
   deck: {
     id: string;
     name: string;
+    cardTemplateJson?: string | null;
   };
   noteType: {
     id: string;
@@ -200,7 +202,7 @@ export default function DeckDetailPage() {
   const router = useRouter();
   const [deck, setDeck] = useState<DeckDetail | null>(null);
   const [query, setQuery] = useState("");
-  const [debouncedQuery, setDebouncedQuery] = useState("");
+  const debouncedQuery = useDebouncedValue(query.trim());
   const [stateFilter, setStateFilter] = useState<
     "all" | "starred" | "due" | "weak" | "leech" | "0" | "1" | "2"
   >("all");
@@ -211,13 +213,6 @@ export default function DeckDetailPage() {
   const [compactView, setCompactView] = useState(false);
   const [loading, setLoading] = useState(true);
   const hasDeckRef = useRef(false);
-
-  useEffect(() => {
-    const t = setTimeout(() => {
-      setDebouncedQuery(query.trim());
-    }, 420);
-    return () => clearTimeout(t);
-  }, [query]);
 
   useEffect(() => {
     setTermPage(0);
@@ -276,175 +271,63 @@ export default function DeckDetailPage() {
   const [showSubCreate, setShowSubCreate] = useState(false);
   const [subName, setSubName] = useState("");
   const [subQuery, setSubQuery] = useState("");
+  const debouncedSubQuery = useDebouncedValue(subQuery.trim());
   const [creatingSub, setCreatingSub] = useState(false);
 
   // Inline edit state
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
-  const [editFields, setEditFields] = useState<Record<string, string>>({});
-  const [editTags, setEditTags] = useState("");
   const [moveNoteTarget, setMoveNoteTarget] = useState<{
     id: string;
     label: string;
     deckId: string;
   } | null>(null);
-  const [savingEdit, setSavingEdit] = useState(false);
-  const [newEditFieldName, setNewEditFieldName] = useState("");
-
-  // Customizable Front/Back Field Layout (Deck-level + Individual Card-level)
-  const [deckFieldLayout, setDeckFieldLayout] = useState<FieldLayoutMap>({});
-  const [deckStudyRoles, setDeckStudyRoles] = useState<
-    Partial<StudyFieldRoles>
-  >({});
-  const [savingTemplate, setSavingTemplate] = useState(false);
-  const [templateSavedMsg, setTemplateSavedMsg] = useState<string | null>(null);
-  const [templateErrorMsg, setTemplateErrorMsg] = useState<string | null>(null);
-  const [cardFieldLayouts, setCardFieldLayouts] = useState<
-    Record<string, FieldLayoutMap>
-  >({});
   const [showFieldSettings, setShowFieldSettings] = useState(false);
-  const [cardSettingsNoteId, setCardSettingsNoteId] = useState<string | null>(
-    null
-  );
-
-  useEffect(() => {
-    try {
-      const savedDeck = localStorage.getItem(
-        `ngapal:deck-field-layout:${params.id}`
-      );
-      if (savedDeck) setDeckFieldLayout(JSON.parse(savedDeck));
-      const savedCards = localStorage.getItem(
-        `ngapal:card-field-layouts:${params.id}`
-      );
-      setCardFieldLayouts(savedCards ? JSON.parse(savedCards) : {});
-    } catch {
-      setDeckFieldLayout({});
-      setCardFieldLayouts({});
-    }
-  }, [params.id]);
-
-  async function saveDeckTemplate(
-    nextLayout: FieldLayoutMap,
-    nextRoles: Partial<StudyFieldRoles>
-  ) {
-    if (
-      nextRoles.frontField &&
-      nextRoles.meaningField &&
-      nextRoles.frontField === nextRoles.meaningField
-    ) {
-      setTemplateErrorMsg("Field prompt dan jawaban harus berbeda.");
-      setTemplateSavedMsg(null);
-      return;
-    }
-    setSavingTemplate(true);
-    setTemplateSavedMsg(null);
-    setTemplateErrorMsg(null);
-    const payload: DeckCardTemplate = {
-      ...(Object.keys(nextLayout).length > 0 ? { fieldLayout: nextLayout } : {}),
-      ...(Object.keys(nextRoles).length > 0 ? { roles: nextRoles } : {}),
-    };
-    const serialized =
-      Object.keys(payload).length > 0 ? JSON.stringify(payload) : null;
-    try {
-      const res = await fetch(`/api/decks/${params.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ cardTemplateJson: serialized }),
-      });
-      if (res.ok) {
-        setTemplateSavedMsg("Template deck tersimpan untuk tampilan & Smart Review.");
-      } else {
-        const data = await res.json().catch(() => ({}));
-        setTemplateErrorMsg(data.error || "Template deck tidak valid.");
-      }
-    } catch {
-      setTemplateErrorMsg("Gagal menyimpan template deck.");
-    } finally {
-      setSavingTemplate(false);
-    }
-  }
-
-  function updateStudyRole(
-    roleKey: keyof StudyFieldRoles,
-    value: string | undefined
-  ) {
-    setTemplateSavedMsg(null);
-    setTemplateErrorMsg(null);
-    setDeckStudyRoles((prev) => {
-      const next = { ...prev };
-      if (value === undefined) {
-        delete next[roleKey];
-      } else {
-        next[roleKey] = value;
-      }
-      return next;
-    });
-  }
-
-  function updateDeckFieldPlacement(key: string, placement: FieldPlacement) {
-    setDeckFieldLayout((prev) => {
-      const next = { ...prev, [key]: placement };
-      try {
-        localStorage.setItem(
-          `ngapal:deck-field-layout:${params.id}`,
-          JSON.stringify(next)
-        );
-      } catch {}
-      return next;
-    });
-  }
-
-  function applyDeckFieldPreset(nextLayout: FieldLayoutMap) {
-    setDeckFieldLayout(nextLayout);
-    try {
-      if (Object.keys(nextLayout).length === 0) {
-        localStorage.removeItem(`ngapal:deck-field-layout:${params.id}`);
-      } else {
-        localStorage.setItem(
-          `ngapal:deck-field-layout:${params.id}`,
-          JSON.stringify(nextLayout)
-        );
-      }
-    } catch {}
-  }
-
-  function updateCardFieldPlacement(
-    noteId: string,
-    key: string,
-    placement: FieldPlacement
-  ) {
-    setCardFieldLayouts((prev) => {
-      const next = {
-        ...prev,
-        [noteId]: { ...(prev[noteId] ?? {}), [key]: placement },
-      };
-      try {
-        localStorage.setItem(
-          `ngapal:card-field-layouts:${params.id}`,
-          JSON.stringify(next)
-        );
-      } catch {}
-      return next;
-    });
-  }
-
-  function clearCardFieldLayout(noteId: string) {
-    setCardFieldLayouts((prev) => {
-      const next = { ...prev };
-      delete next[noteId];
-      try {
-        localStorage.setItem(
-          `ngapal:card-field-layouts:${params.id}`,
-          JSON.stringify(next)
-        );
-      } catch {}
-      return next;
-    });
-  }
+  const [cardSettingsNoteId, setCardSettingsNoteId] = useState<string | null>(null);
+  const [conversionIds, setConversionIds] = useState<string[] | null>(null);
 
   // Bulk management state
   const [allDecks, setAllDecks] = useState<DeckSelectItem[]>([]);
   const [selectionMode, setSelectionMode] = useState(false);
-  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const selectionScope = JSON.stringify([params.id, stateFilter, debouncedQuery]);
+  const [selection, setSelection] = useState<{ scope: string; ids: string[] }>({ scope: "", ids: [] });
+  const selectedIds = selection.scope === selectionScope ? selection.ids : [];
+  const selectionRequest = useRef<AbortController | null>(null);
+  const [selectingScope, setSelectingScope] = useState<string | null>(null);
+  const [selectionError, setSelectionError] = useState<{ scope: string; message: string } | null>(null);
+  const selectingAll = selectingScope === selectionScope;
+
+  function setSelectedIds(next: React.SetStateAction<string[]>) {
+    selectionRequest.current?.abort();
+    setSelection(prev => {
+      const current = prev.scope === selectionScope ? prev.ids : [];
+      return { scope: selectionScope, ids: typeof next === "function" ? next(current) : next };
+    });
+  }
+
+  async function selectAllMatching() {
+    selectionRequest.current?.abort();
+    const controller = new AbortController();
+    selectionRequest.current = controller;
+    const scope = selectionScope;
+    setSelectingScope(scope);
+    setSelectionError(null);
+    setSelection(prev => ({ scope, ids: prev.scope === scope ? prev.ids : [] }));
+    try {
+      const qs = new URLSearchParams({ selection: "all", state: stateFilter });
+      if (debouncedQuery) qs.set("q", debouncedQuery);
+      const res = await fetch(`/api/decks/${params.id}?${qs}`, { signal: controller.signal });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Seluruh pilihan gagal dimuat. Coba lagi.");
+      if (controller.signal.aborted) return;
+      setSelection(prev => prev.scope === scope ? { scope, ids: data.noteIds } : prev);
+    } catch (error) {
+      if (!controller.signal.aborted) setSelectionError({ scope, message: error instanceof Error ? error.message : "Pilihan gagal dimuat. Coba lagi." });
+    } finally {
+      setSelectingScope(prev => prev === scope ? null : prev);
+    }
+  }
+
+  useEffect(() => () => selectionRequest.current?.abort(), []);
   const [bulkTargetDeckId, setBulkTargetDeckId] = useState("");
   const [bulkBusy, setBulkBusy] = useState(false);
   const [showStudyPicker, setShowStudyPicker] = useState(false);
@@ -588,15 +471,6 @@ export default function DeckDetailPage() {
       }
       hasDeckRef.current = true;
       setDeck(deckData.deck);
-      if (deckData.deck?.cardTemplateJson) {
-        const parsedTpl = parseDeckCardTemplate(deckData.deck.cardTemplateJson);
-        if (parsedTpl.fieldLayout) {
-          setDeckFieldLayout(parsedTpl.fieldLayout);
-        }
-        if (parsedTpl.roles) {
-          setDeckStudyRoles(parsedTpl.roles);
-        }
-      }
     } finally {
       setLoading(false);
     }
@@ -628,33 +502,7 @@ export default function DeckDetailPage() {
     toggleSpeak(text);
   }
 
-  function startEdit(note: NoteItem) {
-    setEditingNoteId(note.id);
-    setEditFields(parseFieldsJson(note.fieldsJson));
-    setEditTags(note.tags);
-    setNewEditFieldName("");
-  }
-
-  async function handleSaveEdit(e: React.FormEvent, noteId: string) {
-    e.preventDefault();
-    setSavingEdit(true);
-    try {
-      const res = await fetch(`/api/notes/${noteId}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          fields: editFields,
-          tags: editTags,
-        }),
-      });
-      if (res.ok) {
-        setEditingNoteId(null);
-        await loadDeck();
-      }
-    } finally {
-      setSavingEdit(false);
-    }
-  }
+  function startEdit(note: NoteItem) { setCardSettingsNoteId(null); setEditingNoteId(note.id); }
 
   function toggleSelect(noteId: string) {
     setSelectedIds((prev) =>
@@ -851,32 +699,6 @@ export default function DeckDetailPage() {
 
   const filteredNotes = deck?.notes ?? [];
   const totalFilteredCount = deck?.totalFilteredNotes ?? filteredNotes.length;
-
-  const { deckAvailableFieldDefs, primaryFrontKey, primaryBackKey } = useMemo(() => {
-    const notes = deck?.notes ?? [];
-    const seen = new Map<string, FieldDef>();
-    let frontKey = "word";
-    let backKey = "meaning";
-    if (notes[0]) {
-      frontKey = notes[0].noteType.frontField;
-      backKey = notes[0].noteType.backField;
-    }
-    for (const n of notes) {
-      const ntDefs = parseFieldDefsJson(n.noteType.fieldsJson);
-      const fields = parseFieldsJson(n.fieldsJson);
-      const merged = mergeNoteFieldDefs(ntDefs, fields);
-      for (const d of merged) {
-        if (!seen.has(d.key)) {
-          seen.set(d.key, d);
-        }
-      }
-    }
-    return {
-      deckAvailableFieldDefs: Array.from(seen.values()),
-      primaryFrontKey: frontKey,
-      primaryBackKey: backKey,
-    };
-  }, [deck?.notes]);
 
   if (loading) {
     return <div className="p-6 text-sm text-stone-500">Memuat deck...</div>;
@@ -1357,17 +1179,21 @@ export default function DeckDetailPage() {
             <div className="flex flex-wrap items-center gap-2">
               <Link
                 href={`/reviews/today?deckId=${deck.id}`}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-stone-100 hover:bg-stone-200 dark:bg-stone-800 dark:hover:bg-zinc-700 text-stone-700 dark:text-stone-200 text-xs font-semibold transition-colors"
+                title="Log review deck ini"
+                aria-label="Log review deck ini"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-stone-100 hover:bg-stone-200 dark:bg-stone-800 dark:hover:bg-zinc-700 text-stone-700 dark:text-stone-200 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
               >
-                <History className="w-3.5 h-3.5" />
-                Log Review Deck →
+                <History className="w-3.5 h-3.5" aria-hidden="true" />
+                Log
               </Link>
               <Link
                 href={`/decks/${deck.id}/heatmap`}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-500/15 hover:bg-indigo-500 text-indigo-600 dark:text-indigo-300 hover:text-white text-xs font-semibold transition-colors"
+                title="Heatmap penguasaan kartu"
+                aria-label="Heatmap penguasaan kartu"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-indigo-500/15 hover:bg-indigo-500 text-indigo-600 dark:text-indigo-300 hover:text-white text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
               >
-                <Grid2x2 className="w-3.5 h-3.5" />
-                Kotoba Heatmap →
+                <Grid2x2 className="w-3.5 h-3.5" aria-hidden="true" />
+                Heatmap
               </Link>
             </div>
           </div>
@@ -1559,10 +1385,10 @@ export default function DeckDetailPage() {
           )}
 
           {(deck.subdecks?.length ?? 0) > 0 && (() => {
-            const q = subQuery.trim().toLowerCase();
+            const q = debouncedSubQuery.toLowerCase();
             const filteredSubs = q
               ? deck.subdecks!.filter((s) =>
-                  s.name.toLowerCase().includes(q)
+                  matchesSearchQuery(q, s.name)
                 )
               : deck.subdecks!;
 
@@ -1824,14 +1650,14 @@ export default function DeckDetailPage() {
             </div>
           </div>
 
-          {filteredNotes.length > 0 && (
-            <div className="flex items-center gap-1.5">
-              {deckAvailableFieldDefs.length > 0 && (
+          {(
+            <div className="flex flex-wrap items-center justify-end gap-1.5">
+              {(
                 <button
                   type="button"
                   onClick={() => setShowFieldSettings((v) => !v)}
                   className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-xs font-medium transition-colors ${
-                    showFieldSettings || Object.keys(deckFieldLayout).length > 0
+                    showFieldSettings
                       ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
                       : "border-stone-200 dark:border-stone-800 bg-white dark:bg-[#18181B] text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800"
                   }`}
@@ -1843,21 +1669,20 @@ export default function DeckDetailPage() {
               )}
               {selectionMode ? (
                 <>
-                  <button
-                    type="button"
+                  <button type="button" disabled={selectingAll || !filteredNotes.length}
                     onClick={() => {
-                      const allFilteredIds = filteredNotes.map((n) => n.id);
-                      const allSelected = allFilteredIds.every((id) =>
-                        selectedIds.includes(id)
-                      );
-                      setSelectedIds(allSelected ? [] : allFilteredIds);
+                      const pageIds = filteredNotes.map(note => note.id);
+                      const allOnPage = pageIds.every(id => selectedIds.includes(id));
+                      setSelectedIds(prev => allOnPage ? prev.filter(id => !pageIds.includes(id)) : [...new Set([...prev, ...pageIds])]);
                     }}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#18181B] text-xs font-medium text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800"
-                  >
-                    <CheckSquare className="w-3.5 h-3.5 text-[var(--accent)]" />
-                    {filteredNotes.every((n) => selectedIds.includes(n.id))
-                      ? "Batal Semua"
-                      : `Pilih Semua (${filteredNotes.length})`}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-[var(--border)] text-xs font-medium disabled:opacity-50">
+                    {filteredNotes.length > 0 && filteredNotes.every(note => selectedIds.includes(note.id)) ? "Lepas halaman ini" : "Pilih halaman ini"}
+                  </button>
+                  <button type="button" disabled={selectingAll || !totalFilteredCount}
+                    onClick={() => selectedIds.length === totalFilteredCount && selectedIds.length > 0 ? setSelectedIds([]) : void selectAllMatching()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-[var(--accent)] text-[var(--accent)] text-xs font-medium disabled:opacity-50">
+                    <CheckSquare className="w-3.5 h-3.5" />
+                    {selectingAll ? "Memilih…" : selectedIds.length === totalFilteredCount && selectedIds.length > 0 ? "Batal semua" : `Pilih semua hasil (${totalFilteredCount})`}
                   </button>
                   <button
                     type="button"
@@ -1884,281 +1709,18 @@ export default function DeckDetailPage() {
           )}
         </div>
 
-        {/* Deck-level Customizable Front/Back Field Layout Panel */}
-        {showFieldSettings && deckAvailableFieldDefs.length > 0 && (
-          <div className="rounded-2xl bg-white dark:bg-[#18181B] border border-stone-200 dark:border-stone-800 p-4 space-y-3 shadow-xs">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <div className="text-xs font-bold text-stone-900 dark:text-stone-100">
-                  Pengaturan Field Depan &amp; Belakang (Deck Ini)
-                </div>
-                <div className="text-[11px] text-stone-500 dark:text-stone-400">
-                  Pilih posisi tiap field di tampilan kartu. Kartu individual juga bisa diatur terpisah lewat ikon kolom di setiap kartu.
-                </div>
-              </div>
-              <div className="flex flex-wrap items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => applyDeckFieldPreset({})}
-                  className="px-2.5 py-1 rounded-lg border border-stone-200 dark:border-stone-700 text-[11px] font-medium text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-zinc-800 transition-colors"
-                >
-                  Optimal (Default)
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    applyDeckFieldPreset({
-                      contextSentence: "hide",
-                      examples: "hide",
-                      notes: "hide",
-                      nuance: "hide",
-                    })
-                  }
-                  className="px-2.5 py-1 rounded-lg border border-stone-200 dark:border-stone-700 text-[11px] font-medium text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-zinc-800 transition-colors"
-                >
-                  Ringkas
-                </button>
-                {deckAvailableFieldDefs.some((d) => d.key === "reading") && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      applyDeckFieldPreset({
-                        ...deckFieldLayout,
-                        reading: "front",
-                      })
-                    }
-                    className="px-2.5 py-1 rounded-lg border border-stone-200 dark:border-stone-700 text-[11px] font-medium text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-zinc-800 transition-colors"
-                  >
-                    Bacaan di Depan
-                  </button>
-                )}
-              </div>
-            </div>
+        {selectionMode && <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-[var(--muted)]" aria-live="polite">
+          <p>{selectedIds.length === totalFilteredCount && selectedIds.length > 0 ? `Semua ${selectedIds.length} hasil dipilih, termasuk halaman lain.` : `${selectedIds.length} dari ${totalFilteredCount} hasil dipilih. Pilihan tetap tersimpan saat berpindah halaman.`}</p>
+          {totalFilteredCount > termsPerPage && <div className="flex items-center gap-2">
+            <button type="button" aria-label="Halaman pilihan sebelumnya" disabled={termPage === 0} onClick={() => setTermPage(prev => Math.max(0, prev - 1))} className="p-2 rounded-lg border border-[var(--border)] disabled:opacity-40"><ChevronLeft className="w-3.5 h-3.5"/></button>
+            <span>Hal. {termPage + 1} / {Math.max(1, Math.ceil(totalFilteredCount / termsPerPage))}</span>
+            <button type="button" aria-label="Halaman pilihan berikutnya" disabled={termPage + 1 >= Math.ceil(totalFilteredCount / termsPerPage)} onClick={() => setTermPage(prev => prev + 1)} className="p-2 rounded-lg border border-[var(--border)] disabled:opacity-40"><ChevronRight className="w-3.5 h-3.5"/></button>
+          </div>}
+        </div>}
+        {selectionError?.scope === selectionScope && <p role="alert" className="text-xs text-rose-600 dark:text-rose-300">{selectionError.message}</p>}
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
-              {deckAvailableFieldDefs.map((def) => {
-                const effective =
-                  deckFieldLayout[def.key] ??
-                  getOptimalDefaultPlacement(
-                    def.key,
-                    primaryFrontKey,
-                    primaryBackKey
-                  );
-                return (
-                  <div
-                    key={def.key}
-                    className="flex items-center justify-between gap-2 rounded-xl bg-stone-50 dark:bg-zinc-900/70 border border-stone-200/80 dark:border-stone-800 px-3 py-2"
-                  >
-                    <span className="text-xs font-medium text-stone-800 dark:text-stone-200 truncate">
-                      {def.label}
-                    </span>
-                    <div className="inline-flex items-center rounded-lg bg-stone-200/70 dark:bg-stone-800 p-0.5 shrink-0">
-                      {(
-                        [
-                          { id: "front", label: "Depan" },
-                          { id: "back", label: "Belakang" },
-                          { id: "hide", label: "Sembunyi" },
-                        ] as { id: FieldPlacement; label: string }[]
-                      ).map((opt) => (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          onClick={() =>
-                            updateDeckFieldPlacement(def.key, opt.id)
-                          }
-                          className={`px-2 py-0.5 rounded-md text-[10px] font-semibold transition-colors ${
-                            effective === opt.id
-                              ? "bg-white dark:bg-[#18181B] text-stone-900 dark:text-stone-100 shadow-xs"
-                              : "text-stone-500 dark:text-stone-400 hover:text-stone-800 dark:hover:text-stone-200"
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+        {showFieldSettings && <DeckFieldsPanel deckId={deck.id} onClose={() => setShowFieldSettings(false)} onSaved={() => { void loadDeck(); }} />}
 
-            {/* Anki-style Semantic Roles for Review & Uji Sistem */}
-            <div className="pt-3 border-t border-stone-200/80 dark:border-stone-800 space-y-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <div className="text-xs font-bold text-stone-900 dark:text-stone-100">
-                    Peran Field untuk Review &amp; Smart Review (Template Anki)
-                  </div>
-                  <div className="text-[11px] text-stone-500 dark:text-stone-400">
-                    Tentukan field mana yang berperan sebagai Depan, Arti, Cara Baca, Kalimat Konteks, dan Setsuzoku untuk deck ini.
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  disabled={savingTemplate}
-                  onClick={() =>
-                    void saveDeckTemplate(deckFieldLayout, deckStudyRoles)
-                  }
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-xs font-semibold disabled:opacity-50 transition-colors shrink-0"
-                >
-                  <CheckCircle2 className="w-3.5 h-3.5" />
-                  {savingTemplate ? "Menyimpan..." : "Simpan Template ke Deck"}
-                </button>
-              </div>
-
-              {templateSavedMsg && (
-                <div className="rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900 px-3 py-1.5 text-[11px] text-emerald-700 dark:text-emerald-300">
-                  {templateSavedMsg}
-                </div>
-              )}
-              {templateErrorMsg && (
-                <div className="rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 px-3 py-1.5 text-[11px] text-rose-700 dark:text-rose-300">
-                  {templateErrorMsg}
-                </div>
-              )}
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
-                <div>
-                  <label className="block text-[10px] font-semibold uppercase tracking-wider text-stone-500 dark:text-stone-400 mb-1">
-                    Prompt Utama (Depan)
-                  </label>
-                  <ModernSelect
-                    compact
-                    hideEmptyOption
-                    options={[
-                      { value: "__auto__", label: "Ikuti Tipe Catatan" },
-                      ...deckAvailableFieldDefs.map((d) => ({
-                        value: d.key,
-                        label: d.label,
-                      })),
-                    ]}
-                    value={deckStudyRoles.frontField || "__auto__"}
-                    onChange={(v) =>
-                      updateStudyRole(
-                        "frontField",
-                        v === "__auto__" ? undefined : v
-                      )
-                    }
-                  />
-                </div>
-                <div>
-                  <label className="block text-[10px] font-semibold uppercase tracking-wider text-stone-500 dark:text-stone-400 mb-1">
-                    Arti / Pilihan Ganda (Belakang)
-                  </label>
-                  <ModernSelect
-                    compact
-                    hideEmptyOption
-                    options={[
-                      { value: "__auto__", label: "Ikuti Tipe Catatan" },
-                      ...deckAvailableFieldDefs.map((d) => ({
-                        value: d.key,
-                        label: d.label,
-                      })),
-                    ]}
-                    value={deckStudyRoles.meaningField || "__auto__"}
-                    onChange={(v) =>
-                      updateStudyRole(
-                        "meaningField",
-                        v === "__auto__" ? undefined : v
-                      )
-                    }
-                  />
-                </div>
-                <div>
-                  <label className="block text-[10px] font-semibold uppercase tracking-wider text-stone-500 dark:text-stone-400 mb-1">
-                    Cara Baca (Uji Baca Kanji)
-                  </label>
-                  <ModernSelect
-                    compact
-                    hideEmptyOption
-                    options={[
-                      { value: "__auto__", label: "Otomatis (Default)" },
-                      ...deckAvailableFieldDefs.map((d) => ({
-                        value: d.key,
-                        label: d.label,
-                      })),
-                      { value: "__none__", label: "Tidak ada" },
-                    ]}
-                    value={
-                      deckStudyRoles.readingField === undefined
-                        ? "__auto__"
-                        : deckStudyRoles.readingField === ""
-                          ? "__none__"
-                          : deckStudyRoles.readingField
-                    }
-                    onChange={(v) =>
-                      updateStudyRole(
-                        "readingField",
-                        v === "__auto__" ? undefined : v === "__none__" ? "" : v
-                      )
-                    }
-                  />
-                </div>
-                <div>
-                  <label className="block text-[10px] font-semibold uppercase tracking-wider text-stone-500 dark:text-stone-400 mb-1">
-                    Kalimat Konteks (Cloze)
-                  </label>
-                  <ModernSelect
-                    compact
-                    hideEmptyOption
-                    options={[
-                      { value: "__auto__", label: "Otomatis (Default)" },
-                      ...deckAvailableFieldDefs.map((d) => ({
-                        value: d.key,
-                        label: d.label,
-                      })),
-                      { value: "__none__", label: "Tidak ada" },
-                    ]}
-                    value={
-                      deckStudyRoles.contextField === undefined
-                        ? "__auto__"
-                        : deckStudyRoles.contextField === ""
-                          ? "__none__"
-                          : deckStudyRoles.contextField
-                    }
-                    onChange={(v) =>
-                      updateStudyRole(
-                        "contextField",
-                        v === "__auto__" ? undefined : v === "__none__" ? "" : v
-                      )
-                    }
-                  />
-                </div>
-                <div>
-                  <label className="block text-[10px] font-semibold uppercase tracking-wider text-stone-500 dark:text-stone-400 mb-1">
-                    Setsuzoku (Tata Bahasa)
-                  </label>
-                  <ModernSelect
-                    compact
-                    hideEmptyOption
-                    options={[
-                      { value: "__auto__", label: "Otomatis (Default)" },
-                      ...deckAvailableFieldDefs.map((d) => ({
-                        value: d.key,
-                        label: d.label,
-                      })),
-                      { value: "__none__", label: "Tidak ada" },
-                    ]}
-                    value={
-                      deckStudyRoles.setsuzokuField === undefined
-                        ? "__auto__"
-                        : deckStudyRoles.setsuzokuField === ""
-                          ? "__none__"
-                          : deckStudyRoles.setsuzokuField
-                    }
-                    onChange={(v) =>
-                      updateStudyRole(
-                        "setsuzokuField",
-                        v === "__auto__" ? undefined : v === "__none__" ? "" : v
-                      )
-                    }
-                  />
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Term Cards (Paginated 50/page for fast rendering on large decks) */}
         {filteredNotes.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-stone-300 dark:border-stone-800 p-10 text-center text-sm text-stone-500">
             Belum ada kartu yang cocok.
@@ -2187,7 +1749,11 @@ export default function DeckDetailPage() {
                     defs = parseFieldDefsJson(note.noteType.fieldsJson);
                     defsCache.set(note.noteType.id, defs);
                   }
-                  const front = fields[note.noteType.frontField] ?? "";
+                  const template = parseDeckCardTemplate(note.deck.cardTemplateJson ?? deck.cardTemplateJson);
+                  const noteConfig = parseNoteConfig(note.cardConfigJson);
+                  const roles = resolveStudyFieldRoles(note.noteType, fields, template, noteConfig);
+                  defs = resolveNoteConfig(note.noteType, fields, template, noteConfig).fields;
+                  const front = fields[roles.frontField] ?? "";
                   const cardState = note.cards[0]?.state ?? 0;
                   const isSuspended = Boolean(note.cards[0]?.suspended);
                   const masteryScore = note.cards[0]?.masteryScore ?? 0;
@@ -2199,25 +1765,12 @@ export default function DeckDetailPage() {
                   const isSelected = selectedIdSet.has(note.id);
                   const badge = STATE_BADGE[cardState] ?? STATE_BADGE[0];
                   const isEditing = editingNoteId === note.id;
-                  const cardOverride = cardFieldLayouts[note.id];
-                  const hasCardOverride = Boolean(
-                    cardOverride && Object.keys(cardOverride).length > 0
-                  );
+                  const hasCardOverride = Boolean(note.cardConfigJson);
                   const isCardFieldSettingsOpen = cardSettingsNoteId === note.id;
-
-                  const { frontDefs, backDefs, allDefs } =
-                    resolveCardFieldGroups(
-                      defs,
-                      fields,
-                      note.noteType.frontField,
-                      note.noteType.backField,
-                      deckFieldLayout,
-                      cardOverride
-                    );
-
-                  const editMergedDefs = isEditing
-                    ? mergeNoteFieldDefs(defs, editFields)
-                    : allDefs;
+                  const { frontDefs, backDefs } = resolveCardFieldGroups(
+                    defs, fields, roles.frontField, roles.meaningField,
+                    undefined, undefined, { type: note.noteType, template, note: noteConfig }
+                  );
 
                   const DETAIL_LONG_KEYS = new Set([
                     "contextSentence",
@@ -2253,7 +1806,7 @@ export default function DeckDetailPage() {
                         </span>
                       );
                     }
-                    if (def.key === note.noteType.frontField && side === "front") {
+                    if (def.key === roles.frontField && side === "front") {
                       return (
                         <div
                           key={def.key}
@@ -2275,7 +1828,7 @@ export default function DeckDetailPage() {
                     }
                     if (
                       def.key === "meaning" ||
-                      def.key === note.noteType.backField
+                      def.key === roles.meaningField
                     ) {
                       return (
                         <div key={def.key}>
@@ -2294,15 +1847,18 @@ export default function DeckDetailPage() {
                         </div>
                       );
                     }
+                    const isLong = val.length > 240 || val.split("\n").length > 4;
                     return (
-                      <div
-                        key={def.key}
-                        className="text-base text-stone-900 dark:text-stone-100 leading-relaxed pt-1"
-                      >
-                        <div className="text-[11px] font-semibold text-stone-500 dark:text-stone-400 mb-0.5">
-                          {def.label} :
-                        </div>
-                        <FuriganaText text={val} />
+                      <div key={def.key} className="min-w-0 text-sm text-[var(--foreground)] leading-relaxed break-words">
+                        <div className="text-xs font-semibold text-[var(--muted)] mb-1.5">{def.label}</div>
+                        {isLong ? <details className="group">
+                          <summary className="cursor-pointer list-none focus-visible:outline-2 focus-visible:outline-[var(--accent)]">
+                            <span className="block whitespace-pre-wrap line-clamp-3 group-open:hidden"><FuriganaText text={val} /></span>
+                            <span className="block text-xs font-medium text-[var(--accent)] mt-1 group-open:hidden">Baca selengkapnya</span>
+                            <span className="hidden text-xs font-medium text-[var(--accent)] group-open:block">Ringkas</span>
+                          </summary>
+                          <div className="whitespace-pre-wrap mt-2"><FuriganaText text={val} /></div>
+                        </details> : <div className="whitespace-pre-wrap"><FuriganaText text={val} /></div>}
                       </div>
                     );
                   }
@@ -2348,6 +1904,7 @@ export default function DeckDetailPage() {
                       <span className="w-7 h-7 rounded-full bg-stone-100 dark:bg-stone-800 text-xs font-semibold text-stone-600 dark:text-stone-300 flex items-center justify-center tabular-nums">
                         {termPageStart + idx + 1}
                       </span>
+                      <TypeIcon kind={note.noteType.kind} name={note.noteType.name} />
                       {note.deck && note.deck.id !== deck.id && (
                         <Link
                           href={`/decks/${note.deck.id}`}
@@ -2464,6 +2021,10 @@ export default function DeckDetailPage() {
                               <Pencil className="w-3.5 h-3.5 text-stone-400 shrink-0" />
                               <span>{isEditing ? "Tutup Edit" : "Edit Kartu"}</span>
                             </button>
+                            <button type="button" onClick={() => { setOpenCardMenuId(null); setConversionIds([note.id]); }}
+                              className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl text-left text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-zinc-800">
+                              <ArrowUpDown className="w-3.5 h-3.5 text-stone-400 shrink-0" /><span>Ubah tipe…</span>
+                            </button>
                             <button
                               type="button"
                               onClick={() => {
@@ -2541,196 +2102,17 @@ export default function DeckDetailPage() {
                     </div>
                   </div>
 
-                  {/* Per-Card Front/Back Field Override Strip */}
-                  {isCardFieldSettingsOpen && (
-                    <div className="rounded-xl bg-stone-50 dark:bg-zinc-900/70 border border-stone-200/80 dark:border-stone-800 p-3 space-y-2.5">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="text-[11px] font-semibold text-stone-700 dark:text-stone-200">
-                          Pengaturan Field Kartu Ini (Override)
-                        </span>
-                        <div className="flex items-center gap-2">
-                          {hasCardOverride && (
-                            <button
-                              type="button"
-                              onClick={() => clearCardFieldLayout(note.id)}
-                              className="text-[11px] font-medium text-amber-600 dark:text-amber-400 hover:underline"
-                            >
-                              Ikuti Pengaturan Deck
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => setCardSettingsNoteId(null)}
-                            className="text-[11px] text-stone-400 hover:text-stone-700 dark:hover:text-stone-200"
-                          >
-                            Tutup
-                          </button>
-                        </div>
-                      </div>
-
-                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
-                        {allDefs.map((def) => {
-                          const effective =
-                            cardOverride?.[def.key] ??
-                            deckFieldLayout[def.key] ??
-                            getOptimalDefaultPlacement(
-                              def.key,
-                              note.noteType.frontField,
-                              note.noteType.backField
-                            );
-                          return (
-                            <div
-                              key={def.key}
-                              className="flex items-center justify-between gap-2 rounded-lg bg-white dark:bg-[#18181B] border border-stone-200/80 dark:border-stone-800 px-2.5 py-1.5"
-                            >
-                              <span className="text-[11px] font-medium text-stone-700 dark:text-stone-200 truncate">
-                                {def.label}
-                              </span>
-                              <div className="inline-flex items-center rounded-md bg-stone-200/70 dark:bg-stone-800 p-0.5 shrink-0">
-                                {(
-                                  [
-                                    { id: "front", label: "Depan" },
-                                    { id: "back", label: "Belakang" },
-                                    { id: "hide", label: "Sembunyi" },
-                                  ] as { id: FieldPlacement; label: string }[]
-                                ).map((opt) => (
-                                  <button
-                                    key={opt.id}
-                                    type="button"
-                                    onClick={() =>
-                                      updateCardFieldPlacement(
-                                        note.id,
-                                        def.key,
-                                        opt.id
-                                      )
-                                    }
-                                    className={`px-1.5 py-0.5 rounded text-[10px] font-semibold transition-colors ${
-                                      effective === opt.id
-                                        ? "bg-white dark:bg-[#18181B] text-stone-900 dark:text-stone-100 shadow-xs"
-                                        : "text-stone-500 dark:text-stone-400 hover:text-stone-800 dark:hover:text-stone-200"
-                                    }`}
-                                  >
-                                    {opt.label}
-                                  </button>
-                                ))}
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
-
                   {/* Body: Either Inline Edit Form or Knowt 2-Column Split */}
-                  {isEditing ? (
-                    <form
-                      onSubmit={(e) => handleSaveEdit(e, note.id)}
-                      className="space-y-3.5 pt-3 border-t border-[var(--border)]"
-                    >
-                      <div className="grid sm:grid-cols-2 gap-3">
-                        {editMergedDefs.map((d) => (
-                          <div
-                            key={d.key}
-                            className={
-                              d.type === "textarea" ? "sm:col-span-2" : ""
-                            }
-                          >
-                            <label className="block text-[11px] font-semibold uppercase tracking-wider text-[var(--muted)] mb-1.5">
-                              {d.label}
-                            </label>
-                            {d.type === "textarea" ? (
-                              <textarea
-                                rows={2}
-                                value={editFields[d.key] ?? ""}
-                                onChange={(e) =>
-                                  setEditFields((prev) => ({
-                                    ...prev,
-                                    [d.key]: e.target.value,
-                                  }))
-                                }
-                                className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface-muted)]/55 px-3.5 py-2 text-sm text-[var(--foreground)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)] transition-colors"
-                              />
-                            ) : (
-                              <input
-                                type="text"
-                                value={editFields[d.key] ?? ""}
-                                onChange={(e) =>
-                                  setEditFields((prev) => ({
-                                    ...prev,
-                                    [d.key]: e.target.value,
-                                  }))
-                                }
-                                className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface-muted)]/55 px-3.5 py-2 text-sm text-[var(--foreground)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)] transition-colors"
-                              />
-                            )}
-                          </div>
-                        ))}
-                      </div>
-
-                      {/* Quick add custom field directly to this card */}
-                      <div className="flex flex-wrap items-center gap-2 pt-1">
-                        <input
-                          type="text"
-                          value={newEditFieldName}
-                          onChange={(e) => setNewEditFieldName(e.target.value)}
-                          placeholder="Tambah field tambahan pada kartu ini (mis. mnemonic)..."
-                          className="min-w-0 flex-1 rounded-xl border border-[var(--border)] bg-[var(--surface-muted)]/40 px-3 py-1.5 text-xs text-[var(--foreground)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
-                        />
-                        <button
-                          type="button"
-                          disabled={!newEditFieldName.trim()}
-                          onClick={() => {
-                            const key = newEditFieldName
-                              .trim()
-                              .toLowerCase()
-                              .replace(/[^a-z0-9_]+/g, "_")
-                              .replace(/^_+|_+$/g, "");
-                            if (!key) return;
-                            setEditFields((prev) => ({
-                              ...prev,
-                              [key]: prev[key] ?? " ",
-                            }));
-                            setNewEditFieldName("");
-                          }}
-                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-[var(--border)] text-xs font-medium text-[var(--foreground)] hover:bg-[var(--surface-muted)] disabled:opacity-40 transition-colors"
-                        >
-                          <Plus className="w-3.5 h-3.5" />
-                          Tambah Field
-                        </button>
-                      </div>
-
-                      <div className="pt-1">
-                        <label className="block text-[11px] font-semibold uppercase tracking-wider text-[var(--muted)] mb-1.5">
-                          Tag (pisahkan dengan koma)
-                        </label>
-                        <input
-                          type="text"
-                          value={editTags}
-                          onChange={(e) => setEditTags(e.target.value)}
-                          className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface-muted)]/55 px-3.5 py-2 text-sm text-[var(--foreground)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)] transition-colors"
-                        />
-                      </div>
-                      <div className="flex justify-end gap-2 pt-1">
-                        <button
-                          type="button"
-                          onClick={() => setEditingNoteId(null)}
-                          className="px-3.5 py-2 rounded-xl border border-[var(--border)] text-xs font-medium text-[var(--muted)] hover:text-[var(--foreground)] hover:bg-[var(--surface-muted)] transition-colors"
-                        >
-                          Batal
-                        </button>
-                        <button
-                          type="submit"
-                          disabled={savingEdit}
-                          className="px-4 py-2 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-xs font-semibold disabled:opacity-50 transition-colors shadow-xs"
-                        >
-                          {savingEdit ? "Menyimpan..." : "Simpan Perubahan"}
-                        </button>
-                      </div>
-                    </form>
+                  {isEditing || isCardFieldSettingsOpen ? (
+                    <NoteFieldEditor key={note.id} note={note} initialTab={isCardFieldSettingsOpen ? "susunan" : "isi"}
+                      onCancel={() => { setEditingNoteId(null); setCardSettingsNoteId(null); }}
+                      onSaved={() => { setEditingNoteId(null); setCardSettingsNoteId(null); void loadDeck(); }}
+                      onConvert={() => { setEditingNoteId(null); setCardSettingsNoteId(null); setConversionIds([note.id]); }} />
                   ) : (
                     <div className="grid sm:grid-cols-12 gap-4 items-start pt-1">
                       {/* Left Column: Customizable Front Fields */}
-                      <div className="sm:col-span-4 sm:border-r sm:border-stone-200/80 sm:dark:border-stone-800 sm:pr-4 space-y-2">
+                      <div className="min-w-0 sm:col-span-4 sm:border-r sm:border-stone-200/80 sm:dark:border-stone-800 sm:pr-4 space-y-2">
+                        {!frontDefs.length && <button type="button" onClick={() => setCardSettingsNoteId(note.id)} className="text-left text-xs leading-relaxed text-[var(--muted)] hover:text-[var(--accent)]">Depan belum diisi. Atur field pertanyaan untuk kartu ini.</button>}
                         {frontDefs
                           .filter(
                             (d) =>
@@ -2754,12 +2136,12 @@ export default function DeckDetailPage() {
                       </div>
 
                       {/* Right Column: Customizable Back Fields */}
-                      <div className="sm:col-span-8 space-y-2.5 text-sm">
+                      <div className="min-w-0 sm:col-span-8 space-y-4 text-sm">
                         {backDefs
                           .filter((d) => {
                             if (!compactView) return true;
                             const explicitOverride =
-                              cardOverride?.[d.key] ?? deckFieldLayout[d.key];
+                              resolveNoteConfig(note.noteType, fields, template, noteConfig).fieldLayout[d.key];
                             if (explicitOverride === "back") return true;
                             return !DETAIL_LONG_KEYS.has(d.key);
                           })
@@ -2773,7 +2155,7 @@ export default function DeckDetailPage() {
               </div>
 
               {/* Pagination & Card Display Controls */}
-              {selectedIds.length === 0 && (
+              {selectedIds.length === 0 && !showFieldSettings && !editingNoteId && !cardSettingsNoteId && (
                 <div className="fixed bottom-24 md:bottom-6 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-2rem)] max-w-2xl rounded-2xl bg-white/95 dark:bg-[#18181B]/95 backdrop-blur-md border border-stone-200 dark:border-stone-700 shadow-2xl px-3.5 py-2.5 flex items-center justify-between gap-2 sm:gap-3 text-xs tabular-nums">
                   <div className="flex items-center gap-2">
                     {totalTermPages > 1 && (
@@ -2926,6 +2308,9 @@ export default function DeckDetailPage() {
         })()}
       </div>
 
+      {conversionIds && <NoteConversionDialog noteIds={conversionIds} deckId={deck.id}
+        onClose={() => setConversionIds(null)} onSaved={() => { setSelectedIds([]); setSelectionMode(false); void loadDeck(); }} />}
+
       {/* Floating Bulk Action Bar */}
       {selectedIds.length > 0 && (
         <div className="fixed bottom-24 md:bottom-6 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-2rem)] max-w-2xl rounded-2xl bg-white dark:bg-[#18181B] border border-stone-200 dark:border-stone-700 shadow-2xl p-3.5 space-y-3">
@@ -2968,6 +2353,10 @@ export default function DeckDetailPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-stone-100 dark:border-stone-800">
+            <button type="button" disabled={bulkBusy} onClick={() => setConversionIds([...selectedIds])}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[var(--accent-soft)] text-[var(--accent)] text-xs font-semibold">
+              <ArrowUpDown className="w-3.5 h-3.5" />Ubah tipe
+            </button>
             <button
               type="button"
               disabled={bulkBusy}
