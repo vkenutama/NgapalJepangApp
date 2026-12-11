@@ -37,6 +37,7 @@ import {
 } from "lucide-react";
 
 import { useConfirm } from "@/components/ConfirmDialogProvider";
+import { AnimatedNumber } from "@/components/AnimatedNumber";
 import { getTypeAppearance } from "@/components/TypeIcon";
 import { matchesSearchQuery } from "@/lib/search";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
@@ -74,6 +75,7 @@ const PINNED_ORDER_KEY = "ngapal:collection-pinned-order";
 const DECK_SORT_KEY = "ngapal:collection-sort";
 const PIN_DRAG_THRESHOLD = 6;
 const PIN_TOUCH_HOLD_MS = 350;
+const COLLECTION_SKELETON = "bg-[var(--border)] motion-safe:animate-pulse";
 const PIN_DRAG_EXCLUDED_TARGETS = "button, a:not([data-deck-title]), input, select, textarea";
 const deckNameCollator = new Intl.Collator("id", { numeric: true, sensitivity: "base" });
 
@@ -1207,11 +1209,19 @@ export default function DashboardPage() {
     cards: ["Jumlah terkecil dulu", "Jumlah terbesar dulu"],
   };
   const sortDirectionLabel = `Urutan: ${directionLabels[deckSort.field][ascending ? 0 : 1]}. Balik arah urutan.`;
+  const statsUnavailable = loadError && totalCards === null;
+  const statsPlaceholder = (
+    <span
+      aria-hidden="true"
+      className={`inline-block h-5 w-12 rounded-md align-baseline sm:h-6 ${COLLECTION_SKELETON}`}
+    />
+  );
 
   return (
     <div className="space-y-6">
+      <p role="status" className="sr-only">{loading ? "Memuat koleksi deck…" : ""}</p>
       {/* Compact stats: streak, review hari ini, due/baru, deck & target FSRS */}
-      <div className="grid grid-cols-2 gap-3.5 pt-2 sm:grid-cols-4">
+      <div aria-busy={loading} className="grid grid-cols-2 gap-3.5 pt-2 sm:grid-cols-4">
         <Link
           href="/stats"
           className={
@@ -1244,7 +1254,9 @@ export default function DashboardPage() {
               </span>
             </div>
             <div className="text-xl sm:text-2xl font-bold tabular-nums font-editorial">
-              {dayStreak} <span className="text-xs font-sans font-normal text-[var(--muted)]">hari</span>
+              {loading ? statsPlaceholder : statsUnavailable ? "—" : (
+                <><AnimatedNumber value={dayStreak} /> <span className="text-xs font-sans font-normal text-[var(--muted)]">hari</span></>
+              )}
             </div>
           </div>
         </Link>
@@ -1263,7 +1275,7 @@ export default function DashboardPage() {
             </span>
           </div>
           <div className="text-xl sm:text-2xl font-bold tabular-nums font-editorial">
-            {todayReviews}
+            {loading ? statsPlaceholder : statsUnavailable ? "—" : <AnimatedNumber value={todayReviews} />}
           </div>
         </Link>
 
@@ -1281,9 +1293,13 @@ export default function DashboardPage() {
             </span>
           </div>
           <div className="text-xl sm:text-2xl font-bold tabular-nums font-editorial">
-            <span className="text-[var(--aizome)]">{totalDue}</span>
-            <span className="text-[var(--muted)] mx-1">/</span>
-            <span className="text-[var(--matcha)]">{totalNew}</span>
+            {loading ? statsPlaceholder : statsUnavailable ? "—" : (
+              <>
+                <span className="text-[var(--aizome)]"><AnimatedNumber value={totalDue} /></span>
+                <span className="text-[var(--muted)] mx-1">/</span>
+                <span className="text-[var(--matcha)]"><AnimatedNumber value={totalNew} /></span>
+              </>
+            )}
           </div>
         </Link>
 
@@ -1296,11 +1312,15 @@ export default function DashboardPage() {
             Deck · FSRS
           </div>
           <div className="text-xl sm:text-2xl font-bold tabular-nums font-editorial">
-            {decks.length} <span className="text-xs font-sans font-normal text-[var(--muted)]">deck</span>
-            <span className="text-[var(--border)] mx-1.5">·</span>
-            <span className="text-sm font-sans font-semibold text-[var(--accent)]">
-              {Math.round(retention * 100)}%
-            </span>
+            {loading ? statsPlaceholder : statsUnavailable ? "—" : (
+              <>
+                <AnimatedNumber value={decks.length} /> <span className="text-xs font-sans font-normal text-[var(--muted)]">deck</span>
+                <span className="text-[var(--border)] mx-1.5">·</span>
+                <span className="text-sm font-sans font-semibold text-[var(--accent)]">
+                  <AnimatedNumber value={retention * 100} suffix="%" />
+                </span>
+              </>
+            )}
           </div>
         </Link>
       </div>
@@ -1312,13 +1332,15 @@ export default function DashboardPage() {
             <h1 className="font-editorial text-xl sm:text-2xl font-bold tracking-tight">
               Pustaka Deck
             </h1>
-            {totalCards !== null && (
+            {loading ? (
+              <span aria-hidden="true" className={`h-6 w-24 rounded-full ${COLLECTION_SKELETON}`} />
+            ) : totalCards !== null && (
               <span
                 title="Total seluruh kartu, termasuk subdeck dan kartu yang ditangguhkan"
                 className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface-muted)] px-2.5 py-1 text-xs text-[var(--muted)]"
               >
                 <Layers className="size-3.5 shrink-0" aria-hidden="true" />
-                <span><span className="font-semibold tabular-nums text-[var(--foreground)]">{totalCards.toLocaleString("id-ID")}</span> kartu total</span>
+                <span><span className="font-semibold tabular-nums text-[var(--foreground)]"><AnimatedNumber value={totalCards} locale="id-ID" /></span> kartu total</span>
               </span>
             )}
           </div>
@@ -1508,12 +1530,26 @@ export default function DashboardPage() {
         </div>
       )}
       {loading ? (
-        <div className="grid sm:grid-cols-2 gap-4">
-          {[1, 2, 3, 4].map((i) => (
+        <div aria-hidden="true" className="grid gap-4 sm:grid-cols-2">
+          {[1, 2, 3, 4].map((index) => (
             <div
-              key={i}
-              className="h-36 rounded-2xl bg-stone-200/60 dark:bg-stone-800/50 animate-pulse"
-            />
+              key={index}
+              className="flex min-h-48 flex-col justify-between gap-4 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5"
+            >
+              <div className="flex items-center justify-between">
+                <div className={`size-5 rounded-md ${COLLECTION_SKELETON}`} />
+                <div className={`h-4 w-12 rounded-md ${COLLECTION_SKELETON}`} />
+              </div>
+              <div className="space-y-2">
+                <div className={`h-5 w-2/5 rounded-md ${COLLECTION_SKELETON}`} />
+                <div className={`h-3 w-1/3 rounded-md ${COLLECTION_SKELETON}`} />
+                <div className={`h-3 w-20 rounded-md ${COLLECTION_SKELETON}`} />
+              </div>
+              <div className="flex justify-end gap-2">
+                <div className={`size-9 rounded-full ${COLLECTION_SKELETON}`} />
+                <div className={`size-9 rounded-full ${COLLECTION_SKELETON}`} />
+              </div>
+            </div>
           ))}
         </div>
       ) : loadError && !hasVisibleDecks ? (

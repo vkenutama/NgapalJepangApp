@@ -142,8 +142,7 @@ function TodayReviewsInner() {
   useEffect(() => {
     const controller = new AbortController();
     const currentRequestKey = `${selectedDate}:${deckIdParam}:${retryCount}`;
-    const qs = new URLSearchParams();
-    qs.set("date", selectedDate);
+    const qs = new URLSearchParams({ date: selectedDate, includeAvailableDates: "0" });
     if (deckIdParam) qs.set("deckId", deckIdParam);
     fetch(`/api/study/today?${qs.toString()}`, { signal: controller.signal })
       .then(async (r) => {

@@ -7,9 +7,16 @@ interface AnimatedNumberProps {
   decimals?: number;
   suffix?: string;
   durationMs?: number;
+  locale?: string;
 }
 
-function formatNumber(value: number, decimals: number): string {
+function formatNumber(value: number, decimals: number, locale?: string): string {
+  if (locale) {
+    return value.toLocaleString(locale, {
+      minimumFractionDigits: decimals,
+      maximumFractionDigits: decimals,
+    });
+  }
   return decimals > 0 ? value.toFixed(decimals) : String(Math.round(value));
 }
 
@@ -18,6 +25,7 @@ export function AnimatedNumber({
   decimals = 0,
   suffix = "",
   durationMs = 700,
+  locale,
 }: AnimatedNumberProps) {
   const [displayValue, setDisplayValue] = useState(0);
   const currentValueRef = useRef(0);
@@ -66,8 +74,8 @@ export function AnimatedNumber({
     return () => window.cancelAnimationFrame(frameId);
   }, [durationMs, precision, safeValue]);
 
-  const finalText = `${formatNumber(safeValue, decimals)}${suffix}`;
-  const displayText = `${formatNumber(displayValue, decimals)}${suffix}`;
+  const finalText = `${formatNumber(safeValue, decimals, locale)}${suffix}`;
+  const displayText = `${formatNumber(displayValue, decimals, locale)}${suffix}`;
 
   return (
     <span>

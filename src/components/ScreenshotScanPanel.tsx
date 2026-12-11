@@ -1,10 +1,11 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Camera,
   CheckCircle2,
   ClipboardPaste,
+  Crop,
   Loader2,
   Plus,
   ScanText,
@@ -13,6 +14,7 @@ import {
   Upload,
 } from "lucide-react";
 import { DeckSelect, type DeckSelectItem } from "@/components/DeckSelect";
+import { ScreenshotCropEditor, type ScreenshotCrop } from "@/components/ScreenshotCropEditor";
 import {
   parseOcrTextToVocab,
   type JapaneseScriptType,
@@ -53,6 +55,8 @@ interface ScreenshotScanPanelProps {
   defaultDeckId?: string;
   defaultNoteTypeId?: string;
   saveTarget?: "deck" | "bookmark";
+  allowCrop?: boolean;
+  clipboardImage?: File | null;
   onDeckCreated?: (deck: DeckSelectItem) => void;
   onSuccess?: (importedCount: number, deckId: string) => void;
   onBookmarksSaved?: (savedCount: number) => void;
@@ -86,6 +90,8 @@ export function ScreenshotScanPanel({
   defaultDeckId = "",
   defaultNoteTypeId = "",
   saveTarget = "deck",
+  allowCrop = false,
+  clipboardImage,
   onDeckCreated,
   onSuccess,
   onBookmarksSaved,
@@ -101,9 +107,14 @@ export function ScreenshotScanPanel({
   const [enhanceContrast, setEnhanceContrast] = useState(true);
   const [verticalText, setVerticalText] = useState(false);
 
-  const [imagePreviewUrl, setImagePreviewUrl] = useState<string | null>(null);
-  const [imageBase64, setImageBase64] = useState<string | null>(null);
-  const [imageMimeType, setImageMimeType] = useState<string>("image/png");
+  const [originalImage, setOriginalImage] = useState<{ dataUrl: string; mimeType: string } | null>(null);
+  const [croppedImage, setCroppedImage] = useState<{ dataUrl: string; area: ScreenshotCrop } | null>(null);
+  const [editingCrop, setEditingCrop] = useState(false);
+  const [readingImage, setReadingImage] = useState(false);
+  const readerRef = useRef<FileReader | null>(null);
+  const lastClipboardImage = useRef<File | null>(null);
+  const imageBase64 = croppedImage?.dataUrl ?? originalImage?.dataUrl ?? null;
+  const imageMimeType = croppedImage ? "image/png" : originalImage?.mimeType ?? "image/png";
 
   const [scanning, setScanning] = useState(false);
   const [scanProgress, setScanProgress] = useState<number>(0);
@@ -114,6 +125,20 @@ export function ScreenshotScanPanel({
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+
+  const clearScanResults = useCallback(() => {
+    setItems([]);
+    setRawOcrText("");
+    setErrorMsg(null);
+    setSuccessMsg(null);
+  }, []);
+
+  useEffect(() => () => {
+    const reader = readerRef.current;
+    readerRef.current = null;
+    lastClipboardImage.current = null;
+    reader?.abort();
+  }, []);
 
   useEffect(() => {
     setLocalDecks(decks);
@@ -136,28 +161,49 @@ export function ScreenshotScanPanel({
   }, []);
 
   const loadImageFile = useCallback((file: File) => {
+    if (scanning || saving) return;
     if (!file.type.startsWith("image/")) {
       setErrorMsg("File harus berupa gambar (.png, .jpg, .webp).");
       return;
     }
     setErrorMsg(null);
     setSuccessMsg(null);
-    setImageMimeType(file.type || "image/png");
 
     const reader = new FileReader();
+    readerRef.current?.abort();
+    readerRef.current = reader;
+    setReadingImage(true);
     reader.onload = () => {
+      if (readerRef.current !== reader) return;
+      readerRef.current = null;
+      setReadingImage(false);
       const result = typeof reader.result === "string" ? reader.result : null;
       if (result) {
-        setImagePreviewUrl(result);
-        setImageBase64(result);
+        setOriginalImage({ dataUrl: result, mimeType: file.type });
+        setCroppedImage(null);
+        setEditingCrop(false);
+        clearScanResults();
       }
     };
+    reader.onerror = () => {
+      if (readerRef.current !== reader) return;
+      readerRef.current = null;
+      setReadingImage(false);
+      setErrorMsg("Gambar tidak bisa dibaca. Coba pilih gambar lain.");
+    };
     reader.readAsDataURL(file);
-  }, []);
+  }, [clearScanResults, saving, scanning]);
+
+  useEffect(() => {
+    if (!clipboardImage || lastClipboardImage.current === clipboardImage || scanning || saving) return;
+    lastClipboardImage.current = clipboardImage;
+    loadImageFile(clipboardImage);
+  }, [clipboardImage, loadImageFile, saving, scanning]);
 
   // Global Ctrl+V paste support while Screenshot tab is active
   useEffect(() => {
     function onPaste(e: ClipboardEvent) {
+      if (scanning || saving) return;
       const clipItems = e.clipboardData?.items;
       if (!clipItems) return;
       for (let i = 0; i < clipItems.length; i++) {
@@ -174,9 +220,10 @@ export function ScreenshotScanPanel({
     }
     window.addEventListener("paste", onPaste);
     return () => window.removeEventListener("paste", onPaste);
-  }, [loadImageFile]);
+  }, [loadImageFile, saving, scanning]);
 
   const handleScan = useCallback(async () => {
+    if (editingCrop || readingImage || scanning || saving) return;
     if (!imageBase64) {
       setErrorMsg("Tempel (Ctrl+V) atau pilih gambar screenshot terlebih dahulu.");
       return;
@@ -246,10 +293,14 @@ export function ScreenshotScanPanel({
       setScanStatus("");
     }
   }, [
+    editingCrop,
     engine,
     enhanceContrast,
     imageBase64,
     imageMimeType,
+    readingImage,
+    saving,
+    scanning,
     scriptFilter,
     splitMode,
     verticalText,
@@ -305,8 +356,8 @@ export function ScreenshotScanPanel({
         `Berhasil menambahkan ${savedCount} kotoba dari screenshot ke Bookmark!`
       );
       setItems([]);
-      setImagePreviewUrl(null);
-      setImageBase64(null);
+      setOriginalImage(null);
+      setCroppedImage(null);
       setRawOcrText("");
       window.dispatchEvent(new CustomEvent("ngapal:bookmark-added"));
       onBookmarksSaved?.(savedCount);
@@ -359,8 +410,8 @@ export function ScreenshotScanPanel({
         `Berhasil menambahkan ${data.importedCount} kotoba dari screenshot ke deck!`
       );
       setItems([]);
-      setImagePreviewUrl(null);
-      setImageBase64(null);
+      setOriginalImage(null);
+      setCroppedImage(null);
       setRawOcrText("");
       window.dispatchEvent(new CustomEvent("ngapal:note-added"));
       onSuccess?.(data.importedCount, deckId);
@@ -575,17 +626,31 @@ export function ScreenshotScanPanel({
         }}
         className="rounded-xl border-2 border-dashed border-stone-300 dark:border-stone-700 p-4 text-center space-y-3 hover:border-[var(--accent)] transition-colors"
       >
-        {imagePreviewUrl ? (
+        {editingCrop && originalImage ? (
+          <ScreenshotCropEditor
+            source={originalImage.dataUrl}
+            initialCrop={croppedImage?.area}
+            onCancel={() => setEditingCrop(false)}
+            onApply={(dataUrl, area) => {
+              setCroppedImage({ dataUrl, area });
+              setEditingCrop(false);
+              clearScanResults();
+            }}
+          />
+        ) : imageBase64 ? (
           <div className="space-y-3">
             <img
-              src={imagePreviewUrl}
-              alt="Preview screenshot"
+              src={imageBase64}
+              alt={croppedImage ? "Pratinjau potongan untuk dipindai" : "Pratinjau screenshot"}
               className="max-h-52 mx-auto rounded-lg border border-stone-200 dark:border-stone-700 object-contain"
             />
+            {croppedImage && (
+              <p role="status" className="text-xs text-[var(--muted)]">Hanya area ini yang akan dipindai.</p>
+            )}
             <div className="flex flex-wrap items-center justify-center gap-2">
               <button
                 type="button"
-                disabled={scanning}
+                disabled={scanning || readingImage || saving}
                 onClick={() => void handleScan()}
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-xs font-semibold disabled:opacity-50 transition-colors"
               >
@@ -598,16 +663,42 @@ export function ScreenshotScanPanel({
                   ? `${scanStatus || "Memindai..."} ${scanProgress > 0 ? `${scanProgress}%` : ""}`
                   : "Scan Kanji & Kana"}
               </button>
+              {allowCrop && (
+                <button
+                  type="button"
+                  disabled={scanning || readingImage || saving}
+                  onClick={() => setEditingCrop(true)}
+                  className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-[var(--border)] px-3 text-xs font-medium hover:bg-[var(--surface-muted)] disabled:opacity-50"
+                >
+                  <Crop className="size-3.5" aria-hidden="true" />
+                  {croppedImage ? "Ubah Potongan" : "Potong Gambar"}
+                </button>
+              )}
+              {croppedImage && (
+                <button
+                  type="button"
+                  disabled={scanning || readingImage || saving}
+                  onClick={() => {
+                    setCroppedImage(null);
+                    clearScanResults();
+                  }}
+                  className="min-h-9 rounded-xl px-3 text-xs font-medium text-[var(--accent)] hover:bg-[var(--surface-muted)] disabled:opacity-50"
+                >
+                  Pakai Gambar Asli
+                </button>
+              )}
               <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-stone-200 dark:border-stone-700 text-xs font-medium text-stone-600 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-stone-800 cursor-pointer transition-colors">
                 <Upload className="w-3.5 h-3.5" />
                 Ganti Gambar
                 <input
                   type="file"
                   accept="image/*"
+                  disabled={scanning || readingImage || saving}
                   className="hidden"
                   onChange={(e) => {
                     const f = e.target.files?.[0];
                     if (f) loadImageFile(f);
+                    e.target.value = "";
                   }}
                 />
               </label>
@@ -629,18 +720,21 @@ export function ScreenshotScanPanel({
             <input
               type="file"
               accept="image/*"
+              disabled={readingImage}
               className="hidden"
               onChange={(e) => {
                 const f = e.target.files?.[0];
                 if (f) loadImageFile(f);
+                e.target.value = "";
               }}
             />
           </label>
         )}
+        {readingImage && <p role="status" className="text-xs text-[var(--muted)]">Membuka gambar…</p>}
       </div>
 
       {/* Editable Results Table */}
-      {items.length > 0 && (
+      {!editingCrop && !readingImage && items.length > 0 && (
         <div className="space-y-2.5">
           <div className="flex items-center justify-between text-xs">
             <span className="font-semibold text-stone-700 dark:text-stone-200">
@@ -737,7 +831,7 @@ export function ScreenshotScanPanel({
             {saveTarget === "bookmark" ? (
               <button
                 type="button"
-                disabled={selectedItems.length === 0 || saving}
+                disabled={selectedItems.length === 0 || scanning || saving}
                 onClick={() => void handleSaveToBookmarks()}
                 className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold disabled:opacity-50 transition-colors"
               >
@@ -748,7 +842,7 @@ export function ScreenshotScanPanel({
             ) : (
               <button
                 type="button"
-                disabled={!deckId || selectedItems.length === 0 || saving}
+                disabled={!deckId || selectedItems.length === 0 || scanning || saving}
                 onClick={() => void handleSaveToDeck()}
                 className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold disabled:opacity-50 transition-colors"
               >

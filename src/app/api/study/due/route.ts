@@ -29,26 +29,8 @@ export async function GET(req: NextRequest) {
     startOfToday.setHours(0, 0, 0, 0);
     const learnAheadCutoff = new Date(now.getTime() + 30 * 60 * 1000);
 
-    const [rawCards, allDecks, settings, todayLogs, allowedDeckIdsList] =
+    const [allDecks, settings, todayReviews, allowedDeckIdsList] =
       await Promise.all([
-        prisma.card.findMany({
-          where: {
-            suspended: false,
-            OR: [
-              { state: 0 },
-              { state: { in: [1, 3] }, due: { lte: learnAheadCutoff } },
-              { state: 2, due: { lte: now } },
-            ],
-          },
-          orderBy: [{ due: "asc" }, { createdAt: "asc" }],
-          select: {
-            id: true,
-            deckId: true,
-            state: true,
-            due: true,
-            createdAt: true,
-          },
-        }),
         prisma.deck.findMany({
           select: { id: true, name: true, parentId: true },
         }),
@@ -56,15 +38,13 @@ export async function GET(req: NextRequest) {
           where: { id: "default" },
           select: { dailyReviewLimit: true },
         }),
-        prisma.reviewLog.findMany({
-          where: {
-            fsrsApplied: true,
-            reviewedAt: { gte: startOfToday },
-          },
-          select: {
-            card: { select: { deckId: true } },
-          },
-        }),
+        prisma.$queryRaw<{ deckId: string; count: bigint }[]>`
+          SELECT c."deckId", COUNT(*) AS "count"
+          FROM "ReviewLog" AS r
+          JOIN "Card" AS c ON c."id" = r."cardId"
+          WHERE r."fsrsApplied" = 1 AND r."reviewedAt" >= ${startOfToday.toISOString()}
+          GROUP BY c."deckId"
+        `,
         deckId ? getDescendantDeckIds(deckId) : Promise.resolve(null),
       ]);
 
@@ -78,12 +58,6 @@ export async function GET(req: NextRequest) {
       }
     } catch {
       // Fallback safely to global limit if raw query fails
-    }
-
-    const reviewedTodayByDeck = new Map<string, number>();
-    for (const log of todayLogs) {
-      const dId = log.card.deckId;
-      reviewedTodayByDeck.set(dId, (reviewedTodayByDeck.get(dId) ?? 0) + 1);
     }
 
     const deckById = new Map(allDecks.map((d) => [d.id, d]));
@@ -119,46 +93,74 @@ export async function GET(req: NextRequest) {
         : { id, name: deckById.get(id)?.name ?? "Deck" };
     }
 
-    // Group raw cards and today's completed reviews by root deck
-    const rawByRoot = new Map<string, typeof rawCards>();
-    for (const c of rawCards) {
-      const root = getRootDeck(c.deckId);
-      const list = rawByRoot.get(root.id) ?? [];
-      list.push(c);
-      rawByRoot.set(root.id, list);
-    }
-
+    const rootByDeck = new Map(allDecks.map((deck) => [deck.id, getRootDeck(deck.id)]));
     const reviewedByRoot = new Map<string, number>();
-    for (const [dId, count] of reviewedTodayByDeck.entries()) {
-      const root = getRootDeck(dId);
-      reviewedByRoot.set(root.id, (reviewedByRoot.get(root.id) ?? 0) + count);
+    for (const { deckId, count } of todayReviews) {
+      const rootId = rootByDeck.get(deckId)?.id ?? deckId;
+      reviewedByRoot.set(rootId, (reviewedByRoot.get(rootId) ?? 0) + Number(count));
     }
 
     const globalDailyLimit = settings?.dailyReviewLimit ?? 200;
-    const cappedCards: typeof rawCards = [];
-
-    for (const [rootId, rootCards] of rawByRoot.entries()) {
-      const rootLimit = dailyLimitByDeck.get(rootId) ?? globalDailyLimit;
-      const reviewedInSubtree = reviewedByRoot.get(rootId) ?? 0;
-      const remainingToday = Math.max(0, rootLimit - reviewedInSubtree);
-
-      const learning = rootCards
-        .filter((c) => c.state === 1 || c.state === 3)
-        .sort((a, b) => a.due.getTime() - b.due.getTime());
-      const reviewDue = rootCards
-        .filter((c) => c.state === 2)
-        .sort((a, b) => a.due.getTime() - b.due.getTime());
-      const newCards = rootCards
-        .filter((c) => c.state === 0)
-        .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
-
-      const cappedReviewAndNew = [...reviewDue, ...newCards].slice(
+    const deckLimits = Array.from(rootByDeck, ([id, root]) => ({
+      id,
+      rootId: root.id,
+      remaining: Math.max(
         0,
-        remainingToday
-      );
-      const selected = [...learning, ...cappedReviewAndNew];
-      if (selected.length > 0) cappedCards.push(...selected);
-    }
+        (dailyLimitByDeck.get(root.id) ?? globalDailyLimit) -
+          (reviewedByRoot.get(root.id) ?? 0)
+      ),
+    }));
+
+    // Apply the root's limit before tab/deck/search filters. Learning cards
+    // do not consume that limit, and reviews get their slots before new cards.
+    const cappedCards = await prisma.$queryRaw<{
+      id: string;
+      deckId: string;
+      state: number;
+      queueTime: number;
+    }[]>`
+      WITH deck_limits AS (
+        SELECT json_extract(value, '$.id') AS id,
+               json_extract(value, '$.rootId') AS rootId,
+               json_extract(value, '$.remaining') AS remaining
+        FROM json_each(${JSON.stringify(deckLimits)})
+      ), candidates AS (
+        SELECT c."id", c."deckId", c."state", c."due", c."createdAt",
+               d.rootId, d.remaining,
+               CASE c."state" WHEN 0 THEN 2 WHEN 2 THEN 1 ELSE 0 END AS priority,
+               CASE WHEN c."state" = 0
+                 THEN CASE WHEN typeof(c."createdAt") IN ('integer', 'real')
+                   THEN c."createdAt"
+                   ELSE round((julianday(c."createdAt") - 2440587.5) * 86400000)
+                 END
+                 ELSE CASE WHEN typeof(c."due") IN ('integer', 'real')
+                   THEN c."due"
+                   ELSE round((julianday(c."due") - 2440587.5) * 86400000)
+                 END
+               END AS queueTime
+        FROM "Card" AS c
+        JOIN deck_limits AS d ON d.id = c."deckId"
+        WHERE c."suspended" = 0 AND c."state" IN (0, 1, 2, 3)
+      ), eligible AS (
+        SELECT *, ROW_NUMBER() OVER (ORDER BY "due", "createdAt", "id") AS sourceOrder
+        FROM candidates
+        WHERE priority = 2
+           OR (priority = 0 AND queueTime <= ${learnAheadCutoff.getTime()})
+           OR (priority = 1 AND queueTime <= ${now.getTime()})
+      ), ranked AS (
+        SELECT *,
+               MIN(sourceOrder) OVER (PARTITION BY rootId) AS rootOrder,
+               ROW_NUMBER() OVER (
+                 PARTITION BY rootId, (priority = 0)
+                 ORDER BY priority, queueTime, sourceOrder
+               ) AS queuePosition
+        FROM eligible
+      )
+      SELECT "id", "deckId", "state", queueTime
+      FROM ranked
+      WHERE priority = 0 OR queuePosition <= remaining
+      ORDER BY rootOrder, priority, queueTime, sourceOrder
+    `;
 
     let learningTotal = 0;
     let reviewDueTotal = 0;
@@ -198,7 +200,7 @@ export async function GET(req: NextRequest) {
         else scopedDueTotal++;
       }
 
-      const root = getRootDeck(c.deckId);
+      const root = rootByDeck.get(c.deckId) ?? getRootDeck(c.deckId);
       const deckName = deckById.get(c.deckId)?.name ?? "Deck";
       const deckPath = getDeckPath(c.deckId) || deckName;
       const group = rootGroupMap.get(root.id) ?? {
@@ -233,12 +235,8 @@ export async function GET(req: NextRequest) {
       return true;
     });
 
-    if (tab === "new") {
-      filteredMeta.sort(
-        (a, b) => a.createdAt.getTime() - b.createdAt.getTime()
-      );
-    } else if (tab === "due") {
-      filteredMeta.sort((a, b) => a.due.getTime() - b.due.getTime());
+    if (tab === "new" || tab === "due") {
+      filteredMeta.sort((a, b) => Number(a.queueTime) - Number(b.queueTime));
     }
 
     const cardInclude = {
@@ -265,72 +263,42 @@ export async function GET(req: NextRequest) {
       },
     } as const;
 
-    let totalItems = filteredMeta.length;
-    let selectedCards: Array<
-      Awaited<ReturnType<typeof prisma.card.findMany<{ include: typeof cardInclude }>>>[number]
-    > = [];
+    let visibleIds = filteredMeta.map((card) => card.id);
+    if (q) {
+      const searchVariants = getSearchVariants(q);
+      const matchedIds = new Set<string>();
+      // Keep the existing search matcher and stay within SQLite's bind limit.
+      const batchSize = 500;
+      for (let offset = 0; offset < visibleIds.length; offset += batchSize) {
+        const matches = await prisma.card.findMany({
+          where: {
+            id: { in: visibleIds.slice(offset, offset + batchSize) },
+            note: {
+              OR: searchVariants.map((variant) => ({
+                searchText: { contains: variant },
+              })),
+            },
+          },
+          select: { id: true },
+        });
+        for (const match of matches) matchedIds.add(match.id);
+      }
+      visibleIds = visibleIds.filter((id) => matchedIds.has(id));
+    }
 
-    if (!q) {
-      const startIdx = (page - 1) * pageSize;
-      const pageIds = filteredMeta
-        .slice(startIdx, startIdx + pageSize)
-        .map((c) => c.id);
-      if (pageIds.length > 0) {
-        const fetched = await prisma.card.findMany({
+    const totalItems = visibleIds.length;
+    const startIdx = (page - 1) * pageSize;
+    const pageIds = visibleIds.slice(startIdx, startIdx + pageSize);
+    const fetched = pageIds.length > 0
+      ? await prisma.card.findMany({
           where: { id: { in: pageIds } },
           include: cardInclude,
-        });
-        const byId = new Map(fetched.map((c) => [c.id, c]));
-        selectedCards = pageIds
-          .map((id) => byId.get(id))
-          .filter((c): c is NonNullable<typeof c> => Boolean(c));
-      }
-    } else {
-      const qVariants = getSearchVariants(q);
-      const allowedIdsSet = new Set(filteredMeta.map((c) => c.id));
-      const matched = await prisma.card.findMany({
-        where: {
-          suspended: false,
-          ...(allowedDeckSet ? { deckId: { in: Array.from(allowedDeckSet) } } : {}),
-          ...(tab === "due"
-            ? {
-                OR: [
-                  { state: { in: [1, 3] }, due: { lte: learnAheadCutoff } },
-                  { state: 2, due: { lte: now } },
-                ],
-              }
-            : tab === "new"
-              ? { state: 0 }
-              : {
-                  OR: [
-                    { state: 0 },
-                    { state: { in: [1, 3] }, due: { lte: learnAheadCutoff } },
-                    { state: 2, due: { lte: now } },
-                  ],
-                }),
-          note:
-            qVariants.length > 0
-              ? {
-                  OR: qVariants.map((variant) => ({
-                    searchText: { contains: variant },
-                  })),
-                }
-              : undefined,
-        },
-        include: cardInclude,
-      });
-
-      const orderIndex = new Map(filteredMeta.map((c, idx) => [c.id, idx]));
-      const cappedMatched = matched
-        .filter((c) => allowedIdsSet.has(c.id))
-        .sort(
-          (a, b) => (orderIndex.get(a.id) ?? 0) - (orderIndex.get(b.id) ?? 0)
-        );
-
-      totalItems = cappedMatched.length;
-      const startIdx = (page - 1) * pageSize;
-      selectedCards = cappedMatched.slice(startIdx, startIdx + pageSize);
-    }
+        })
+      : [];
+    const fetchedById = new Map(fetched.map((card) => [card.id, card]));
+    const selectedCards = pageIds
+      .map((id) => fetchedById.get(id))
+      .filter((card) => card !== undefined);
 
     const templateMap = await getDeckTemplateMap(
       Array.from(new Set(selectedCards.map((c) => c.deck.id)))

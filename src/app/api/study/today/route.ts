@@ -9,7 +9,8 @@ import {
 } from "@/lib/deck-field-layout";
 import { getDeckTemplateMap } from "@/lib/deck-template-db";
 import { parseFieldsJson } from "@/lib/types";
-import { calculateCurrentStreak, toLocalDateKey } from "@/lib/review-stats";
+import { toLocalDateKey } from "@/lib/review-stats";
+import { loadDayStreak } from "@/lib/review-streak-db";
 
 export async function GET(req: NextRequest) {
   try {
@@ -35,16 +36,21 @@ export async function GET(req: NextRequest) {
         ? await getDescendantDeckIds(deckIdParam)
         : null;
 
-    const [rows, allLogDates, scopedLogDates, scopedDeckInfo] = await Promise.all([
+    const deckScope = scopedDeckIds
+      ? { card: { deckId: { in: scopedDeckIds } } }
+      : {};
+    const todayStart = new Date(now);
+    todayStart.setHours(0, 0, 0, 0);
+    const includeAvailableDates = searchParams.get("includeAvailableDates") !== "0";
+
+    const [rows, currentStreak, previousReview, nextReview, availableDateRows, scopedDeckInfo] = await Promise.all([
       prisma.reviewLog.findMany({
         where: {
           reviewedAt: {
             gte: dayStart,
             lt: dayEndExclusive,
           },
-          ...(scopedDeckIds
-            ? { card: { deckId: { in: scopedDeckIds } } }
-            : {}),
+          ...deckScope,
         },
         orderBy: { reviewedAt: "desc" },
         include: {
@@ -90,17 +96,23 @@ export async function GET(req: NextRequest) {
           },
         },
       }),
-      prisma.reviewLog.findMany({
+      loadDayStreak(todayStart),
+      prisma.reviewLog.findFirst({
+        where: { ...deckScope, reviewedAt: { lt: dayStart } },
+        orderBy: { reviewedAt: "desc" },
+        select: { reviewedAt: true },
+      }),
+      prisma.reviewLog.findFirst({
+        where: { ...deckScope, reviewedAt: { gte: dayEndExclusive } },
         orderBy: { reviewedAt: "asc" },
         select: { reviewedAt: true },
       }),
-      scopedDeckIds
+      includeAvailableDates
         ? prisma.reviewLog.findMany({
-            where: { card: { deckId: { in: scopedDeckIds } } },
-            orderBy: { reviewedAt: "asc" },
+            where: deckScope,
             select: { reviewedAt: true },
           })
-        : Promise.resolve(null),
+        : Promise.resolve([]),
       deckIdParam && deckIdParam !== "all"
         ? prisma.deck.findUnique({
             where: { id: deckIdParam },
@@ -108,23 +120,6 @@ export async function GET(req: NextRequest) {
           })
         : Promise.resolve(null),
     ]);
-
-    // Sync Day Streak with /api/stats exact calculation
-    const currentStreak = calculateCurrentStreak(
-      allLogDates.map((l) => l.reviewedAt),
-      now
-    );
-
-    const navSource = scopedLogDates ?? allLogDates;
-    const availableDateSet = new Set<string>();
-    for (const l of navSource) {
-      availableDateSet.add(toLocalDateKey(new Date(l.reviewedAt)));
-    }
-    const availableDates = Array.from(availableDateSet).sort();
-    const prevActiveDate =
-      [...availableDates].reverse().find((dt) => dt < selectedDate) ?? null;
-    const nextActiveDate =
-      availableDates.find((dt) => dt > selectedDate) ?? null;
 
     const templateMap = await getDeckTemplateMap(
       Array.from(new Set(rows.map((r) => r.card.deck.id)))
@@ -148,10 +143,11 @@ export async function GET(req: NextRequest) {
       const template = parseDeckCardTemplate(
         templateMap.get(row.card.deck.id) ?? null
       );
+      const noteConfig = parseNoteConfig(row.card.note.cardConfigJson);
       const roles = resolveStudyFieldRoles(
         row.card.note.noteType,
         fields,
-        template, parseNoteConfig(row.card.note.cardConfigJson)
+        template, noteConfig
       );
       const front = fields[roles.frontField] ?? "";
       const back = fields[roles.meaningField] ?? "";
@@ -214,7 +210,7 @@ export async function GET(req: NextRequest) {
           row.card.note.noteType,
           fields,
           template,
-          parseNoteConfig(row.card.note.cardConfigJson)
+          noteConfig
         ).fields,
         mode: row.mode,
         rating: row.rating,
@@ -241,9 +237,11 @@ export async function GET(req: NextRequest) {
       isToday,
       scopedDeck: scopedDeckInfo,
       currentStreak,
-      prevActiveDate,
-      nextActiveDate,
-      availableDates: availableDates.slice(-90),
+      prevActiveDate: previousReview ? toLocalDateKey(previousReview.reviewedAt) : null,
+      nextActiveDate: nextReview ? toLocalDateKey(nextReview.reviewedAt) : null,
+      availableDates: Array.from(
+        new Set(availableDateRows.map((row) => toLocalDateKey(row.reviewedAt)))
+      ).sort().slice(-90),
       missedCardIds: Array.from(missedCardIdSet),
       logs,
       summary: {

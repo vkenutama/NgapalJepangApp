@@ -1,7 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { ensureDefaults } from "@/lib/ensure-defaults";
-import { calculateCurrentStreak } from "@/lib/review-stats";
+import { loadDayStreak } from "@/lib/review-streak-db";
+
+type DeckCardStats = {
+  deckId: string;
+  cardCount: bigint;
+  newCount: bigint;
+  learningCount: bigint;
+  reviewDueCount: bigint;
+  studiedCount: bigint;
+  masteredCount: bigint;
+};
 
 export async function GET(req: NextRequest) {
   try {
@@ -28,23 +38,14 @@ export async function GET(req: NextRequest) {
     }
 
     const now = new Date();
-    const todayStart = new Date();
+    const learnAheadCutoff = new Date(now.getTime() + 30 * 60 * 1000);
+    const todayStart = new Date(now);
     todayStart.setHours(0, 0, 0, 0);
 
-    const [decks, settings, todayLogs, allLogDates, totalCards] = await Promise.all([
+    const [decks, settings, todayLogs, dayStreak, totalCards, cardStats] = await Promise.all([
       prisma.deck.findMany({
         orderBy: { createdAt: "asc" },
         include: {
-          cards: {
-            where: { suspended: false },
-            select: {
-              id: true,
-              state: true,
-              due: true,
-              reps: true,
-              scheduledDays: true,
-            },
-          },
           _count: {
             select: { notes: true },
           },
@@ -62,12 +63,36 @@ export async function GET(req: NextRequest) {
           card: { select: { deckId: true } },
         },
       }),
-      prisma.reviewLog.findMany({
-        select: { reviewedAt: true },
-      }),
+      loadDayStreak(todayStart),
       prisma.card.count(),
+      // Older Prisma clients stored due as epoch milliseconds. The libSQL
+      // adapter writes ISO timestamps, so compare both storage formats.
+      prisma.$queryRaw<DeckCardStats[]>`
+        SELECT
+          "deckId",
+          COUNT(*) AS "cardCount",
+          COUNT(CASE WHEN "state" = 0 THEN 1 END) AS "newCount",
+          COUNT(CASE WHEN "state" IN (1, 3) AND (
+            CASE WHEN typeof("due") IN ('integer', 'real')
+              THEN "due" <= ${learnAheadCutoff.getTime()}
+              ELSE julianday("due") <= julianday(${learnAheadCutoff.toISOString()})
+            END
+          ) THEN 1 END) AS "learningCount",
+          COUNT(CASE WHEN "state" = 2 AND (
+            CASE WHEN typeof("due") IN ('integer', 'real')
+              THEN "due" <= ${now.getTime()}
+              ELSE julianday("due") <= julianday(${now.toISOString()})
+            END
+          ) THEN 1 END) AS "reviewDueCount",
+          COUNT(CASE WHEN "reps" > 0 THEN 1 END) AS "studiedCount",
+          COUNT(CASE WHEN "state" = 2 AND "scheduledDays" >= 7 THEN 1 END) AS "masteredCount"
+        FROM "Card"
+        WHERE "suspended" = 0
+        GROUP BY "deckId"
+      `,
     ]);
 
+    const cardStatsByDeck = new Map(cardStats.map((stats) => [stats.deckId, stats]));
     const todayReviews = todayLogs.length;
     const sortOrderRows = await prisma.$queryRaw<{ id: string; sortOrder: number }[]>`SELECT "id", "sortOrder" FROM "Deck"`;
     const sortOrderById = new Map(sortOrderRows.map((row) => [row.id, row.sortOrder]));
@@ -77,11 +102,6 @@ export async function GET(req: NextRequest) {
       const dId = log.card.deckId;
       reviewedTodayByDeck.set(dId, (reviewedTodayByDeck.get(dId) ?? 0) + 1);
     }
-    const dayStreak = calculateCurrentStreak(
-      allLogDates.map((l) => l.reviewedAt),
-      todayStart
-    );
-
     // Build parent -> children map for recursive aggregation
     const childrenByParent = new Map<string, string[]>();
     const deckById = new Map(decks.map((d) => [d.id, d]));
@@ -121,8 +141,6 @@ export async function GET(req: NextRequest) {
       for (const r of rows) dailyLimitMap.set(r.id, r.dailyReviewLimit ?? null);
     }
 
-    const learnAheadCutoff = new Date(now.getTime() + 30 * 60 * 1000);
-
     const result = decks.map((deck) => {
       const subtreeIds = getDescendantIds(deck.id);
       const directChildren = childrenByParent.get(deck.id) ?? [];
@@ -142,18 +160,16 @@ export async function GET(req: NextRequest) {
         if (!d) continue;
         if (d.updatedAt > latestUpdatedAt) latestUpdatedAt = d.updatedAt;
         noteCount += d._count.notes;
-        cardCount += d.cards.length;
         reviewedTodayInSubtree += reviewedTodayByDeck.get(id) ?? 0;
-        for (const c of d.cards) {
-          if (c.state === 0) rawNewCount++;
-          else if ((c.state === 1 || c.state === 3) && c.due <= learnAheadCutoff) {
-            rawLearningCount++;
-          } else if (c.state === 2 && c.due <= now) {
-            rawReviewDueCount++;
-          }
-          if (c.reps > 0) studiedCount++;
-          if (c.state === 2 && c.scheduledDays >= 7) masteredCount++;
-        }
+
+        const counts = cardStatsByDeck.get(id);
+        if (!counts) continue;
+        cardCount += Number(counts.cardCount);
+        rawNewCount += Number(counts.newCount);
+        rawLearningCount += Number(counts.learningCount);
+        rawReviewDueCount += Number(counts.reviewDueCount);
+        studiedCount += Number(counts.studiedCount);
+        masteredCount += Number(counts.masteredCount);
       }
 
       const deckDailyLimit =
