@@ -97,11 +97,23 @@ model Card {
   note       Note        @relation(fields: [noteId], references: [id], onDelete: Cascade)
   deck       Deck        @relation(fields: [deckId], references: [id], onDelete: Cascade)
   reviewLogs ReviewLog[]
+  practiceAttempts LanguagePracticeAttempt[]
 
   @@index([noteId])
   @@index([deckId, due])
   @@index([suspended, deckId, state, due])
   @@index([state])
+}
+
+model LanguagePracticeAttempt {
+  id        String @id
+  cardId    String
+  skill     String
+  outcome   String
+  createdMs BigInt
+  card      Card @relation(fields: [cardId], references: [id], onDelete: Cascade)
+
+  @@index([cardId, skill, createdMs])
 }
 
 model ReviewLog {

@@ -161,7 +161,8 @@ export async function GET(req: NextRequest) {
           readingHits: card.readingHits,
           recallHits: card.recallHits,
         });
-        const { skill } = pickAdaptiveCoreSkill(stats, applicable, now.getTime());
+        const struggling = applicable.filter(key => stats[key].attempts > 0 && stats[key].score < 75);
+        const { skill } = pickAdaptiveCoreSkill(stats, struggling.length ? struggling : applicable, now.getTime());
         const skillProgress = stats[skill];
         const lastTestedMs = skillProgress.lastTestedAt
           ? new Date(skillProgress.lastTestedAt).getTime()
@@ -169,7 +170,7 @@ export async function GET(req: NextRequest) {
         const daysSince = Number.isFinite(lastTestedMs)
           ? Math.max(0, (now.getTime() - lastTestedMs) / 86_400_000)
           : 30;
-        const priority = (skillProgress.attempts === 0 ? 1000 : 0) +
+        const priority = (struggling.length ? 1000 : 0) +
           (100 - skillProgress.score) * 4 + Math.min(30, daysSince);
         const challengeType = skill === "reading" ? "type_reading"
           : skill === "recall" ? "type_meaning"
@@ -179,12 +180,15 @@ export async function GET(req: NextRequest) {
           reason: `Fokus: ${SKILL_LABELS[skill]} — ${skillProgress.attempts === 0 ? "belum diuji" : `skor ${skillProgress.score}%`}`,
           challengeType,
         });
-        return { card, priority };
+        return { card, priority, untested: skillProgress.attempts === 0 };
       });
-      cards = ranked
-        .sort((a, b) => b.priority - a.priority || a.card.due.getTime() - b.card.due.getTime())
-        .slice(0, limit)
-        .map(({ card }) => card);
+      ranked.sort((a, b) => b.priority - a.priority || a.card.due.getTime() - b.card.due.getTime());
+      const selected = ranked.slice(0, limit);
+      if (selected.length >= 5 && selected.every(item => !item.untested)) {
+        const probe = ranked.find(item => item.untested);
+        if (probe) selected[selected.length - 1] = probe;
+      }
+      cards = selected.map(({ card }) => card);
     } else if (mode === "learn") {
       // Dedicated first-time Learn queue: only New cards (state: 0)
       const learnLimit = Math.min(limit, Math.max(1, settings.dailyNewLimit));
