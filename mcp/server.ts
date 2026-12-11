@@ -849,7 +849,22 @@ server.registerTool(
 async function main() {
   await upgradeCardConfigSchema(prisma);
   const transport = new StdioServerTransport();
+  let shuttingDown = false;
+
+  const shutdown = () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+
+    void server.close().finally(() => prisma.$disconnect()).catch((err) => {
+      console.error("MCP server shutdown error:", err);
+      process.exitCode = 1;
+    });
+  };
+
   await server.connect(transport);
+  process.stdin.once("end", shutdown);
+  process.stdin.once("close", shutdown);
+  if (process.stdin.readableEnded || process.stdin.destroyed) shutdown();
 }
 
 main().catch((err) => {

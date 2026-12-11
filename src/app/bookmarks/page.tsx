@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   CheckSquare,
   ChevronDown,
+  ClipboardPaste,
   ExternalLink,
   Pencil,
   Plus,
@@ -53,6 +54,38 @@ interface InboxCounts {
 const KOTOBA_POS = ["N", "V1", "V5", "V3", "いA", "なA", "Adv", "Exp"];
 const BUNPOU_JLPT = ["N5", "N4", "N3", "N2", "N1", "Lainnya"];
 
+type ClipboardContent = { image: File } | { text: string };
+
+async function readClipboard(): Promise<ClipboardContent> {
+  const clipboard = navigator.clipboard;
+  if (clipboard?.read) {
+    const entries = await clipboard.read();
+    let textEntry: ClipboardItem | undefined;
+    for (const entry of entries) {
+      const imageType = entry.types.find((type) => type.startsWith("image/"));
+      if (imageType) {
+        const image = await entry.getType(imageType);
+        return { image: new File([image], "clipboard-image", { type: imageType }) };
+      }
+      if (!textEntry && entry.types.includes("text/plain")) textEntry = entry;
+    }
+    return { text: textEntry ? await (await textEntry.getType("text/plain")).text() : "" };
+  }
+  if (clipboard?.readText) return { text: await clipboard.readText() };
+  throw new Error("Akses clipboard langsung tidak tersedia");
+}
+
+async function createBookmark(draft: Partial<InboxItemRecord>) {
+  const res = await fetch("/api/inbox", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(draft),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || "Gagal menyimpan item");
+  return data.item as InboxItemRecord;
+}
+
 export default function BookmarksPage() {
   const confirmDialog = useConfirm();
   const [items, setItems] = useState<InboxItemRecord[]>([]);
@@ -77,6 +110,11 @@ export default function BookmarksPage() {
   // Add & Scan form state
   const [showAdd, setShowAdd] = useState(false);
   const [showScan, setShowScan] = useState(false);
+  const [clipboardImage, setClipboardImage] = useState<File | null>(null);
+  const [clipboardBusy, setClipboardBusy] = useState(false);
+  const [showPasteField, setShowPasteField] = useState(false);
+  const [pasteDraft, setPasteDraft] = useState("");
+  const pasteFieldRef = useRef<HTMLTextAreaElement>(null);
   const [addKind, setAddKind] = useState<"kotoba" | "bunpou">("kotoba");
   const [addTerm, setAddTerm] = useState("");
   const [addReading, setAddReading] = useState("");
@@ -103,8 +141,14 @@ export default function BookmarksPage() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [newDelta, setNewDelta] = useState(0);
   const prevPendingRef = useRef<number | null>(null);
+  const latestLoadRef = useRef(0);
+
+  useEffect(() => {
+    if (showPasteField && !clipboardBusy) pasteFieldRef.current?.focus();
+  }, [showPasteField, clipboardBusy]);
 
   const loadData = useCallback(async () => {
+    const loadId = ++latestLoadRef.current;
     try {
       const params = new URLSearchParams({
         kind: kindFilter,
@@ -117,6 +161,7 @@ export default function BookmarksPage() {
       ]);
       if (inboxRes.ok) {
         const data = await inboxRes.json();
+        if (loadId !== latestLoadRef.current) return;
         setItems(data.items ?? []);
         if (data.counts) {
           setCounts(data.counts);
@@ -125,12 +170,13 @@ export default function BookmarksPage() {
       }
       if (decksRes.ok) {
         const dData = await decksRes.json();
+        if (loadId !== latestLoadRef.current) return;
         const list: DeckSelectItem[] = dData.decks ?? [];
         setDecks(list);
         setTargetDeckId((prev) => prev || list[0]?.id || "");
       }
     } finally {
-      setLoading(false);
+      if (loadId === latestLoadRef.current) setLoading(false);
     }
   }, [kindFilter, debouncedQuery, statusFilter]);
 
@@ -226,6 +272,68 @@ export default function BookmarksPage() {
     toggleSpeak(text);
   }
 
+  function closeScanner() {
+    setShowScan(false);
+    setClipboardImage(null);
+  }
+
+  async function importClipboard(getContent: () => Promise<ClipboardContent>) {
+    if (clipboardBusy) return;
+    setClipboardBusy(true);
+    setErrorMsg(null);
+    setBanner(null);
+
+    try {
+      let content: ClipboardContent;
+      try {
+        content = await getContent();
+      } catch {
+        setShowPasteField(true);
+        return;
+      }
+
+      if ("image" in content) {
+        setClipboardImage(content.image);
+        setShowAdd(false);
+        setShowScan(true);
+        setShowPasteField(false);
+        setPasteDraft("");
+        return;
+      }
+
+      const term = content.text.trim();
+      if (!term) {
+        setErrorMsg("Salin teks atau gambar terlebih dahulu.");
+        setShowPasteField(true);
+        return;
+      }
+
+      await createBookmark({ kind: "kotoba", term });
+      setStatusFilter("pending");
+      setKindFilter("all");
+      setQuery("");
+      setShowPasteField(false);
+      setPasteDraft("");
+      setBanner("Teks dari clipboard sudah ditambahkan ke Tersimpan.");
+      window.dispatchEvent(new CustomEvent("ngapal:bookmark-added"));
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Gagal menyimpan teks dari clipboard.");
+    } finally {
+      setClipboardBusy(false);
+    }
+  }
+
+  function handleManualPaste(event: React.ClipboardEvent<HTMLTextAreaElement>) {
+    event.preventDefault();
+    event.stopPropagation();
+    const image = Array.from(event.clipboardData.items)
+      .find((item) => item.kind === "file" && item.type.startsWith("image/"))
+      ?.getAsFile();
+    const text = event.clipboardData.getData("text/plain");
+    if (!image) setPasteDraft(text);
+    void importClipboard(async () => image ? { image } : { text });
+  }
+
   async function handleAddSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!addTerm.trim()) return;
@@ -233,23 +341,17 @@ export default function BookmarksPage() {
     setErrorMsg(null);
     setBanner(null);
     try {
-      const res = await fetch("/api/inbox", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          kind: addKind,
-          term: addTerm,
-          reading: addReading,
-          subLabel: addSubLabel,
-          meaning: addMeaning,
-          example: addExample,
-          notes: addNotes,
-          sourceUrl: addSourceUrl,
-          tags: addTags,
-        }),
+      const item = await createBookmark({
+        kind: addKind,
+        term: addTerm,
+        reading: addReading,
+        subLabel: addSubLabel,
+        meaning: addMeaning,
+        example: addExample,
+        notes: addNotes,
+        sourceUrl: addSourceUrl,
+        tags: addTags,
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Gagal menyimpan item");
 
       setAddTerm("");
       setAddReading("");
@@ -261,7 +363,7 @@ export default function BookmarksPage() {
       setAddTags("");
       setShowAdd(false);
       setStatusFilter("pending");
-      setBanner(`Disimpan ke Bookmark: "${data.item.term}"`);
+      setBanner(`Disimpan ke Bookmark: "${item.term}"`);
       window.dispatchEvent(new CustomEvent("ngapal:bookmark-added"));
       await loadData();
     } catch (err) {
@@ -359,52 +461,194 @@ export default function BookmarksPage() {
   return (
     <div className="max-w-5xl mx-auto space-y-5">
       {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
-          <Bookmark className="w-5 h-5 text-[var(--accent)]" />
-          <h1 className="text-xl sm:text-2xl font-bold font-editorial tracking-tight text-[var(--foreground)]">
-            Kotoba &amp; Bunpou Tersimpan
-          </h1>
+      <div className="flex items-center gap-2">
+        <Bookmark className="size-5 shrink-0 text-[var(--accent)]" aria-hidden="true" />
+        <h1 className="text-xl sm:text-2xl font-bold font-editorial tracking-tight text-[var(--foreground)]">
+          Kotoba &amp; Bunpou Tersimpan
+        </h1>
+      </div>
+
+      {/* Filters & Search */}
+      <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-stone-100 dark:bg-stone-900/70 border border-stone-200/80 dark:border-stone-800 text-xs">
+            {(
+              [
+                { id: "all", label: `Semua (${counts.pendingTotal})` },
+                { id: "kotoba", label: `Kotoba (${counts.pendingKotoba})` },
+                { id: "bunpou", label: `Bunpou (${counts.pendingBunpou})` },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setKindFilter(tab.id)}
+                className={`px-3 py-1.5 rounded-lg font-medium transition-colors ${
+                  kindFilter === tab.id
+                    ? "bg-white dark:bg-[#232329] text-stone-900 dark:text-stone-100 shadow-xs"
+                    : "text-stone-500 hover:text-stone-900 dark:text-stone-400 dark:hover:text-stone-100"
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-stone-100 dark:bg-stone-900/70 border border-stone-200/80 dark:border-stone-800 text-xs">
+            <button
+              type="button"
+              onClick={() => setStatusFilter("pending")}
+              className={`px-2.5 py-1.5 rounded-lg font-medium transition-colors ${
+                statusFilter === "pending"
+                  ? "bg-white dark:bg-[#232329] text-stone-900 dark:text-stone-100 shadow-xs"
+                  : "text-stone-500 hover:text-stone-900 dark:text-stone-400 dark:hover:text-stone-100"
+              }`}
+            >
+              Menunggu
+            </button>
+            <button
+              type="button"
+              onClick={() => setStatusFilter("promoted")}
+              className={`px-2.5 py-1.5 rounded-lg font-medium transition-colors ${
+                statusFilter === "promoted"
+                  ? "bg-white dark:bg-[#232329] text-stone-900 dark:text-stone-100 shadow-xs"
+                  : "text-stone-500 hover:text-stone-900 dark:text-stone-400 dark:hover:text-stone-100"
+              }`}
+            >
+              Di Deck ({counts.promotedTotal})
+            </button>
+          </div>
         </div>
 
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              setShowAdd(false);
-              setShowScan((v) => !v);
-            }}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-muted)] text-[var(--foreground)] text-xs font-semibold shadow-xs transition-colors"
-          >
-            {showScan ? <X className="w-4 h-4" /> : <Camera className="w-4 h-4 text-[var(--accent)]" />}
-            {showScan ? "Tutup" : "Pindai Gambar"}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setShowScan(false);
-              setShowAdd((v) => !v);
-            }}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-xs font-semibold shadow-xs transition-colors"
-          >
-            {showAdd ? <X className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
-            {showAdd ? "Tutup" : "Tambah"}
-          </button>
+        <div className="relative sm:w-64">
+          <Search className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
+          <input
+            type="text"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Cari di Bookmark..."
+            className="w-full pl-9 pr-3 py-2 rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#18181B] text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
+          />
         </div>
       </div>
 
+      <BookmarkTextExport
+        items={selectedItems}
+        actions={
+          <>
+            <button
+              type="button"
+              disabled={clipboardBusy}
+              onClick={() => void importClipboard(readClipboard)}
+              className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-xs font-semibold text-[var(--foreground)] hover:bg-[var(--surface-muted)] disabled:opacity-50"
+            >
+              <ClipboardPaste className="size-4 text-[var(--accent)]" aria-hidden="true" />
+              {clipboardBusy ? "Memproses…" : "Tempel"}
+            </button>
+            <button
+              type="button"
+              aria-expanded={showScan}
+              aria-label={showScan ? "Tutup pemindai" : "Pindai gambar"}
+              onClick={() => {
+                setShowAdd(false);
+                if (showScan) closeScanner();
+                else setShowScan(true);
+              }}
+              className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-xs font-semibold text-[var(--foreground)] hover:bg-[var(--surface-muted)]"
+            >
+              {showScan ? <X className="size-4" aria-hidden="true" /> : <Camera className="size-4 text-[var(--accent)]" aria-hidden="true" />}
+              {showScan ? "Tutup" : "Pindai"}
+            </button>
+            <button
+              type="button"
+              aria-expanded={showAdd}
+              aria-label={showAdd ? "Tutup formulir tambah" : "Tambah bookmark"}
+              onClick={() => {
+                closeScanner();
+                setShowAdd((v) => !v);
+              }}
+              className="inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-[var(--accent)] px-3 py-2 text-xs font-semibold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]"
+            >
+              {showAdd ? <X className="size-4" aria-hidden="true" /> : <Plus className="size-4" aria-hidden="true" />}
+              {showAdd ? "Tutup" : "Tambah"}
+            </button>
+          </>
+        }
+      >
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={loading || visibleIds.length === 0}
+            onClick={() =>
+              setSelectedIds(allVisibleSelected ? [] : visibleIds)
+            }
+            aria-pressed={allVisibleSelected}
+            className={`inline-flex min-h-9 items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-medium transition-colors disabled:opacity-40 ${
+              allVisibleSelected
+                ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)] font-semibold"
+                : "border-[var(--border)] text-[var(--foreground)] hover:bg-[var(--surface-muted)]"
+            }`}
+          >
+            {allVisibleSelected ? (
+              <CheckSquare className="w-3.5 h-3.5" />
+            ) : (
+              <Square className="w-3.5 h-3.5 text-[var(--muted)]" />
+            )}
+            {selectedItems.length > 0
+              ? `${selectedItems.length} dipilih`
+              : "Pilih Semua"}
+          </button>
+
+          {selectedItems.length > 0 && (
+            <button type="button" onClick={() => setSelectedIds([])} className="px-3 py-2 text-xs font-medium text-[var(--muted)] hover:text-[var(--foreground)] rounded-xl focus-visible:outline-2 focus-visible:outline-[var(--accent)]">Batal Pilih</button>
+          )}
+        </div>
+      </BookmarkTextExport>
+
       {banner && (
-        <div className="flex items-center gap-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-900 px-4 py-2.5 text-xs text-emerald-800 dark:text-emerald-200">
+        <div role="status" className="flex items-center gap-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-900 px-4 py-2.5 text-xs text-emerald-800 dark:text-emerald-200">
           <CheckCircle2 className="w-4 h-4 shrink-0" />
           <span>{banner}</span>
         </div>
       )}
 
       {errorMsg && (
-        <div className="rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-900 px-4 py-2.5 text-xs text-rose-700 dark:text-rose-200">
+        <div role="alert" className="rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-900 px-4 py-2.5 text-xs text-rose-700 dark:text-rose-200">
           {errorMsg}
         </div>
+      )}
+
+      {showPasteField && (
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            void importClipboard(async () => ({ text: pasteDraft }));
+          }}
+          className="space-y-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <label htmlFor="bookmark-clipboard-paste" className="text-sm font-semibold">Tempel dari clipboard</label>
+            <button type="button" onClick={() => setShowPasteField(false)} className="min-h-9 px-2 text-xs text-[var(--muted)]">
+              Tutup
+            </button>
+          </div>
+          <textarea
+            id="bookmark-clipboard-paste"
+            ref={pasteFieldRef}
+            rows={2}
+            value={pasteDraft}
+            onChange={(event) => setPasteDraft(event.target.value)}
+            onPaste={handleManualPaste}
+            disabled={clipboardBusy}
+            placeholder="Tekan Ctrl+V atau gunakan menu Tempel"
+            className="w-full rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] px-3 py-2 text-sm"
+          />
+          {pasteDraft.trim() && (
+            <button type="submit" disabled={clipboardBusy} className="min-h-9 rounded-lg bg-[var(--accent)] px-3 text-xs font-semibold text-[var(--accent-fg)] disabled:opacity-50">
+              Simpan Teks
+            </button>
+          )}
+        </form>
       )}
 
       {/* Screenshot OCR Scanner */}
@@ -421,7 +665,7 @@ export default function BookmarksPage() {
             </div>
             <button
               type="button"
-              onClick={() => setShowScan(false)}
+              onClick={closeScanner}
               aria-label="Tutup scanner"
               className="text-stone-400 hover:text-stone-700 dark:hover:text-stone-200"
             >
@@ -430,8 +674,10 @@ export default function BookmarksPage() {
           </div>
           <ScreenshotScanPanel
             saveTarget="bookmark"
+            allowCrop
+            clipboardImage={clipboardImage}
             onBookmarksSaved={(count) => {
-              setShowScan(false);
+              closeScanner();
               setStatusFilter("pending");
               setBanner(`Berhasil menambahkan ${count} kotoba dari screenshot ke Bookmark!`);
               void loadData();
@@ -626,102 +872,6 @@ export default function BookmarksPage() {
             </button>
           </div>
         </form>
-      )}
-
-      {/* Filters & Search */}
-      <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between">
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-stone-100 dark:bg-stone-900/70 border border-stone-200/80 dark:border-stone-800 text-xs">
-            {(
-              [
-                { id: "all", label: `Semua (${counts.pendingTotal})` },
-                { id: "kotoba", label: `Kotoba (${counts.pendingKotoba})` },
-                { id: "bunpou", label: `Bunpou (${counts.pendingBunpou})` },
-              ] as const
-            ).map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setKindFilter(tab.id)}
-                className={`px-3 py-1.5 rounded-lg font-medium transition-colors ${
-                  kindFilter === tab.id
-                    ? "bg-white dark:bg-[#232329] text-stone-900 dark:text-stone-100 shadow-xs"
-                    : "text-stone-500 hover:text-stone-900 dark:text-stone-400 dark:hover:text-stone-100"
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
-          </div>
-
-          <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-stone-100 dark:bg-stone-900/70 border border-stone-200/80 dark:border-stone-800 text-xs">
-            <button
-              type="button"
-              onClick={() => setStatusFilter("pending")}
-              className={`px-2.5 py-1.5 rounded-lg font-medium transition-colors ${
-                statusFilter === "pending"
-                  ? "bg-white dark:bg-[#232329] text-stone-900 dark:text-stone-100 shadow-xs"
-                  : "text-stone-500 hover:text-stone-900 dark:text-stone-400 dark:hover:text-stone-100"
-              }`}
-            >
-              Menunggu
-            </button>
-            <button
-              type="button"
-              onClick={() => setStatusFilter("promoted")}
-              className={`px-2.5 py-1.5 rounded-lg font-medium transition-colors ${
-                statusFilter === "promoted"
-                  ? "bg-white dark:bg-[#232329] text-stone-900 dark:text-stone-100 shadow-xs"
-                  : "text-stone-500 hover:text-stone-900 dark:text-stone-400 dark:hover:text-stone-100"
-              }`}
-            >
-              Di Deck ({counts.promotedTotal})
-            </button>
-          </div>
-        </div>
-
-        <div className="relative sm:w-64">
-          <Search className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Cari di Bookmark..."
-            className="w-full pl-9 pr-3 py-2 rounded-xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#18181B] text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
-          />
-        </div>
-      </div>
-
-      {!loading && items.length > 0 && (
-        <BookmarkTextExport items={selectedItems}>
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() =>
-                setSelectedIds(allVisibleSelected ? [] : visibleIds)
-              }
-              aria-pressed={allVisibleSelected}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-medium transition-colors ${
-                allVisibleSelected
-                  ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)] font-semibold"
-                  : "border-[var(--border)] text-[var(--foreground)] hover:bg-[var(--surface-muted)]"
-              }`}
-            >
-              {allVisibleSelected ? (
-                <CheckSquare className="w-3.5 h-3.5" />
-              ) : (
-                <Square className="w-3.5 h-3.5 text-[var(--muted)]" />
-              )}
-              {selectedItems.length > 0
-                ? `${selectedItems.length} dipilih`
-                : "Pilih Semua"}
-            </button>
-
-            {selectedItems.length > 0 && (
-              <button type="button" onClick={() => setSelectedIds([])} className="px-3 py-2 text-xs font-medium text-[var(--muted)] hover:text-[var(--foreground)] rounded-xl focus-visible:outline-2 focus-visible:outline-[var(--accent)]">Batal Pilih</button>
-            )}
-          </div>
-        </BookmarkTextExport>
       )}
 
       {/* Target Deck Bar for Promoting */}
