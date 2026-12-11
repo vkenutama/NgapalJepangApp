@@ -1,4 +1,5 @@
 "use client";
+import { LanguagePractice } from "@/components/LanguagePractice";
 import { parseNoteConfig, resolveNoteConfig } from "@/lib/card-config";
 
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -25,6 +26,7 @@ import {
   Rocket,
   RotateCcw,
   ShieldCheck,
+  SlidersHorizontal,
   Shuffle,
   Sparkles,
   Timer,
@@ -206,6 +208,7 @@ function StudyPageInner() {
   const [weakLimit, setWeakLimit] = useState(10);
   const [applyFsrsInAhead, setApplyFsrsInAhead] = useState(false);
   const [applyFsrsInFree, setApplyFsrsInFree] = useState(false);
+  const [showFreeSettings, setShowFreeSettings] = useState(false);
   const [autoPlayTts, setAutoPlayTts] = useState(false);
   const [speechEnabled, setSpeechEnabled] = useState(false);
   const { furiganaMode: globalFuriganaMode } = useFurigana();
@@ -336,7 +339,9 @@ function StudyPageInner() {
   const cardsRef = useRef<StudyCard[]>(cards);
   cardsRef.current = cards;
 
+  const [practiceSession, setPracticeSession] = useState(0);
   const loadQueue = useCallback(async () => {
+    setPracticeSession(v => v + 1);
     setLoading(true);
     setQueueError(null);
     setActionError(null);
@@ -540,14 +545,18 @@ function StudyPageInner() {
   const selectedChallenge = selectedChallengeDetail?.challenge ?? null;
 
   const quizOptions = useMemo(() => {
+    const challenge =
+      mode === "weak" && currentCard?.queueChallengeType
+        ? currentCard.queueChallengeType
+        : selectedChallenge;
     const isQuiz =
       cardStyle === "quiz" ||
       (cardStyle === "system" &&
-        (selectedChallenge === "quiz_meaning" ||
-          selectedChallenge === "quiz_setsuzoku"));
+        (challenge === "quiz_meaning" ||
+          challenge === "quiz_setsuzoku"));
     if (!currentCard || !isQuiz) return [];
 
-    if (cardStyle === "system" && selectedChallenge === "quiz_setsuzoku") {
+    if (cardStyle === "system" && challenge === "quiz_setsuzoku") {
       const target = getFrontBack(currentCard).setsuzokuVal;
       if (!target.trim()) return [];
       const others = [
@@ -569,7 +578,7 @@ function StudyPageInner() {
     const uniqueOthers = Array.from(new Set(others));
     const distractors = shuffleArray(uniqueOthers).slice(0, 3);
     return shuffleArray([back, ...distractors]);
-  }, [cardStyle, currentCard, distractorPool, getFrontBack, selectedChallenge]);
+  }, [cardStyle, currentCard, distractorPool, getFrontBack, mode, selectedChallenge]);
 
   const activeChallenge: ChallengeType | null =
     mode === "weak" && currentCard?.queueChallengeType
@@ -1376,19 +1385,81 @@ function StudyPageInner() {
         </div>
 
         {/* Right: Stopwatch + Tools (left) & Bicara + Sprint (far right) */}
-        <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-1">
+        <div className="grid min-h-[60px] min-w-0 grid-rows-[28px_28px] content-end justify-items-end gap-1">
+          {cardStyle === "system" && (
+            <div className="relative row-start-1 flex items-center justify-end gap-1">
+              {mode === "free" && (
+                <>
+                  <button
+                    type="button"
+                    aria-label="Pengaturan latihan bebas"
+                    aria-expanded={showFreeSettings}
+                    title="Pengaturan latihan bebas"
+                    onClick={() => setShowFreeSettings((value) => !value)}
+                    className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-stone-200 text-stone-500 hover:bg-stone-50 dark:border-stone-700 dark:text-stone-400 dark:hover:bg-stone-800"
+                  >
+                    <SlidersHorizontal className="h-3.5 w-3.5" />
+                  </button>
+                  {showFreeSettings && (
+                    <div className="absolute right-0 top-full z-40 mt-2 min-w-52 rounded-xl border border-stone-200 bg-white p-3 shadow-lg dark:border-stone-700 dark:bg-stone-900">
+                      <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-stone-700 dark:text-stone-200">
+                        <input
+                          type="checkbox"
+                          checked={applyFsrsInFree}
+                          onChange={(event) => setApplyFsrsInFree(event.target.checked)}
+                          className="rounded text-teal-600 focus:ring-teal-500"
+                        />
+                        Update jadwal FSRS
+                      </label>
+                    </div>
+                  )}
+                </>
+              )}
+              <button
+                type="button"
+                onClick={toggleSpeechEnabled}
+                title={
+                  speechEnabled
+                    ? "Mode Bicara (STT) aktif — klik untuk mematikan"
+                    : "Aktifkan tantangan berbicara"
+                }
+                aria-label="Toggle tantangan berbicara"
+                className={`inline-flex h-7 items-center gap-1 rounded-lg border px-2 text-[11px] font-semibold transition-colors ${
+                  speechEnabled
+                    ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
+                    : "border-stone-200 text-stone-500 hover:bg-stone-50 dark:border-stone-700 dark:text-stone-400 dark:hover:bg-stone-800"
+                }`}
+              >
+                <Mic className="w-3 h-3" />
+                <span className="hidden sm:inline">Bicara</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setSprintMode((v) => !v)}
+                title="Sprint Mode: jawaban >10 detik dinilai Hard"
+                className={`inline-flex h-7 items-center gap-1 rounded-lg border px-2 text-[11px] font-semibold transition-colors ${
+                  sprintMode
+                    ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
+                    : "border-stone-200 text-stone-500 hover:bg-stone-50 dark:border-stone-700 dark:text-stone-400 dark:hover:bg-stone-800"
+                }`}
+              >
+                <Timer className="w-3 h-3" />
+                <span className="hidden sm:inline">Sprint</span>
+              </button>
+            </div>
+          )}
+          <div className="row-start-2 flex flex-wrap items-center justify-end gap-1">
             <div
-            className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-stone-100 dark:bg-stone-800/80 text-[11px] font-mono tabular-nums text-stone-700 dark:text-stone-300"
-            title="Waktu kartu saat ini / Total waktu sesi"
-          >
-            <Clock className="w-3 h-3 text-[var(--accent)]" />
-            <span>{formatTimer(cardSeconds)}</span>
-            <span className="text-stone-400 hidden sm:inline">/</span>
-            <span className="text-stone-500 dark:text-stone-400 hidden sm:inline">
-              {formatTimer(sessionSeconds)}
-            </span>
-          </div>
+              className="inline-flex h-7 items-center gap-1 rounded-lg bg-stone-100 px-2 text-[11px] font-mono tabular-nums text-stone-700 dark:bg-stone-800/80 dark:text-stone-300"
+              title="Waktu kartu saat ini / Total waktu sesi"
+            >
+              <Clock className="w-3 h-3 text-[var(--accent)]" />
+              <span>{formatTimer(cardSeconds)}</span>
+              <span className="hidden text-stone-400 sm:inline">/</span>
+              <span className="hidden text-stone-500 dark:text-stone-400 sm:inline">
+                {formatTimer(sessionSeconds)}
+              </span>
+            </div>
 
           <button
             type="button"
@@ -1501,41 +1572,7 @@ function StudyPageInner() {
           </button>
           </div>
 
-          {cardStyle === "system" && (
-            <div className="flex items-center gap-1 ml-auto">
-              <button
-                type="button"
-                onClick={toggleSpeechEnabled}
-                title={
-                  speechEnabled
-                    ? "Mode Bicara (STT) aktif — klik untuk mematikan"
-                    : "Aktifkan tantangan berbicara (seperti Duolingo)"
-                }
-                aria-label="Toggle tantangan berbicara"
-                className={`inline-flex items-center gap-1 px-2 h-7 rounded-lg border text-[11px] font-semibold transition-colors ${
-                  speechEnabled
-                    ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
-                    : "border-stone-200 dark:border-stone-700 text-stone-500 dark:text-stone-400 hover:bg-stone-50 dark:hover:bg-stone-800 hover:text-stone-800 dark:hover:text-stone-200"
-                }`}
-              >
-                <Mic className="w-3 h-3" />
-                <span className="hidden sm:inline">Bicara</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setSprintMode((v) => !v)}
-                title="Sprint Mode: jawaban >10 detik dinilai Hard"
-                className={`inline-flex items-center gap-1 px-2 h-7 rounded-lg border text-[11px] font-semibold transition-colors ${
-                  sprintMode
-                    ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
-                    : "border-stone-200 dark:border-stone-700 text-stone-500 dark:text-stone-400 hover:bg-stone-50 dark:hover:bg-stone-800 hover:text-stone-800 dark:hover:text-stone-200"
-                }`}
-              >
-                <Timer className="w-3 h-3" />
-                <span className="hidden sm:inline">Sprint</span>
-              </button>
-            </div>
-          )}
+
         </div>
       </div>
 
@@ -1555,21 +1592,6 @@ function StudyPageInner() {
               { value: "20", label: "20 kartu" },
             ]}
           />
-        </div>
-      )}
-
-      {/* Optional Free Practice FSRS Toggle */}
-      {mode === "free" && (
-        <div className="flex justify-end">
-          <label className="flex items-center gap-1.5 text-[11px] font-medium text-teal-800 dark:text-teal-300 cursor-pointer px-2.5 py-1 rounded-xl bg-teal-50/70 dark:bg-teal-950/30 border border-teal-200/70 dark:border-teal-900/50">
-            <input
-              type="checkbox"
-              checked={applyFsrsInFree}
-              onChange={(e) => setApplyFsrsInFree(e.target.checked)}
-              className="rounded text-teal-600 focus:ring-teal-500"
-            />
-            Update jadwal FSRS
-          </label>
         </div>
       )}
 
@@ -3078,6 +3100,15 @@ function StudyPageInner() {
             </div>
           </form>
         </div>
+      )}
+      {cardStyle === "system" && (mode === "fsrs" || mode === "weak") && (
+        <LanguagePractice
+          key={practiceSession}
+          deckId={params.deckId}
+          mode={mode === "weak" ? "weak" : "supplement"}
+          deckIds={deckIdsParam}
+          cardIds={cardIdsParam}
+        />
       )}
     </div>
   );

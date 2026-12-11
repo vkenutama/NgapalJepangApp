@@ -184,7 +184,70 @@ Halaman Immersion mendukung materi bacaan (**`dokkai`**) dan materi video/audio 
 
 ---
 
-## 5. Ringkasan Jalur Input & Manajemen di Aplikasi
+## 5. Panduan AI untuk Membuat Data Impor yang Optimal
+
+Bagian ini menjadi instruksi kerja bagi AI yang diminta menyusun file atau batch impor Ngapal Jepang. Gunakan field sesuai `NoteType` yang dipilih. Jangan membuat nama field baru untuk kemampuan latihan karena progres latihan disimpan aplikasi, bukan diimpor dari kartu.
+
+### Rekomendasi untuk kartu Kotoba
+
+- Buat satu kartu per kata atau ungkapan Jepang yang memiliki arti mandiri. Isi `word`, `reading`, dan `meaning`. `word` dan `meaning` wajib, sedangkan `reading` sangat disarankan untuk menguji bacaan kanji.
+- Simpan `reading` sebagai kana murni, tanpa romaji, kanji, tanda kurung, atau furigana. Contoh `おぼえる` untuk `覚える`. Input romaji tersedia saat latihan, tetapi nilai jawaban kartu tetap sebaiknya berupa kana kanonis.
+- Isi `contextSentence` dengan contoh bahasa Jepang alami, lalu terjemahan bahasa Indonesia pada baris berikutnya. Tambahkan furigana pada bagian berkanji agar contoh dapat dibaca dan digunakan sebagai konteks.
+- Pilih `partOfSpeech` hanya dari opsi note type. Nilai valid Kotoba adalah `N`, `V1`, `V5`, `V3`, `いA`, `なA`, `Adv`, dan `Exp`. Jika tidak yakin, kosongkan daripada menebak.
+- Gunakan `notes` untuk mnemonic atau pembedaan makna yang tidak cocok sebagai arti utama. Jangan menaruh informasi wajib di sana.
+- Buat contoh yang mengandung atau secara jelas memperagakan kata target. Pilih pesan sehari-hari yang bisa menjadi latihan pemahaman teks, menyimak, atau membuat kalimat. Jangan membuat terjemahan bebas yang tidak cocok dengan kalimat Jepang.
+
+Contoh rekaman Kotoba yang siap dipakai:
+
+```json
+{
+  "fields": {
+    "word": "覚える",
+    "reading": "おぼえる",
+    "meaning": "mengingat; menghafal\n(Nuansa: V1, transitif. Menyimpan informasi dalam ingatan.)",
+    "partOfSpeech": "V1",
+    "contextSentence": "毎日[まいにち]新[あたら]しい単語[たんご]を覚[おぼ]えます。\nSetiap hari saya menghafal kosakata baru.",
+    "notes": "Bandingkan 覚める (terbangun)."
+  },
+  "tags": "n4,kotoba,ingatan"
+}
+```
+
+### Membuat file yang dapat diimpor
+
+Untuk batch besar, pilih JSON karena nama field eksplisit dan teks beberapa baris tetap utuh. MCP `add_notes_batch` menerima `deckId`, `noteTypeName: "Kotoba"`, dan `items`. API `POST /api/import` menerima `deckId`, `noteTypeId`, dan `items`. Keduanya menerima objek item dengan `fields` dan `tags`. Jangan kirim `noteTypeName` sebagai pengganti `noteTypeId` ke API. Gunakan ID deck dan tipe catatan yang benar dari aplikasi.
+
+Untuk unggah atau tempel melalui `/import`, TSV dengan header paling mudah dipetakan. Urutan kolom Kotoba: `word`, `reading`, `meaning`, `partOfSpeech`, `contextSentence`, `notes`. Pilih note type Kotoba dan tandai bahwa file memiliki header. Bungkus sel yang berisi baris baru dengan tanda kutip ganda CSV/TSV. Jika AI menghasilkan TSV, jangan menyisipkan tab di dalam nilai field.
+
+```tsv
+#separator:tab
+word	reading	meaning	partOfSpeech	contextSentence	notes
+覚える	おぼえる	mengingat; menghafal	V1	"毎日[まいにち]新[あたら]しい単語[たんご]を覚[おぼ]えます。
+Setiap hari saya menghafal kosakata baru."	Bandingkan 覚める (terbangun).
+```
+
+Jika data lama hanya menyediakan empat kolom Kotoba, aplikasi memetakan `word`, `reading`, `meaning`, `contextSentence`. Untuk data baru, gunakan header enam kolom di atas agar jenis kata dan catatan tidak hilang.
+
+### Standar mutu sebelum menyerahkan file
+
+1. Pastikan setiap baris memiliki kata/pola utama dan arti yang jelas. Kolom wajib kosong membuat seluruh batch ditolak.
+2. Cocokkan bacaan kana dengan kata Jepang. Untuk kata tanpa kanji, bacaan boleh sama dengan kata atau dikosongkan jika tidak berguna.
+3. Periksa bahwa jenis kata dan level JLPT memakai opsi yang didukung note type.
+4. Pastikan contoh Jepang dan terjemahannya sepadan, alami, dan memiliki tanda baca yang wajar.
+5. Hindari duplikasi kata yang sama dalam batch. Satu kartu yang terlalu padat atau mencampur beberapa target membuat latihan review tidak fokus.
+6. Jangan menambahkan properti seperti skor, riwayat review, kemampuan lemah, pilihan latihan, atau jadwal FSRS. Sistem menghasilkan dan mengelola semua itu sendiri.
+7. Gunakan tag singkat dan konsisten untuk level, tema, atau sumber. Tag membantu penyaringan, tetapi tidak menggantikan field.
+8. Untuk TSV/CSV, pastikan jumlah kolom sama pada setiap baris, terutama saat arti atau contoh memuat baris baru.
+
+### Instruksi ringkas yang dapat diberikan kepada AI
+
+> Buat file impor Kotoba untuk Ngapal Jepang. Ikuti `docs/README.md`, gunakan field `word`, `reading`, `meaning`, `partOfSpeech`, `contextSentence`, dan `notes`. Bacaan harus kana murni yang benar. Beri satu contoh Jepang alami dengan furigana dan terjemahan Indonesia yang sepadan. Pilih jenis kata dari opsi valid. Hindari duplikasi, tebakan, dan field buatan. Keluarkan TSV UTF-8 ber-header dengan sel multiline dikutip, lalu periksa semua baris terhadap aturan impor.
+
+Untuk Bunpou, ikuti field `pattern`, `meaning`, `setsuzoku`, `jlptLevel`, `examples`, dan `nuance` pada bagian berikutnya. Untuk Immersion, gunakan endpoint dan field Immersion. Jangan mencampur field Kotoba ke note type lain.
+
+---
+
+## 6. Ringkasan Jalur Input & Manajemen di Aplikasi
 
 1. **Halaman `/import`**: Mendukung unggah/paste **TSV**, **CSV**, dan **`.apkg`** (direktif `#separator:tab` + `#html:true` didukung penuh).
 2. **Halaman `/quick-add`**: Tambah kartu cepat (`?deckId=<id>` opsional) dengan tombol **Kembali ke Deck** ke deck asal atau deck terakhir dibuka (`localStorage`).
@@ -198,7 +261,7 @@ Halaman Immersion mendukung materi bacaan (**`dokkai`**) dan materi video/audio 
 
 ---
 
-## 6. Menjalankan Proyek Secara Lokal
+## 7. Menjalankan Proyek Secara Lokal
 
 ```bash
 npm install

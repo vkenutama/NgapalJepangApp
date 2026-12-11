@@ -29,6 +29,13 @@ async function ensureColumn(
  * Existing Electron databases use this same server module on startup.
  */
 export async function upgradeCardConfigSchema(db: PrismaClient) {
+  await db.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "LanguagePracticeAttempt" (
+    "id" TEXT PRIMARY KEY NOT NULL,
+    "cardId" TEXT NOT NULL REFERENCES "Card"("id") ON DELETE CASCADE ON UPDATE CASCADE,
+    "skill" TEXT NOT NULL, "outcome" TEXT NOT NULL, "createdMs" BIGINT NOT NULL
+  )`);
+  await db.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "LanguagePracticeAttempt_cardId_skill_createdMs_idx"
+    ON "LanguagePracticeAttempt" ("cardId", "skill", "createdMs")`);
   await ensureColumn(db, "Deck", "maximumInterval", "INTEGER");
   await ensureColumn(db, "Note", "cardConfigJson", "TEXT");
   await ensureColumn(db, "Card", "skillStatsJson", "TEXT");

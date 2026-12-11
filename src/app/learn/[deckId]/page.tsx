@@ -1,4 +1,5 @@
 "use client";
+import { LanguagePractice } from "@/components/LanguagePractice";
 import { parseNoteConfig, resolveNoteConfig } from "@/lib/card-config";
 
 import React, { Suspense, useCallback, useEffect, useMemo, useState } from "react";
@@ -846,6 +847,8 @@ function LearnPageInner() {
                   <ChevronRight className="w-5 h-5" />
                 </button>
               </div>
+
+              <LanguagePractice key={deckId} mode="guided" deckId={deckId} />
 
               {/* Per-Kotoba & Deck Statistics (Below Flashcard, toggled via icon) */}
               {showStatsPanel && (
