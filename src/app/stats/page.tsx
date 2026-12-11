@@ -723,8 +723,8 @@ export default function StatsPage() {
 
       <section className="rounded-2xl bg-white dark:bg-[#18181B] border border-stone-200/90 dark:border-stone-800 p-5 space-y-4">
         <div>
-          <h2 className="text-sm font-bold">Retensi Smart Review ({stats.selectedYear})</h2>
-          <p className="mt-1 text-xs text-[var(--muted)]">Akurasi review FSRS kartu review berdasarkan interval terjadwal sebelum review. Log lama tanpa interval dikecualikan.</p>
+          <h2 className="text-sm font-bold">Retensi review terjadwal ({stats.selectedYear})</h2>
+          <p className="mt-1 text-xs text-[var(--muted)]">Akurasi setelah interval terjadwal 1–6, 7–29, dan 30+ hari. Evaluasi otomatis Smart Review, Pilihan Ganda, dan Ketik ditampilkan terpisah; Flashcard tetap berupa penilaian diri.</p>
         </div>
         <div className="grid gap-3 sm:grid-cols-3">
           {stats.smartReview.retention.map((item) => (
@@ -737,7 +737,7 @@ export default function StatsPage() {
         </div>
         <div className="overflow-x-auto">
           <table className="w-full min-w-[620px] text-left text-xs">
-            <thead className="text-[var(--muted)]"><tr><th className="py-2 font-medium">Tantangan</th><th className="py-2 font-medium">Akurasi</th><th className="py-2 font-medium">Percobaan</th><th className="py-2 font-medium">Respons</th><th className="py-2 font-medium">Intip bacaan</th><th className="py-2 font-medium">Kartu sulit</th></tr></thead>
+            <thead className="text-[var(--muted)]"><tr><th className="py-2 font-medium">Evaluasi otomatis</th><th className="py-2 font-medium">Akurasi</th><th className="py-2 font-medium">Percobaan</th><th className="py-2 font-medium">Respons</th><th className="py-2 font-medium">Intip bacaan</th><th className="py-2 font-medium">Kartu sulit</th></tr></thead>
             <tbody>
               {stats.smartReview.bySkill.map((item) => (
                 <tr key={item.challengeType} className="border-t border-[var(--border)]">

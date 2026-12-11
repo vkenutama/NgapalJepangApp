@@ -37,7 +37,7 @@ test("import API rejects the whole invalid batch and saves valid data without ch
   const directory = mkdtempSync(path.join(tmpdir(), "ngapal-import-test-"));
   process.env.DATABASE_URL = `file:${path.join(directory, "fixture.db").replaceAll("\\", "/")}`;
   process.env.TURSO_DATABASE_URL = "";
-  let db: import("@prisma/client").PrismaClient | undefined;
+  let db: import("../src/generated/prisma").PrismaClient | undefined;
   try {
     const sql = execFileSync(process.execPath, ["node_modules/prisma/build/index.js", "migrate", "diff", "--from-empty", "--to-schema-datamodel", "prisma/schema.prisma", "--script"], { env: process.env }).toString();
     const SQL = await initSqlJs({ locateFile: (file) => path.join(process.cwd(), "node_modules/sql.js/dist", file) });

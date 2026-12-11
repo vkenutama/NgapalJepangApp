@@ -18,6 +18,7 @@ export async function GET(req: NextRequest) {
           parentId: true,
           pinned: true,
           dailyReviewLimit: true,
+          maximumInterval: true,
           createdAt: true,
         },
       });

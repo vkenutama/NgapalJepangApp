@@ -43,6 +43,7 @@ export async function POST(req: NextRequest) {
     const isSessionRetry = Boolean(body.isSessionRetry);
     const applyFsrs = isSessionRetry ? false : body.applyFsrs !== false; // default true unless retrying in-session
     const systemJudged = body.systemJudged === true;
+    const preserveRating = body.preserveRating === true;
     const telemetry = body.systemTelemetry as
       | {
           accuracyScore?: number;
@@ -81,7 +82,7 @@ export async function POST(req: NextRequest) {
         where: { id: cardId },
         include: {
           note: { include: { noteType: true } },
-          deck: { select: { cardTemplateJson: true } },
+          deck: { select: { cardTemplateJson: true, maximumInterval: true } },
         },
       }),
       prisma.appSettings.findUnique({ where: { id: "default" } }),
@@ -140,7 +141,7 @@ export async function POST(req: NextRequest) {
         applicableSkills,
         nowIso: now.toISOString(),
       });
-      ratingNum = judgment.rating;
+      if (!preserveRating) ratingNum = judgment.rating;
     }
 
     if (!cardId || !VALID_GRADES.has(ratingNum)) {
@@ -178,6 +179,7 @@ export async function POST(req: NextRequest) {
       skillKey: judgment?.skillKey ?? null,
       accuracyScore:
         systemJudged && telemetry ? Number(telemetry.accuracyScore ?? 0) : null,
+      isSessionRetry,
       systemJudged,
       reviewedAt: now,
     };
@@ -185,7 +187,14 @@ export async function POST(req: NextRequest) {
     let log;
     if (effectiveApplyFsrs || (judgment && !isSessionRetry)) {
       const fsrsPatch = effectiveApplyFsrs
-        ? computeFsrsNext(card, ratingNum as Grade, settings, now)
+        ? computeFsrsNext(
+            card,
+            ratingNum as Grade,
+            card.deck.maximumInterval == null
+              ? settings
+              : { ...settings, maximumInterval: card.deck.maximumInterval },
+            now
+          )
         : {};
 
       const masteryPatch =

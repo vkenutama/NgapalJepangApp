@@ -525,7 +525,7 @@ export default function SettingsPage() {
           </div>
           <div>
             <label className="block text-xs font-medium text-[var(--muted)] mb-1">
-              Interval Maks (Hari)
+              Interval Maks Global (Hari)
             </label>
             <input
               type="number"
@@ -535,6 +535,9 @@ export default function SettingsPage() {
               onChange={(e) => setMaximumInterval(Number(e.target.value))}
               className="w-full rounded-xl border border-[var(--border)] bg-[var(--surface-muted)]/55 px-3 py-2 text-sm text-[var(--foreground)] tabular-nums focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
             />
+            <p className="mt-1.5 text-xs leading-relaxed text-[var(--muted)]">
+              Berlaku sebagai nilai default; deck dapat memakai batas sendiri. Mengubah nilai ini tidak menggeser tanggal review yang sudah tersimpan.
+            </p>
           </div>
         </div>
 

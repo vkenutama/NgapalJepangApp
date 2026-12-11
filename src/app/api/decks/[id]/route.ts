@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import type { Prisma } from "@prisma/client";
+import type { Prisma } from "@/generated/prisma";
 import { prisma } from "@/lib/prisma";
 import { getDescendantDeckIds } from "@/lib/deck-tree";
 import { getDeckTemplateMap } from "@/lib/deck-template-db";
@@ -357,7 +357,7 @@ export async function GET(
           : Promise.resolve(notes.length),
         prisma.appSettings.findUnique({
           where: { id: "default" },
-          select: { dailyReviewLimit: true },
+          select: { dailyReviewLimit: true, maximumInterval: true },
         }),
         prisma.reviewLog.findMany({
           where: {
@@ -448,6 +448,9 @@ export async function GET(
 
     const effectiveDailyReviewLimit =
       deckDailyReviewLimit ?? settings?.dailyReviewLimit ?? 200;
+    const globalMaximumInterval = settings?.maximumInterval ?? 365;
+    const effectiveMaximumInterval =
+      deck.maximumInterval ?? globalMaximumInterval;
 
     const learningDueCount = subtreeCards.filter(
       (c) => (c.state === 1 || c.state === 3) && c.due <= learnAheadCutoff
@@ -471,6 +474,8 @@ export async function GET(
       avgMastery: cardCount > 0 ? Math.round(totalMastery / cardCount) : 0,
       dailyReviewLimit: deckDailyReviewLimit,
       effectiveDailyReviewLimit,
+      globalMaximumInterval,
+      effectiveMaximumInterval,
       reviewedTodayCount,
     };
 
@@ -520,6 +525,25 @@ export async function PATCH(
       parsedLimit !== undefined && parsedLimit !== null && Number.isNaN(parsedLimit)
         ? null
         : parsedLimit;
+    const parsedMaximumInterval =
+      body.maximumInterval === null || body.maximumInterval === ""
+        ? null
+        : body.maximumInterval !== undefined
+          ? Number(body.maximumInterval)
+          : undefined;
+    if (
+      parsedMaximumInterval !== undefined &&
+      parsedMaximumInterval !== null &&
+      (!Number.isInteger(parsedMaximumInterval) ||
+        parsedMaximumInterval < 7 ||
+        parsedMaximumInterval > 3650)
+    ) {
+      return NextResponse.json(
+        { error: "Batas maksimum interval harus 7–3650 hari." },
+        { status: 400 }
+      );
+    }
+    const normalizedMaximumInterval = parsedMaximumInterval;
 
     let normalizedName: string | undefined;
     if (body.name !== undefined) {
@@ -623,6 +647,9 @@ export async function PATCH(
           ...(normalizedLimit !== undefined
             ? { dailyReviewLimit: normalizedLimit }
             : {}),
+          ...(normalizedMaximumInterval !== undefined
+            ? { maximumInterval: normalizedMaximumInterval }
+            : {}),
           ...(nextPinned !== undefined ? { pinned: nextPinned } : {}),
           ...(nextCardTemplate !== undefined
             ? { cardTemplateJson: nextCardTemplate }
@@ -634,6 +661,7 @@ export async function PATCH(
       // Fallback when globalThis.prisma is stale before dev server restart
       if (
         normalizedLimit !== undefined ||
+        normalizedMaximumInterval !== undefined ||
         nextPinned !== undefined ||
         nextCardTemplate !== undefined
       ) {
@@ -643,6 +671,9 @@ export async function PATCH(
             : await prisma.deck.findUnique({ where: { id } });
         if (normalizedLimit !== undefined) {
           await prisma.$executeRaw`UPDATE "Deck" SET "dailyReviewLimit" = ${normalizedLimit} WHERE "id" = ${id}`;
+        }
+        if (normalizedMaximumInterval !== undefined) {
+          await prisma.$executeRaw`UPDATE "Deck" SET "maximumInterval" = ${normalizedMaximumInterval} WHERE "id" = ${id}`;
         }
         if (nextPinned !== undefined) {
           await prisma.$executeRaw`UPDATE "Deck" SET "pinned" = ${nextPinned ? 1 : 0} WHERE "id" = ${id}`;
@@ -655,6 +686,9 @@ export async function PATCH(
             ...deck,
             ...(normalizedLimit !== undefined
               ? { dailyReviewLimit: normalizedLimit }
+              : {}),
+            ...(normalizedMaximumInterval !== undefined
+              ? { maximumInterval: normalizedMaximumInterval }
               : {}),
             ...(nextPinned !== undefined ? { pinned: nextPinned } : {}),
             ...(nextCardTemplate !== undefined

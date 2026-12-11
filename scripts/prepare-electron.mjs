@@ -26,8 +26,18 @@ async function main() {
   console.log("=== Preparing Ngapal Jepang for Electron Packaging ===");
 
   // 1. Ensure Prisma Client is generated (skip if already present to avoid Windows DLL lock)
-  const prismaClientEntry = path.join(rootDir, "node_modules", ".prisma", "client", "index.js");
-  if (!fs.existsSync(prismaClientEntry) || !fs.readFileSync(path.join(rootDir, "node_modules", ".prisma", "client", "schema.prisma"), "utf8").includes("cardConfigJson")) {
+  const generatedClientDir = path.join(rootDir, "src", "generated", "prisma");
+  const prismaClientEntry = path.join(generatedClientDir, "index.js");
+  const generatedPrismaClient = fs.existsSync(prismaClientEntry)
+    ? fs.readFileSync(prismaClientEntry, "utf8")
+    : "";
+  const generatedPrismaSchema = fs.existsSync(path.join(generatedClientDir, "schema.prisma"))
+    ? fs.readFileSync(path.join(generatedClientDir, "schema.prisma"), "utf8")
+    : "";
+  if (
+    !generatedPrismaClient.includes('"engineType": "library"') ||
+    !generatedPrismaSchema.includes("cardConfigJson")
+  ) {
     run("npx prisma generate");
   } else {
     console.log("\n> Prisma Client already generated, skipping prisma generate.");
@@ -78,6 +88,10 @@ async function main() {
   if (fs.existsSync(dotPrismaSrc)) {
     console.log("> Ensuring .prisma/client in standalone node_modules...");
     copyDir(dotPrismaSrc, dotPrismaDest);
+  }
+  const generatedClientDest = path.join(standaloneDir, "src", "generated", "prisma");
+  if (fs.existsSync(generatedClientDir)) {
+    copyDir(generatedClientDir, generatedClientDest);
   }
 
   // 6. Generate clean template.db (schema + built-in defaults + sample starter decks)

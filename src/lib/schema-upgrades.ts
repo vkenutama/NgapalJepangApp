@@ -1,4 +1,4 @@
-import type { PrismaClient } from "@prisma/client";
+import type { PrismaClient } from "@/generated/prisma";
 
 async function ensureColumn(
   db: PrismaClient,
@@ -29,9 +29,11 @@ async function ensureColumn(
  * Existing Electron databases use this same server module on startup.
  */
 export async function upgradeCardConfigSchema(db: PrismaClient) {
+  await ensureColumn(db, "Deck", "maximumInterval", "INTEGER");
   await ensureColumn(db, "Note", "cardConfigJson", "TEXT");
   await ensureColumn(db, "Card", "skillStatsJson", "TEXT");
   await ensureColumn(db, "ReviewLog", "skillKey", "TEXT");
   await ensureColumn(db, "ReviewLog", "accuracyScore", "REAL");
+  await ensureColumn(db, "ReviewLog", "isSessionRetry", "BOOLEAN NOT NULL DEFAULT 0");
   await ensureColumn(db, "ReviewLog", "scheduledDaysBefore", "REAL");
 }

@@ -126,3 +126,19 @@ Menambahkan analitik retensi nyata di `/api/stats/route.ts` dan halaman statisti
 ---
 
 Jika rencana 4 fase ini sesuai dengan arah yang Anda inginkan—atau jika Anda ingin memprioritaskan fase tertentu dulu (misalnya **Fase 1 + Fase 2** terlebih dahulu, atau langsung semua fase)—silakan **toggle to Act mode** dan beri tahu cakupan yang ingin dieksekusi.
+
+---
+
+# Integrasi Perilaku Penjadwalan Anki/FSRS
+
+Rujukan implementasi: [Anki Deck Options](https://docs.ankiweb.net/deck-options.html). Anki mengelompokkan pengaturan yang dapat dibagi lewat preset, menyebut pengaturan deck pada umumnya tidak retroaktif, dan menyediakan opsi **Reschedule cards on change** untuk menghitung ulang due date ketika FSRS diaktifkan atau parameter FSRS/desired retention diubah. Reschedule dapat menaikkan beban review dengan tajam.
+
+Keputusan untuk aplikasi ini:
+
+1. `AppSettings.maximumInterval` menjadi batas global/default. `Deck.maximumInterval` nullable menjadi override per deck; nilai kosong mewarisi global. Review memakai override berdasarkan deck tempat kartu berada, termasuk saat sesi mencakup semua deck. Pratinjau Again/Hard/Good/Easy harus memakai batas efektif yang sama dengan penyimpanan hasil review.
+2. Mengubah batas global atau override deck **tidak mengubah due date dan interval kartu yang sudah tersimpan**. Batas hanya dipakai ketika review berikutnya menghasilkan jadwal baru. Ini mempertahankan perilaku default Anki dan mencegah banyak kartu muncul sekaligus tanpa persetujuan.
+3. Bila reschedule untuk kartu lama ditambahkan nanti, sediakan sebagai tindakan eksplisit terpisah dengan cakupan deck dan ringkasan dampak sebelum perubahan. Jangan jalankan reschedule hanya karena pengguna menyimpan batas maksimum.
+4. Refresh antrean Smart Review hanya memilih ulang kandidat/tantangan dari statistik skill terbaru; tindakan itu tidak boleh mengubah due date FSRS. Penjadwalan review dan pemilihan skill tetap dua keputusan terpisah, dengan satu jadwal FSRS per kartu agar beban tidak berlipat.
+5. Retry dalam sesi dicatat terpisah dari review tertunda dan dikecualikan dari analitik akurasi/retensi per skill. Mengingat jawaban beberapa kartu setelah gagal bukan bukti retensi jangka panjang.
+
+Perubahan implementasi di branch `codex/smart-review-fsrs-settings` menambahkan override nullable per deck dan memakai batas efektif itu untuk menghitung jadwal baru serta preview rating. Kolom baru ditambahkan melalui upgrade SQLite aditif agar database Electron yang sudah ada tetap dapat dibuka.

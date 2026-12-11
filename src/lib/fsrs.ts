@@ -6,7 +6,7 @@ import {
   type Card as FSRSCard,
   type Grade,
 } from "ts-fsrs";
-import type { AppSettings, Card } from "@prisma/client";
+import type { AppSettings, Card } from "@/generated/prisma";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MINUTE_MS = 60 * 1000;
