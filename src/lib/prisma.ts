@@ -1,4 +1,4 @@
-import { PrismaClient } from "@prisma/client";
+import { PrismaClient } from "@/generated/prisma";
 import { PrismaLibSQL } from "@prisma/adapter-libsql";
 import { isAbsolute, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -47,8 +47,9 @@ function createPrismaClient(): PrismaClient {
   const database = getDatabaseConfig();
   if (!database) throw new Error("DATABASE_URL is not configured");
 
-  // Use the driver adapter for both local SQLite files and remote libSQL. This
-  // also works with Prisma Clients generated using --no-engine.
+  // Use the driver adapter for both local SQLite files and remote libSQL.
+  // Generate Prisma Client with its engine enabled; --no-engine output cannot
+  // be constructed with the adapter option.
   const adapter = new PrismaLibSQL(database);
   return new PrismaClient({ adapter, log });
 }

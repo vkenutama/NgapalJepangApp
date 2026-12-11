@@ -19,6 +19,7 @@ interface ModernSelectProps {
   direction?: "down" | "up";
   compact?: boolean;
   icon?: React.ReactNode;
+  ariaLabel?: string;
 }
 
 export function ModernSelect({
@@ -31,6 +32,7 @@ export function ModernSelect({
   direction = "down",
   compact = false,
   icon,
+  ariaLabel,
 }: ModernSelectProps) {
   const normalized = options.map((opt) =>
     typeof opt === "string" ? { value: opt, label: opt } : opt
@@ -64,6 +66,7 @@ export function ModernSelect({
     <div ref={containerRef} className="relative">
       <button
         type="button"
+        aria-label={ariaLabel}
         onClick={() => setOpen((v) => !v)}
         className={`w-full flex items-center justify-between gap-2 rounded-xl border text-left transition-colors focus:outline-none focus:ring-2 focus:ring-indigo-500 ${
           compact ? "px-3 py-1.5 text-xs" : "px-3 py-2 text-sm"

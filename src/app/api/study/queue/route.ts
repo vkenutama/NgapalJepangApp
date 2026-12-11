@@ -10,6 +10,13 @@ import {
 import { getDeckTemplateMap } from "@/lib/deck-template-db";
 import { parseNoteConfig } from "@/lib/card-config";
 import { parseFieldsJson } from "@/lib/types";
+import {
+  getApplicableCoreSkills,
+  parseCardSkillStats,
+  pickAdaptiveCoreSkill,
+  SKILL_LABELS,
+  type CoreSkillKey,
+} from "@/lib/skill-mastery";
 
 export async function GET(req: NextRequest) {
   try {
@@ -18,7 +25,7 @@ export async function GET(req: NextRequest) {
     const deckId = searchParams.get("deckId");
     const deckIdsParam = searchParams.get("deckIds");
     const cardIdsParam = searchParams.get("cardIds");
-    const mode = searchParams.get("mode") || "fsrs"; // "fsrs" | "learn" | "extra_ahead" | "free"
+    const mode = searchParams.get("mode") || "fsrs";
     const includeNew = searchParams.get("includeNew") !== "false";
     const aheadDays = Number(searchParams.get("aheadDays") || "3");
     const rawLimit = searchParams.get("limit");
@@ -89,6 +96,7 @@ export async function GET(req: NextRequest) {
     });
 
     let cards;
+    const weakSelection = new Map<string, { skillKey: CoreSkillKey; reason: string; challengeType: string }>();
     let fsrsMetaContext: {
       effectiveDailyReviewLimit: number;
       reviewedTodayCount: number;
@@ -123,6 +131,60 @@ export async function GET(req: NextRequest) {
         },
         take: limit,
       });
+    } else if (mode === "weak") {
+      const pool = await prisma.card.findMany({
+        where: whereBase,
+        include: {
+          note: { include: { noteType: true } },
+          deck: { select: { id: true, name: true, maximumInterval: true } },
+        },
+        take: 10000,
+      });
+      const weakTemplates = await getDeckTemplateMap(Array.from(new Set(pool.map((card) => card.deckId))));
+      const ranked = pool.map((card) => {
+        const fields = parseFieldsJson(card.note.fieldsJson);
+        const template = parseDeckCardTemplate(weakTemplates.get(card.deckId) ?? null);
+        const roles = resolveStudyFieldRoles(
+          card.note.noteType,
+          fields,
+          template,
+          parseNoteConfig(card.note.cardConfigJson)
+        );
+        const applicable = getApplicableCoreSkills({
+          fields,
+          roles,
+          reverse: card.direction === "reverse",
+        });
+        const stats = parseCardSkillStats(card.skillStatsJson, {
+          masteryStage: card.masteryStage,
+          masteryScore: card.masteryScore,
+          readingHits: card.readingHits,
+          recallHits: card.recallHits,
+        });
+        const { skill } = pickAdaptiveCoreSkill(stats, applicable, now.getTime());
+        const skillProgress = stats[skill];
+        const lastTestedMs = skillProgress.lastTestedAt
+          ? new Date(skillProgress.lastTestedAt).getTime()
+          : Number.NaN;
+        const daysSince = Number.isFinite(lastTestedMs)
+          ? Math.max(0, (now.getTime() - lastTestedMs) / 86_400_000)
+          : 30;
+        const priority = (skillProgress.attempts === 0 ? 1000 : 0) +
+          (100 - skillProgress.score) * 4 + Math.min(30, daysSince);
+        const challengeType = skill === "reading" ? "type_reading"
+          : skill === "recall" ? "type_meaning"
+            : skill === "production" ? "cloze_context" : "quiz_meaning";
+        weakSelection.set(card.id, {
+          skillKey: skill,
+          reason: `Fokus: ${SKILL_LABELS[skill]} — ${skillProgress.attempts === 0 ? "belum diuji" : `skor ${skillProgress.score}%`}`,
+          challengeType,
+        });
+        return { card, priority };
+      });
+      cards = ranked
+        .sort((a, b) => b.priority - a.priority || a.card.due.getTime() - b.card.due.getTime())
+        .slice(0, limit)
+        .map(({ card }) => card);
     } else if (mode === "learn") {
       // Dedicated first-time Learn queue: only New cards (state: 0)
       const learnLimit = Math.min(limit, Math.max(1, settings.dailyNewLimit));
@@ -343,6 +405,11 @@ export async function GET(req: NextRequest) {
 
     const enriched = cards.map((card) => ({
       ...card,
+      ...(weakSelection.has(card.id) ? {
+        queueSkillKey: weakSelection.get(card.id)?.skillKey,
+        selectionReason: weakSelection.get(card.id)?.reason,
+        queueChallengeType: weakSelection.get(card.id)?.challengeType,
+      } : {}),
       deck: {
         ...card.deck,
         cardTemplateJson: templateMap.get(card.deck.id) ?? null,

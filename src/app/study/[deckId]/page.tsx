@@ -17,7 +17,9 @@ import {
   History,
   Keyboard,
   Layers,
+  ListOrdered,
   Mic,
+  PanelsTopLeft,
   Pencil,
   Redo2,
   Rocket,
@@ -93,6 +95,9 @@ interface StudyCard {
   recallHits: number;
   avgResponseMs: number;
   skillStatsJson?: string | null;
+  queueSkillKey?: string;
+  selectionReason?: string;
+  queueChallengeType?: ChallengeType;
   sessionRetryNum?: number;
   deck: { id: string; name: string; cardTemplateJson?: string | null };
   note: {
@@ -153,6 +158,7 @@ interface HistoryEntry {
     sprintMode: boolean;
     challengeType: ChallengeType;
   };
+  objectiveTelemetry?: HistoryEntry["systemTelemetry"];
   beforeSnapshot: {
     due: string;
     stability: number;
@@ -172,7 +178,7 @@ interface HistoryEntry {
   };
 }
 
-type StudyMode = "fsrs" | "extra_ahead" | "free";
+type StudyMode = "fsrs" | "extra_ahead" | "free" | "weak";
 type CardStyle = "system" | "flip" | "quiz" | "write";
 
 function shuffleArray<T>(arr: T[]): T[] {
@@ -195,7 +201,10 @@ function StudyPageInner() {
 
   const [mode, setMode] = useState<StudyMode>(initialMode);
   const [cardStyle, setCardStyle] = useState<CardStyle>("system");
+  const [activeHelp, setActiveHelp] = useState<"queue" | "format" | null>(null);
   const [aheadDays, setAheadDays] = useState(3);
+  const [weakLimit, setWeakLimit] = useState(10);
+  const [applyFsrsInAhead, setApplyFsrsInAhead] = useState(false);
   const [applyFsrsInFree, setApplyFsrsInFree] = useState(false);
   const [autoPlayTts, setAutoPlayTts] = useState(false);
   const [speechEnabled, setSpeechEnabled] = useState(false);
@@ -203,6 +212,23 @@ function StudyPageInner() {
   const [furiganaOverride, setFuriganaOverride] =
     useState<FuriganaMode | null>(null);
   const activeFuriganaMode = furiganaOverride ?? globalFuriganaMode;
+
+  const queueHelpText =
+    mode === "fsrs"
+      ? "FSRS mengambil kartu jatuh tempo, belajar ulang, dan kartu baru sesuai batas harian. Jawaban memperbarui jadwal."
+      : mode === "extra_ahead"
+        ? "Mengambil kartu yang akan jatuh tempo dalam rentang terpilih. Jadwal FSRS hanya diperbarui jika opsi Perbarui jadwal FSRS diaktifkan."
+        : mode === "free"
+          ? "Latihan bebas tidak mengubah jadwal FSRS kecuali opsi pembaruan jadwal diaktifkan."
+          : "Smart Review memilih tantangan untuk skill yang ditargetkan dan mencatat progres otomatis tanpa mengubah jadwal FSRS.";
+  const formatHelpText =
+    cardStyle === "flip"
+      ? "Flashcard menampilkan sisi kartu secara bergantian. Anda menilai sendiri hasil ingatan; akurasi tidak dinilai otomatis."
+      : cardStyle === "quiz"
+        ? "Pilihan Ganda menguji ingatan lewat beberapa opsi dan menilai jawaban secara otomatis."
+        : cardStyle === "write"
+          ? "Ketik meminta Anda menulis jawaban, lalu menilainya secara otomatis."
+          : "Smart Review memilih tantangan belajar dan menilai jawaban secara otomatis.";
 
   useEffect(() => {
     try {
@@ -341,7 +367,7 @@ function StudyPageInner() {
         deckId: params.deckId,
         mode,
         aheadDays: String(aheadDays),
-        limit: mode === "fsrs" ? "all" : "100",
+        limit: mode === "fsrs" ? "all" : String(mode === "weak" ? weakLimit : 100),
         ...(deckIdsParam ? { deckIds: deckIdsParam } : {}),
         ...(cardIdsParam ? { cardIds: cardIdsParam } : {}),
       });
@@ -376,7 +402,7 @@ function StudyPageInner() {
     } finally {
       setLoading(false);
     }
-  }, [params.deckId, deckIdsParam, cardIdsParam, mode, aheadDays]);
+  }, [params.deckId, deckIdsParam, cardIdsParam, mode, aheadDays, weakLimit]);
 
   useEffect(() => {
     loadQueue();
@@ -546,7 +572,9 @@ function StudyPageInner() {
   }, [cardStyle, currentCard, distractorPool, getFrontBack, selectedChallenge]);
 
   const activeChallenge: ChallengeType | null =
-    cardStyle === "system" && selectedChallenge
+    mode === "weak" && currentCard?.queueChallengeType
+      ? currentCard.queueChallengeType
+      : cardStyle === "system" && selectedChallenge
       ? resolveChallengeForChoiceCount(
           selectedChallenge,
           quizOptions.length,
@@ -554,6 +582,9 @@ function StudyPageInner() {
         )
       : selectedChallenge;
   const challengeReason =
+    mode === "weak" && currentCard?.selectionReason
+      ? currentCard.selectionReason
+      :
     selectedChallengeDetail && activeChallenge !== selectedChallengeDetail.challenge
       ? "Pilihan terbatas; lanjutkan dengan recall aktif"
       : selectedChallengeDetail?.reason;
@@ -571,13 +602,17 @@ function StudyPageInner() {
       if (!currentCard || historyBusy || gradeSubmitting) return;
 
       const shouldApplyFsrs =
-        mode === "fsrs" || mode === "extra_ahead" || applyFsrsInFree;
+        mode === "fsrs" ||
+        (mode === "extra_ahead" && applyFsrsInAhead) ||
+        (mode === "free" && applyFsrsInFree);
 
       const logMode =
         mode === "free"
           ? `free_${cardStyle}`
           : mode === "extra_ahead"
             ? "extra_ahead"
+            : mode === "weak"
+              ? "weak"
             : "fsrs";
 
       const beforeSnapshot = {
@@ -590,7 +625,31 @@ function StudyPageInner() {
         lapses: currentCard.lapses,
         state: currentCard.state,
         lastReview: currentCard.lastReview,
+        masteryScore: currentCard.masteryScore ?? 0,
+        masteryStage: currentCard.masteryStage ?? 0,
+        readingHits: currentCard.readingHits ?? 0,
+        recallHits: currentCard.recallHits ?? 0,
+        avgResponseMs: currentCard.avgResponseMs ?? 0,
+        skillStatsJson: currentCard.skillStatsJson ?? null,
       };
+      const objectiveTelemetry =
+        cardStyle === "quiz" && selectedChoice !== null
+          ? {
+              accuracyScore: selectedChoice === getFrontBack(currentCard).back ? 1 : 0,
+              responseTimeMs: Math.max(100, Date.now() - questionStartMsRef.current),
+              peekedFurigana: false,
+              sprintMode: false,
+              challengeType: "quiz_meaning" as ChallengeType,
+            }
+          : cardStyle === "write" && writeResult
+            ? {
+                accuracyScore: writeResult.score,
+                responseTimeMs: Math.max(100, Date.now() - questionStartMsRef.current),
+                peekedFurigana: false,
+                sprintMode: false,
+                challengeType: "type_meaning" as ChallengeType,
+              }
+            : null;
 
       setGradeSubmitting(true);
       setActionError(null);
@@ -603,6 +662,9 @@ function StudyPageInner() {
             rating,
             mode: logMode,
             applyFsrs: shouldApplyFsrs,
+            ...(objectiveTelemetry
+              ? { systemJudged: true, preserveRating: true, systemTelemetry: objectiveTelemetry }
+              : {}),
           }),
         });
         const data = await res.json().catch(() => ({}));
@@ -629,6 +691,9 @@ function StudyPageInner() {
             applyFsrs: shouldApplyFsrs,
             logId,
             requeued,
+            ...(objectiveTelemetry
+              ? { objectiveTelemetry }
+              : {}),
             beforeSnapshot,
           },
         ]);
@@ -671,6 +736,7 @@ function StudyPageInner() {
     },
     [
       applyFsrsInFree,
+      applyFsrsInAhead,
       cardStyle,
       currentCard,
       getFrontBack,
@@ -678,6 +744,8 @@ function StudyPageInner() {
       historyBusy,
       index,
       mode,
+      selectedChoice,
+      writeResult,
     ]
   );
 
@@ -696,12 +764,16 @@ function StudyPageInner() {
       const isSessionRetry = Boolean(currentCard.sessionRetryNum);
       const shouldApplyFsrs =
         !isSessionRetry &&
-        (mode === "fsrs" || mode === "extra_ahead" || applyFsrsInFree);
+        (mode === "fsrs" ||
+          (mode === "extra_ahead" && applyFsrsInAhead) ||
+          (mode === "free" && applyFsrsInFree));
       const logMode =
         mode === "free"
           ? `free_system_${challengeType}`
           : mode === "extra_ahead"
             ? `extra_system_${challengeType}`
+            : mode === "weak"
+              ? `weak_system_${challengeType}`
             : `fsrs_system_${challengeType}`;
 
       const beforeSnapshot = {
@@ -838,6 +910,7 @@ function StudyPageInner() {
     },
     [
       applyFsrsInFree,
+      applyFsrsInAhead,
       cards.length,
       currentCard,
       getFrontBack,
@@ -963,7 +1036,13 @@ function StudyPageInner() {
           isSessionRetry: entry.isSessionRetry ?? false,
           ...(entry.systemJudged
             ? { systemJudged: true, systemTelemetry: entry.systemTelemetry }
-            : {}),
+            : entry.objectiveTelemetry
+              ? {
+                  systemJudged: true,
+                  preserveRating: true,
+                  systemTelemetry: entry.objectiveTelemetry,
+                }
+              : {}),
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -1188,66 +1267,96 @@ function StudyPageInner() {
         )}
       </div>
 
-      {/* Unified Single-Row Study Control Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        {/* Left: Mode Switcher (FSRS / Extra / Knowt) */}
-        <div className="inline-flex items-center gap-0.5 p-1 rounded-xl bg-stone-200/70 dark:bg-stone-800/70">
-          {(
-            [
-              {
-                id: "fsrs",
-                label: "FSRS",
-                activeClass:
-                  "bg-white dark:bg-[#18181B] text-indigo-600 dark:text-indigo-400 shadow-xs",
-              },
-              {
-                id: "extra_ahead",
-                label: "Lebih awal",
-                activeClass:
-                  "bg-white dark:bg-[#18181B] text-amber-600 dark:text-amber-400 shadow-xs",
-              },
-              {
-                id: "free",
-                label: "Bebas",
-                activeClass:
-                  "bg-white dark:bg-[#18181B] text-teal-600 dark:text-teal-400 shadow-xs",
-              },
-            ] as const
-          ).map((m) => (
-            <button
-              key={m.id}
-              type="button"
-              onClick={() => setMode(m.id)}
-              className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${
-                mode === m.id
-                  ? m.activeClass
-                  : "text-stone-600 hover:text-stone-900 dark:text-stone-400 dark:hover:text-stone-200"
-              }`}
-            >
-              {m.label}
-            </button>
-          ))}
-        </div>
-
-        {/* Center: Card Style (Smart Review / Flashcard / Pilihan Ganda / Ketik) */}
-        <div className="inline-flex items-center gap-0.5 p-1 rounded-xl bg-stone-100 dark:bg-stone-800/70 border border-stone-200/80 dark:border-stone-800">
-          {(
-            [
-              { id: "system", label: "Smart Review", icon: ShieldCheck },
-              { id: "flip", label: "Flashcard", icon: Layers },
-              { id: "quiz", label: "Pilihan Ganda", icon: HelpCircle },
-              { id: "write", label: "Ketik", icon: Keyboard },
-            ] as const
-          ).map((sub) => {
-            const Icon = sub.icon;
-            return (
+      {/* Compact queue and answer format selectors */}
+      <div className="grid gap-2 lg:grid-cols-[25rem_minmax(0,1fr)] lg:items-end">
+        <div className="grid w-full grid-cols-2 gap-2 lg:w-[25rem] lg:shrink-0">
+          <div className="min-w-0 space-y-1">
+            <div className="relative flex items-center justify-between gap-1">
+              <span className="flex items-center gap-1.5 text-[11px] font-medium text-stone-500 dark:text-stone-400">
+                <ListOrdered aria-hidden="true" className="h-3.5 w-3.5 text-[var(--accent)]" />
+                Antrean
+              </span>
               <button
-                key={sub.id}
                 type="button"
-                title={sub.label}
-                aria-label={sub.label}
-                onClick={() => {
-                  setCardStyle(sub.id);
+                aria-label="Bantuan antrean"
+                aria-expanded={activeHelp === "queue"}
+                aria-controls="study-queue-help"
+                title="Bantuan antrean"
+                onClick={() => setActiveHelp((current) => current === "queue" ? null : "queue")}
+                className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-stone-400 transition-colors hover:bg-stone-100 hover:text-stone-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 dark:hover:bg-stone-800 dark:hover:text-stone-200"
+              >
+                <HelpCircle aria-hidden="true" className="h-3.5 w-3.5" />
+              </button>
+              {activeHelp === "queue" && (
+                <div className="absolute left-0 top-full z-40 mt-1 w-full max-w-[calc(100vw-2rem)] rounded-lg border border-stone-200 bg-white p-2 shadow-lg dark:border-stone-700 dark:bg-stone-900">
+                  <p id="study-queue-help" className="text-[11px] leading-relaxed text-stone-600 dark:text-stone-300">
+                    {queueHelpText}
+                  </p>
+                </div>
+              )}
+            </div>
+            <ModernSelect
+              ariaLabel="Antrean"
+              compact
+              hideEmptyOption
+              value={mode}
+              onChange={(value) => {
+                const nextMode = value as StudyMode;
+                setMode(nextMode);
+                setActiveHelp(null);
+                if (nextMode === "weak") setCardStyle("system");
+              }}
+              options={[
+                { value: "fsrs", label: "FSRS", icon: <RotateCcw aria-hidden="true" className="h-3.5 w-3.5 text-indigo-500" /> },
+                { value: "extra_ahead", label: "Latihan lebih awal", icon: <Rocket aria-hidden="true" className="h-3.5 w-3.5 text-amber-500" /> },
+                { value: "free", label: "Latihan bebas", icon: <Shuffle aria-hidden="true" className="h-3.5 w-3.5 text-teal-500" /> },
+                { value: "weak", label: "Kemampuan lemah", icon: <Brain aria-hidden="true" className="h-3.5 w-3.5 text-rose-500" /> },
+              ]}
+            />
+          </div>
+
+          <div className="min-w-0 space-y-1">
+            <div className="relative flex items-center justify-between gap-1">
+              <span className="flex items-center gap-1.5 text-[11px] font-medium text-stone-500 dark:text-stone-400">
+                <PanelsTopLeft aria-hidden="true" className="h-3.5 w-3.5 text-[var(--accent)]" />
+                Format
+              </span>
+              <button
+                type="button"
+                aria-label="Bantuan format"
+                aria-expanded={activeHelp === "format"}
+                aria-controls="study-format-help"
+                title="Bantuan format"
+                onClick={() => setActiveHelp((current) => current === "format" ? null : "format")}
+                className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-stone-400 transition-colors hover:bg-stone-100 hover:text-stone-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 dark:hover:bg-stone-800 dark:hover:text-stone-200"
+              >
+                <HelpCircle aria-hidden="true" className="h-3.5 w-3.5" />
+              </button>
+              {activeHelp === "format" && (
+                <div className="absolute left-0 top-full z-40 mt-1 w-full max-w-[calc(100vw-2rem)] rounded-lg border border-stone-200 bg-white p-2 shadow-lg dark:border-stone-700 dark:bg-stone-900">
+                  <p id="study-format-help" className="text-[11px] leading-relaxed text-stone-600 dark:text-stone-300">
+                    {formatHelpText}
+                  </p>
+                </div>
+              )}
+            </div>
+            {mode === "weak" ? (
+              <div
+                className="flex h-[34px] items-center gap-2 rounded-xl border border-stone-200 bg-stone-100 px-3 text-xs font-semibold text-stone-600 dark:border-stone-800 dark:bg-stone-900 dark:text-stone-300"
+                aria-label="Smart Review digunakan untuk antrean kemampuan lemah"
+              >
+                <ShieldCheck aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-indigo-500" />
+                Smart Review
+              </div>
+            ) : (
+              <ModernSelect
+                ariaLabel="Format"
+                compact
+                hideEmptyOption
+                value={cardStyle}
+                onChange={(value) => {
+                  setCardStyle(value as CardStyle);
+                  setActiveHelp(null);
                   setFlipped(false);
                   setSelectedChoice(null);
                   setWriteResult(null);
@@ -1255,21 +1364,19 @@ function StudyPageInner() {
                   setSystemJudgment(null);
                   questionStartMsRef.current = Date.now();
                 }}
-                className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
-                  cardStyle === sub.id
-                    ? "bg-white dark:bg-[#18181B] text-stone-900 dark:text-stone-100 shadow-xs"
-                    : "text-stone-500 hover:text-stone-800 dark:text-stone-400 dark:hover:text-stone-200"
-                }`}
-              >
-                <Icon className="w-3.5 h-3.5" />
-                <span className="hidden md:inline">{sub.label}</span>
-              </button>
-            );
-          })}
+                options={[
+                  { value: "system", label: "Smart Review", icon: <ShieldCheck aria-hidden="true" className="h-3.5 w-3.5 text-indigo-500" /> },
+                  { value: "flip", label: "Flashcard", icon: <Layers aria-hidden="true" className="h-3.5 w-3.5 text-sky-500" /> },
+                  { value: "quiz", label: "Pilihan Ganda", icon: <HelpCircle aria-hidden="true" className="h-3.5 w-3.5 text-amber-500" /> },
+                  { value: "write", label: "Ketik", icon: <Keyboard aria-hidden="true" className="h-3.5 w-3.5 text-teal-500" /> },
+                ]}
+              />
+            )}
+          </div>
         </div>
 
         {/* Right: Stopwatch + Tools (left) & Bicara + Sprint (far right) */}
-        <div className="flex flex-wrap items-center justify-between gap-2 flex-1 min-w-[260px]">
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1">
             <div
             className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-stone-100 dark:bg-stone-800/80 text-[11px] font-mono tabular-nums text-stone-700 dark:text-stone-300"
@@ -1432,7 +1539,26 @@ function StudyPageInner() {
         </div>
       </div>
 
-      {/* Optional Knowt FSRS Toggle */}
+      {mode === "weak" && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-rose-50/80 dark:bg-rose-950/25 border border-rose-200/80 dark:border-rose-900/60 px-3.5 py-2 text-xs">
+          <div>
+            <div className="font-semibold text-rose-900 dark:text-rose-200">Latih kemampuan lemah</div>
+            <p className="mt-0.5 text-rose-800/80 dark:text-rose-300/80">Memilih kartu dari seluruh deck dan mencatat progres skill tanpa mengubah jadwal FSRS.</p>
+          </div>
+          <ModernSelect
+            hideEmptyOption
+            value={String(weakLimit)}
+            onChange={(val) => setWeakLimit(Number(val))}
+            options={[
+              { value: "5", label: "5 kartu" },
+              { value: "10", label: "10 kartu" },
+              { value: "20", label: "20 kartu" },
+            ]}
+          />
+        </div>
+      )}
+
+      {/* Optional Free Practice FSRS Toggle */}
       {mode === "free" && (
         <div className="flex justify-end">
           <label className="flex items-center gap-1.5 text-[11px] font-medium text-teal-800 dark:text-teal-300 cursor-pointer px-2.5 py-1 rounded-xl bg-teal-50/70 dark:bg-teal-950/30 border border-teal-200/70 dark:border-teal-900/50">
@@ -1447,9 +1573,21 @@ function StudyPageInner() {
         </div>
       )}
 
-      {/* Sub-controls for Extra Ahead */}
+      {/* Extra-ahead queue and explicit schedule choice */}
       {mode === "extra_ahead" && (
-        <div className="flex items-center justify-between rounded-xl bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-900/60 px-3.5 py-2 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-900/60 px-3.5 py-2 text-xs">
+          <label className="flex items-start gap-2 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={applyFsrsInAhead}
+              onChange={(e) => setApplyFsrsInAhead(e.target.checked)}
+              className="mt-0.5 rounded text-amber-600 focus:ring-amber-500"
+            />
+            <span>
+              <span className="block font-semibold text-amber-950 dark:text-amber-100">Perbarui jadwal FSRS</span>
+              <span className="block text-amber-900/80 dark:text-amber-200/80">Nonaktif secara default; jika dimatikan, tanggal review tetap.</span>
+            </span>
+          </label>
           <span className="text-amber-900 dark:text-amber-200 font-medium">
             Tarik kartu yang akan jatuh tempo dalam:
           </span>

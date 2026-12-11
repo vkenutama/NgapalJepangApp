@@ -1,5 +1,9 @@
 generator client {
   provider = "prisma-client-js"
+  output   = "../src/generated/prisma"
+  // Keep the query engine in generated clients so driver adapters remain usable
+  // when deployments run Prisma generate with constrained install settings.
+  engineType = "library"
 }
 
 datasource db {
@@ -103,7 +107,7 @@ model Card {
 model ReviewLog {
   id               String   @id @default(cuid())
   cardId           String
-  mode             String   @default("fsrs") // "fsrs" | "extra_ahead" | "free_learn" | "free_quiz" | "free_write"
+  mode             String   @default("fsrs") // Includes scheduled, extra-ahead, free, weak-skill, and format-specific sessions.
   rating           Int // 1=Again, 2=Hard, 3=Good, 4=Easy
   fsrsApplied      Boolean  @default(true)
   stateBefore      Int

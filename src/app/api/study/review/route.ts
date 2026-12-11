@@ -43,6 +43,7 @@ export async function POST(req: NextRequest) {
     const isSessionRetry = Boolean(body.isSessionRetry);
     const applyFsrs = isSessionRetry ? false : body.applyFsrs !== false; // default true unless retrying in-session
     const systemJudged = body.systemJudged === true;
+    const preserveRating = body.preserveRating === true;
     const telemetry = body.systemTelemetry as
       | {
           accuracyScore?: number;
@@ -140,7 +141,7 @@ export async function POST(req: NextRequest) {
         applicableSkills,
         nowIso: now.toISOString(),
       });
-      ratingNum = judgment.rating;
+      if (!preserveRating) ratingNum = judgment.rating;
     }
 
     if (!cardId || !VALID_GRADES.has(ratingNum)) {
