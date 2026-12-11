@@ -37,6 +37,12 @@ export async function upgradeCardConfigSchema(db: PrismaClient) {
   await db.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "LanguagePracticeAttempt_cardId_skill_createdMs_idx"
     ON "LanguagePracticeAttempt" ("cardId", "skill", "createdMs")`);
   await ensureColumn(db, "Deck", "maximumInterval", "INTEGER");
+  await ensureColumn(db, "Deck", "sortOrder", "INTEGER NOT NULL DEFAULT 0");
+  // Older review logs stored DateTime as Unix milliseconds. Normalize them to
+  // ISO strings so SQLite date range filters include those historical rows.
+  await db.$executeRawUnsafe(`UPDATE "ReviewLog"
+    SET "reviewedAt" = strftime('%Y-%m-%dT%H:%M:%fZ', "reviewedAt" / 1000.0, 'unixepoch')
+    WHERE typeof("reviewedAt") = 'integer'`);
   await ensureColumn(db, "Note", "cardConfigJson", "TEXT");
   await ensureColumn(db, "Card", "skillStatsJson", "TEXT");
   await ensureColumn(db, "ReviewLog", "skillKey", "TEXT");

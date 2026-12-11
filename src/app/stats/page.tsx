@@ -109,7 +109,10 @@ export default function StatsPage() {
   useEffect(() => {
     const controller = new AbortController();
     const currentRequestKey = `${selectedYear}:${retryCount}`;
-    fetch(`/api/stats?year=${selectedYear}`, { signal: controller.signal })
+    fetch(`/api/stats?year=${selectedYear}`, {
+      signal: controller.signal,
+      cache: "no-store",
+    })
       .then(async (r) => {
         const data = await r.json();
         if (!r.ok) throw new Error(data.error || "Gagal memuat statistik.");

@@ -27,6 +27,8 @@ import {
   Play,
   Plus,
   Search,
+  Settings,
+  X,
   Sparkles,
   Target,
   Trash2,
@@ -52,6 +54,7 @@ interface DeckSummary {
   description: string | null;
   category: string;
   parentId: string | null;
+  sortOrder?: number;
   pinned?: boolean;
   subdeckCount: number;
   noteCount: number;
@@ -130,12 +133,6 @@ function DeckQueueBadges({ deck }: { deck: DeckSummary }) {
           {deck.dueCount}
         </span>
       )}
-      {deck.pendingDueCount > 0 && deck.dueCount === 0 && (
-        <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 px-2.5 py-1 text-xs font-semibold text-rose-800 dark:bg-rose-950 dark:text-rose-200" title={`${deck.pendingDueCount} kartu jatuh tempo; batas review harian tercapai`} aria-label={`${deck.pendingDueCount} kartu jatuh tempo, batas review harian tercapai`}>
-          <Clock className="size-3" aria-hidden="true" />
-          {deck.pendingDueCount}
-        </span>
-      )}
       {deck.newCount > 0 && (
         <span
           title={`${deck.newCount} kartu baru`}
@@ -178,6 +175,7 @@ export default function DashboardPage() {
   const sortTrigger = useRef<HTMLButtonElement>(null);
   const sortControl = useRef<HTMLDivElement>(null);
   const [pinnedOrder, setPinnedOrder] = useState<string[]>([]);
+  const [draggedSubdeckId, setDraggedSubdeckId] = useState<string | null>(null);
   const [draggedPinId, setDraggedPinId] = useState<string | null>(null);
   const [dropPinId, setDropPinId] = useState<string | null>(null);
   const [pinStatus, setPinStatus] = useState("");
@@ -191,6 +189,12 @@ export default function DashboardPage() {
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
   const [pickerDeck, setPickerDeck] = useState<DeckSummary | null>(null);
   const [modeWheelDeck, setModeWheelDeck] = useState<DeckSummary | null>(null);
+  const [settingsDeck, setSettingsDeck] = useState<DeckSummary | null>(null);
+  const [settingsLoading, setSettingsLoading] = useState(false);
+  const [settingsSaving, setSettingsSaving] = useState(false);
+  const [settingsError, setSettingsError] = useState("");
+  const [dailyLimitInput, setDailyLimitInput] = useState("");
+  const [maximumIntervalInput, setMaximumIntervalInput] = useState("");
   const [renameTarget, setRenameTarget] = useState<DeckSummary | null>(null);
   const [moveTarget, setMoveTarget] = useState<DeckSummary | null>(null);
 
@@ -318,8 +322,35 @@ export default function DashboardPage() {
       siblings.push(deck);
       map.set(deck.parentId, siblings);
     }
+    for (const [parentId, siblings] of map) {
+      map.set(parentId, [...siblings].sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0) || a.name.localeCompare(b.name)));
+    }
     return map;
   }, [sortedDecks]);
+
+  function reorderSubdeck(parentId: string, sourceId: string, targetId: string) {
+    if (sourceId === targetId) return;
+    const siblings = childrenByParent.get(parentId) ?? [];
+    const ids = siblings.map((item) => item.id);
+    const from = ids.indexOf(sourceId);
+    const to = ids.indexOf(targetId);
+    if (from < 0 || to < 0) return;
+    ids.splice(to, 0, ids.splice(from, 1)[0]);
+    setDecks((current) => current.map((deck) => {
+      const position = ids.indexOf(deck.id);
+      return deck.parentId === parentId && position >= 0 ? { ...deck, sortOrder: position } : deck;
+    }));
+    void fetch(`/api/decks/${parentId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ subdeckOrder: ids }),
+    }).then((res) => {
+      if (!res.ok) throw new Error("Gagal menyimpan urutan subdeck.");
+    }).catch(() => {
+      setLoadError("Urutan subdeck belum tersimpan. Muat ulang data lalu coba lagi.");
+      void loadData();
+    });
+  }
 
   const normalizedSearch = debouncedSearchQuery.trim().toLowerCase();
   const filteredDecks = useMemo(
@@ -649,31 +680,51 @@ export default function DashboardPage() {
           <BookOpen className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
           Belajar Terpandu
         </Link>
-        <Link
-          href={`/study/${deck.id}?mode=extra_ahead`}
-          className="flex items-center gap-2 px-3 py-2 hover:bg-[var(--surface-muted)]"
-        >
-          <Zap className="w-3.5 h-3.5 text-[var(--accent)]" />
-          Review Lebih Awal
-        </Link>
-        <Link
-          href={`/study/${deck.id}?mode=free`}
-          className="flex items-center gap-2 px-3 py-2 hover:bg-[var(--surface-muted)]"
-        >
-          <Sparkles className="w-3.5 h-3.5 text-[var(--matcha)]" />
-          Latihan Bebas
-        </Link>
+        <details className="group">
+          <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2 hover:bg-[var(--surface-muted)] [&::-webkit-details-marker]:hidden">
+            <Sparkles className="w-3.5 h-3.5 text-[var(--muted)]" />
+            Mode belajar lain
+            <ChevronRight className="ml-auto size-3.5 transition-transform group-open:rotate-90" />
+          </summary>
+          <div className="mx-2 mb-1 ml-4 overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--surface-muted)]/70 py-1">
+          <Link href={`/study/${deck.id}?mode=extra_ahead`} onClick={() => setOpenMenuId(null)} className="flex min-h-9 items-center gap-2 px-3 py-2 hover:bg-[var(--surface-muted)]">
+            <Zap className="w-3.5 h-3.5 text-[var(--accent)]" />Review Lebih Awal
+          </Link>
+          <Link href={`/study/${deck.id}?mode=free`} onClick={() => setOpenMenuId(null)} className="flex min-h-9 items-center gap-2 px-3 py-2 hover:bg-[var(--surface-muted)]">
+            <Sparkles className="w-3.5 h-3.5 text-[var(--matcha)]" />Latihan Bebas
+          </Link>
+          </div>
+        </details>
         <div className="my-1 border-t border-[var(--border)]" />
-        <Link
-          href={`/decks/${deck.id}`}
-          className="flex items-center gap-2 px-3 py-2 hover:bg-[var(--surface-muted)]"
-        >
-          <BookOpen className="w-3.5 h-3.5 text-[var(--muted)]" />
-          Kelola Catatan
-        </Link>
-        <Link
+        <button type="button" onClick={async () => {
+          setOpenMenuId(null);
+          setSettingsDeck(deck);
+          setSettingsLoading(true);
+          setSettingsError("");
+          try {
+            const res = await fetch(`/api/decks/${deck.id}`);
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.error || "Gagal memuat pengaturan.");
+            setDailyLimitInput(data.deck?.stats?.dailyReviewLimit == null ? "" : String(data.deck.stats.dailyReviewLimit));
+            setMaximumIntervalInput(data.deck?.maximumInterval == null ? "" : String(data.deck.maximumInterval));
+          } catch (error) {
+            setSettingsError(error instanceof Error ? error.message : "Gagal memuat pengaturan.");
+          } finally {
+            setSettingsLoading(false);
+          }
+        }} className="flex min-h-9 w-full items-center gap-2 px-3 py-2 text-left hover:bg-[var(--surface-muted)]">
+          <Settings className="w-3.5 h-3.5 shrink-0 text-[var(--muted)]" />Pengaturan Deck
+        </button>
+        <details className="group">
+          <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2 hover:bg-[var(--surface-muted)] [&::-webkit-details-marker]:hidden">
+            <BookOpen className="w-3.5 h-3.5 text-[var(--muted)]" />
+            Kelola kartu & deck
+            <ChevronRight className="ml-auto size-3.5 transition-transform group-open:rotate-90" />
+          </summary>
+          <div className="mx-2 mb-1 ml-4 overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--surface-muted)]/70 py-1">
+          <Link
           href={`/quick-add?deckId=${deck.id}`}
-          className="flex items-center gap-2 px-3 py-2 hover:bg-[var(--surface-muted)]"
+          className="flex min-h-9 items-center gap-2 px-3 py-2 hover:bg-[var(--surface-muted)]"
         >
           <Plus className="w-3.5 h-3.5 text-[var(--muted)]" />
           Tambah Kartu
@@ -685,7 +736,7 @@ export default function DashboardPage() {
             setNewParentId(deck.id);
             setShowCreate(true);
           }}
-          className="w-full flex items-center gap-2 px-3 py-2 text-left hover:bg-[var(--surface-muted)]"
+          className="w-full flex min-h-9 items-center gap-2 px-3 py-2 text-left hover:bg-[var(--surface-muted)]"
         >
           <FolderPlus className="w-3.5 h-3.5 text-[var(--muted)]" />
           Buat Subdeck
@@ -696,7 +747,7 @@ export default function DashboardPage() {
             setOpenMenuId(null);
             setRenameTarget(deck);
           }}
-          className="w-full flex items-center gap-2 px-3 py-2 text-left hover:bg-[var(--surface-muted)]"
+          className="w-full flex min-h-9 items-center gap-2 px-3 py-2 text-left hover:bg-[var(--surface-muted)]"
         >
           <Pencil className="w-3.5 h-3.5 text-[var(--muted)]" />
           Ubah Nama
@@ -707,28 +758,37 @@ export default function DashboardPage() {
             setOpenMenuId(null);
             setMoveTarget(deck);
           }}
-          className="w-full flex items-center gap-2 px-3 py-2 text-left hover:bg-[var(--surface-muted)]"
+          className="w-full flex min-h-9 items-center gap-2 px-3 py-2 text-left hover:bg-[var(--surface-muted)]"
         >
           <FolderInput className="w-3.5 h-3.5 text-[var(--muted)]" />
           Pindah Deck
         </button>
-        <div className="my-1 border-t border-[var(--border)]" />
+          </div>
+        </details>
+        <details className="group">
+          <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2 hover:bg-[var(--surface-muted)] [&::-webkit-details-marker]:hidden">
+            <Package className="w-3.5 h-3.5 text-[var(--muted)]" />
+            Ekspor
+            <ChevronRight className="ml-auto size-3.5 transition-transform group-open:rotate-90" />
+          </summary>
+        <div className="mx-2 mb-1 ml-4 overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--surface-muted)]/70 py-1">
         <a
           href={`/api/export?format=apkg&deckId=${deck.id}&includeSubdecks=true`}
           onClick={() => setOpenMenuId(null)}
-          className="flex items-center gap-2 px-3 py-2 hover:bg-[var(--surface-muted)]"
+          className="flex min-h-9 items-center gap-2 px-3 py-2 hover:bg-[var(--surface-muted)]"
         >
-          <Package className="w-3.5 h-3.5 text-[var(--accent)]" />
           Export .apkg
         </a>
         <a
           href={`/api/export?format=txt&deckId=${deck.id}&includeSubdecks=true`}
           onClick={() => setOpenMenuId(null)}
-          className="flex items-center gap-2 px-3 py-2 hover:bg-[var(--surface-muted)]"
+          className="flex min-h-9 items-center gap-2 px-3 py-2 hover:bg-[var(--surface-muted)]"
         >
           <FileText className="w-3.5 h-3.5 text-[var(--muted)]" />
           Export .txt
         </a>
+        </div>
+        </details>
         <div className="my-1 border-t border-[var(--border)]" />
         <button
           type="button"
@@ -779,12 +839,33 @@ export default function DashboardPage() {
           return (
             <div key={sub.id} className="space-y-1">
               <div
+                draggable
+                onDragStart={(e) => {
+                  e.stopPropagation();
+                  e.dataTransfer.effectAllowed = "move";
+                  e.dataTransfer.setData("text/plain", sub.id);
+                  setDraggedSubdeckId(sub.id);
+                }}
+                onDragEnd={() => setDraggedSubdeckId(null)}
+                onDragOver={(e) => {
+                  if (draggedSubdeckId && draggedSubdeckId !== sub.id) {
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = "move";
+                  }
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  const sourceId = e.dataTransfer.getData("text/plain") || draggedSubdeckId;
+                  if (sourceId) reorderSubdeck(parentId, sourceId, sub.id);
+                  setDraggedSubdeckId(null);
+                }}
                 onClick={(e) => {
                   e.stopPropagation();
                   router.push(`/decks/${sub.id}`);
                 }}
                 style={{ paddingLeft: `${Math.min(depth - 1, 3) * 8}px` }}
-                className="grid min-h-10 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 rounded-lg py-1.5 pr-1 hover:bg-[var(--surface-muted)]/60 transition-colors cursor-pointer"
+                className={`grid min-h-10 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 rounded-lg py-1.5 pr-1 hover:bg-[var(--surface-muted)]/60 transition-colors cursor-grab active:cursor-grabbing ${draggedSubdeckId === sub.id ? "opacity-45" : ""}`}
               >
                 <div className="grid min-w-0 grid-cols-[1rem_minmax(0,1fr)] items-center gap-x-2 @min-[21rem]:grid-cols-[1rem_minmax(0,1fr)_auto]">
                   {hasGrandkids ? (
@@ -1043,11 +1124,11 @@ export default function DashboardPage() {
             {deck.subdeckCount > 0 && ` · ${deck.subdeckCount} subdeck`}
           </p>
 
-          <div className={`flex items-center gap-1.5 pt-1 text-xs font-medium leading-5 ${deck.pendingDueCount > 0 ? "text-rose-700 dark:text-rose-300" : deck.newCount > 0 ? "text-sky-700 dark:text-sky-300" : "text-emerald-700 dark:text-emerald-300"}`}>
+          <div className={`flex items-center gap-1.5 pt-1 text-xs font-medium leading-5 ${deck.dueCount > 0 ? "text-rose-700 dark:text-rose-300" : deck.newCount > 0 ? "text-sky-700 dark:text-sky-300" : "text-emerald-700 dark:text-emerald-300"}`}>
             {deck.dueCount > 0
               ? <><Clock className="size-3.5 shrink-0" aria-hidden="true" />Perlu review</>
               : deck.pendingDueCount > 0
-                ? <><Clock className="size-3.5 shrink-0" aria-hidden="true" />Batas review harian tercapai</>
+                ? <><CheckCircle2 className="size-3.5 shrink-0" aria-hidden="true" />Selesai</>
               : deck.newCount > 0
                 ? <><Sparkles className="size-3.5 shrink-0" aria-hidden="true" />Siap dipelajari</>
                 : <><CheckCircle2 className="size-3.5 shrink-0" aria-hidden="true" />Selesai</>}
@@ -1561,6 +1642,44 @@ export default function DashboardPage() {
               </div>
             </section>
           )}
+        </div>
+      )}
+
+      {settingsDeck && (
+        <div onClick={() => !settingsSaving && setSettingsDeck(null)} className="fixed inset-0 z-50 flex items-end justify-center bg-black/55 p-0 backdrop-blur-xs sm:items-center sm:p-4">
+          <form onClick={(e) => e.stopPropagation()} onSubmit={async (e) => {
+            e.preventDefault();
+            const limit = dailyLimitInput.trim() ? Number(dailyLimitInput) : null;
+            const interval = maximumIntervalInput.trim() ? Number(maximumIntervalInput) : null;
+            if ((limit !== null && (!Number.isInteger(limit) || limit < 1 || limit > 5000)) || (interval !== null && (!Number.isInteger(interval) || interval < 7 || interval > 3650))) {
+              setSettingsError("Batas review harus 1–5000 dan interval maksimum 7–3650 hari.");
+              return;
+            }
+            setSettingsSaving(true);
+            setSettingsError("");
+            try {
+              const res = await fetch(`/api/decks/${settingsDeck.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ dailyReviewLimit: limit, maximumInterval: interval }) });
+              const data = await res.json().catch(() => ({}));
+              if (!res.ok) throw new Error(data.error || "Gagal menyimpan pengaturan.");
+              setSettingsDeck(null);
+              await loadData();
+            } catch (error) {
+              setSettingsError(error instanceof Error ? error.message : "Gagal menyimpan pengaturan.");
+            } finally {
+              setSettingsSaving(false);
+            }
+          }} className="w-full max-w-lg space-y-4 rounded-t-3xl border border-[var(--border)] bg-[var(--surface)] p-5 shadow-2xl sm:rounded-2xl">
+            <div className="flex items-start justify-between border-b border-[var(--border)] pb-3">
+              <div><h2 className="text-base font-bold">Pengaturan Deck</h2><p className="mt-1 text-xs text-[var(--muted)]">{settingsDeck.name}</p></div>
+              <button type="button" onClick={() => setSettingsDeck(null)} aria-label="Tutup pengaturan" className="grid size-8 place-items-center rounded-lg border border-[var(--border)]"><X className="size-4" /></button>
+            </div>
+            {settingsLoading ? <p className="py-5 text-sm text-[var(--muted)]">Memuat pengaturan…</p> : <>
+              <label className="block space-y-1.5 text-xs"><span className="font-semibold">Batas review harian</span><input type="number" min="1" max="5000" value={dailyLimitInput} onChange={(e) => setDailyLimitInput(e.target.value)} placeholder="Ikuti pengaturan global" className="w-full rounded-xl border border-[var(--border)] bg-transparent px-3 py-2.5 text-sm" /><span className="text-[var(--muted)]">Kosongkan untuk mengikuti batas global.</span></label>
+              <label className="block space-y-1.5 text-xs"><span className="font-semibold">Interval maksimum (hari)</span><input type="number" min="7" max="3650" value={maximumIntervalInput} onChange={(e) => setMaximumIntervalInput(e.target.value)} placeholder="Ikuti pengaturan global" className="w-full rounded-xl border border-[var(--border)] bg-transparent px-3 py-2.5 text-sm" /><span className="text-[var(--muted)]">Kosongkan untuk mengikuti batas global.</span></label>
+            </>}
+            {settingsError && <p role="alert" className="rounded-lg bg-rose-500/10 px-3 py-2 text-xs text-rose-600">{settingsError}</p>}
+            <div className="flex justify-end gap-2"><button type="button" onClick={() => setSettingsDeck(null)} className="rounded-lg px-3 py-2 text-xs text-[var(--muted)]">Batal</button><button type="submit" disabled={settingsLoading || settingsSaving} className="rounded-lg bg-[var(--accent)] px-4 py-2 text-xs font-semibold text-[var(--accent-fg)] disabled:opacity-50">{settingsSaving ? "Menyimpan…" : "Simpan"}</button></div>
+          </form>
         </div>
       )}
 

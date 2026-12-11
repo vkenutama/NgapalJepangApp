@@ -22,7 +22,9 @@ export async function GET(req: NextRequest) {
           createdAt: true,
         },
       });
-      return NextResponse.json({ decks });
+      const sortOrderRows = await prisma.$queryRaw<{ id: string; sortOrder: number }[]>`SELECT "id", "sortOrder" FROM "Deck"`;
+      const sortOrderById = new Map(sortOrderRows.map((row) => [row.id, row.sortOrder]));
+      return NextResponse.json({ decks: decks.map((deck) => ({ ...deck, sortOrder: sortOrderById.get(deck.id) ?? 0 })) });
     }
 
     const now = new Date();
@@ -67,6 +69,8 @@ export async function GET(req: NextRequest) {
     ]);
 
     const todayReviews = todayLogs.length;
+    const sortOrderRows = await prisma.$queryRaw<{ id: string; sortOrder: number }[]>`SELECT "id", "sortOrder" FROM "Deck"`;
+    const sortOrderById = new Map(sortOrderRows.map((row) => [row.id, row.sortOrder]));
     const reviewedTodayByDeck = new Map<string, number>();
     for (const log of todayLogs) {
       if (!log.fsrsApplied) continue;
@@ -177,6 +181,7 @@ export async function GET(req: NextRequest) {
         description: deck.description,
         category: deck.category,
         parentId: deck.parentId,
+        sortOrder: sortOrderById.get(deck.id) ?? 0,
         pinned:
           (deck as { pinned?: boolean }).pinned ??
           pinnedMap.get(deck.id) ??

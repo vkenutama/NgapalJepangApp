@@ -515,6 +515,21 @@ export async function PATCH(
   try {
     const { id } = await context.params;
     const body = await req.json();
+    if (Array.isArray(body.subdeckOrder)) {
+      const order = body.subdeckOrder;
+      if (!order.every((item: unknown) => typeof item === "string") || new Set(order).size !== order.length) {
+        return NextResponse.json({ error: "Urutan subdeck tidak valid." }, { status: 400 });
+      }
+      const siblings = await prisma.deck.findMany({ where: { parentId: id }, select: { id: true } });
+      const siblingIds = new Set(siblings.map((item) => item.id));
+      if (order.length !== siblingIds.size || order.some((childId: string) => !siblingIds.has(childId))) {
+        return NextResponse.json({ error: "Urutan harus berisi semua subdeck dari parent ini." }, { status: 400 });
+      }
+      await prisma.$transaction(order.map((childId: string, index: number) =>
+        prisma.$executeRaw`UPDATE "Deck" SET "sortOrder" = ${index} WHERE "id" = ${childId} AND "parentId" = ${id}`
+      ));
+      return NextResponse.json({ ok: true });
+    }
     const parsedLimit =
       body.dailyReviewLimit === null || body.dailyReviewLimit === ""
         ? null

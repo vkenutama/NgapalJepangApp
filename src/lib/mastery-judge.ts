@@ -168,11 +168,16 @@ export function gradeReadingAnswer(
   userInput: string,
   targetReading: string
 ): { score: number; normalizedInput: string; normalizedTarget: string } {
-  const normIn = toHiragana(userInput);
+  // Accept natural separators/spacing in typed answers (e.g. "aida, ma")
+  // while comparing the actual kana sequence.
+  const compactReading = (value: string) =>
+    toHiragana(value).replace(/[\s\p{P}\p{S}]/gu, "");
+  const normIn = compactReading(userInput);
   const targets = targetReading
     .split(/[/／、,・\n]+/)
-    .map((t) => toHiragana(t))
+    .map((t) => compactReading(t))
     .filter(Boolean);
+  const combinedTarget = compactReading(targetReading);
 
   if (!normIn || targets.length === 0) {
     return {
@@ -201,6 +206,12 @@ export function gradeReadingAnswer(
       bestScore = calibrated;
       bestTarget = normTarget;
     }
+  }
+
+  // Some cards use separators to show a combined reading or reading parts.
+  // Accept the full sequence too, without removing individual alternatives.
+  if (normIn === combinedTarget) {
+    return { score: 1, normalizedInput: normIn, normalizedTarget: combinedTarget };
   }
 
   return {

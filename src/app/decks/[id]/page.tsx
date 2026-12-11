@@ -337,6 +337,7 @@ export default function DeckDetailPage() {
   const [showModePicker, setShowModePicker] = useState(false);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [showLimitModal, setShowLimitModal] = useState(false);
+  const settingsQueryHandled = useRef(false);
   const [deckNameInput, setDeckNameInput] = useState("");
   const [deckDescInput, setDeckDescInput] = useState("");
   const [deckCategoryInput, setDeckCategoryInput] = useState("mixed");
@@ -703,6 +704,17 @@ export default function DeckDetailPage() {
 
   const filteredNotes = deck?.notes ?? [];
   const totalFilteredCount = deck?.totalFilteredNotes ?? filteredNotes.length;
+
+  useEffect(() => {
+    if (
+      deck &&
+      !settingsQueryHandled.current &&
+      new URLSearchParams(window.location.search).get("settings") === "1"
+    ) {
+      settingsQueryHandled.current = true;
+      openLimitModal();
+    }
+  }, [deck]);
 
   if (loading) {
     return <div className="p-6 text-sm text-stone-500">Memuat deck...</div>;

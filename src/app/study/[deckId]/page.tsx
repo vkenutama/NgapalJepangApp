@@ -335,6 +335,7 @@ function StudyPageInner() {
     }[]
   >([]);
   const questionStartMsRef = useRef<number>(Date.now());
+  const typedAnswerInputRef = useRef<HTMLInputElement>(null);
   const lastAutoSpokenKeyRef = useRef<string>("");
   const cardsRef = useRef<StudyCard[]>(cards);
   cardsRef.current = cards;
@@ -590,6 +591,24 @@ function StudyPageInner() {
           Boolean(currentCard && getFrontBack(currentCard).isReverse)
         )
       : selectedChallenge;
+
+  useEffect(() => {
+    if (
+      (cardStyle === "write" ||
+        (cardStyle === "system" &&
+          (activeChallenge === "type_reading" ||
+            activeChallenge === "cloze_context" ||
+            activeChallenge === "produce_japanese" ||
+            activeChallenge === "type_meaning"))) &&
+      !writeResult &&
+      !systemJudgment &&
+      !systemSubmitting &&
+      !gradingSemantic
+    ) {
+      typedAnswerInputRef.current?.focus();
+    }
+  }, [activeChallenge, cardStyle, gradingSemantic, index, systemJudgment, systemSubmitting, writeResult]);
+
   const challengeReason =
     mode === "weak" && currentCard?.selectionReason
       ? currentCard.selectionReason
@@ -2310,6 +2329,7 @@ function StudyPageInner() {
                       className="space-y-2.5"
                     >
                       <input
+                        ref={typedAnswerInputRef}
                         type="text"
                         value={typedAnswer}
                         onChange={(e) => setTypedAnswer(e.target.value)}
@@ -2693,6 +2713,7 @@ function StudyPageInner() {
                   className="space-y-3"
                 >
                   <input
+                    ref={typedAnswerInputRef}
                     type="text"
                     value={typedAnswer}
                     onChange={(e) => setTypedAnswer(e.target.value)}

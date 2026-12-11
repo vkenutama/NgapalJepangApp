@@ -17,6 +17,7 @@ model Deck {
   description      String?
   category         String   @default("mixed") // "bunpou" | "kotoba" | "mixed"
   parentId         String?
+  sortOrder        Int      @default(0)
   dailyReviewLimit Int? // Optional per-deck max FSRS reviews per day (null = global AppSettings)
   maximumInterval  Int? // Optional per-deck FSRS interval cap (null = global AppSettings)
   cardTemplateJson String? // Optional per-deck Anki-style Front/Back & StudyFieldRoles override JSON
