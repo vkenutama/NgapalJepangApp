@@ -137,6 +137,7 @@ export default function BookmarksPage() {
   const [targetDeckId, setTargetDeckId] = useState("");
   const [createReverse, setCreateReverse] = useState(false);
   const [promoting, setPromoting] = useState(false);
+  const [deletingSelected, setDeletingSelected] = useState(false);
   const [banner, setBanner] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [newDelta, setNewDelta] = useState(0);
@@ -412,6 +413,60 @@ export default function BookmarksPage() {
     await loadData();
   }
 
+  async function handleDeleteSelected() {
+    const idsToDelete = selectedItems.map((item) => item.id);
+    if (idsToDelete.length === 0 || deletingSelected) return;
+
+    if (
+      !(await confirmDialog({
+        title: "Hapus Item Terpilih",
+        message: `Hapus ${idsToDelete.length} item terpilih dari Bookmark? Tindakan ini tidak dapat dibatalkan.`,
+        confirmLabel: `Hapus ${idsToDelete.length} Item`,
+        variant: "danger",
+      }))
+    ) {
+      return;
+    }
+
+    setDeletingSelected(true);
+    setErrorMsg(null);
+    setBanner(null);
+
+    try {
+      const results = await Promise.allSettled(
+        idsToDelete.map(async (id) => {
+          const response = await fetch(`/api/inbox/${id}`, { method: "DELETE" });
+          if (!response.ok) {
+            const data = await response.json().catch(() => ({}));
+            throw new Error(data.error || `Gagal menghapus item ${id}`);
+          }
+          return id;
+        })
+      );
+      const deletedIds = results.flatMap((result) =>
+        result.status === "fulfilled" ? [result.value] : []
+      );
+      const failedCount = results.length - deletedIds.length;
+
+      setSelectedIds((prev) => prev.filter((id) => !deletedIds.includes(id)));
+      if (deletedIds.length > 0) {
+        window.dispatchEvent(new CustomEvent("ngapal:bookmark-added"));
+      }
+      if (failedCount > 0) {
+        setErrorMsg(
+          `${deletedIds.length} item berhasil dihapus, tetapi ${failedCount} item gagal dihapus. Coba lagi untuk item yang tersisa.`
+        );
+      } else {
+        setBanner(`Berhasil menghapus ${deletedIds.length} item dari Bookmark.`);
+      }
+      await loadData();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Gagal menghapus item terpilih.");
+    } finally {
+      setDeletingSelected(false);
+    }
+  }
+
   async function handlePromote(idsToPromote: string[]) {
     if (idsToPromote.length === 0 || !targetDeckId) return;
     setPromoting(true);
@@ -600,7 +655,27 @@ export default function BookmarksPage() {
           </button>
 
           {selectedItems.length > 0 && (
-            <button type="button" onClick={() => setSelectedIds([])} className="px-3 py-2 text-xs font-medium text-[var(--muted)] hover:text-[var(--foreground)] rounded-xl focus-visible:outline-2 focus-visible:outline-[var(--accent)]">Batal Pilih</button>
+            <>
+              <button
+                type="button"
+                disabled={deletingSelected}
+                onClick={() => void handleDeleteSelected()}
+                className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-rose-300 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100 focus-visible:outline-2 focus-visible:outline-rose-500 disabled:opacity-50 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-300 dark:hover:bg-rose-950"
+              >
+                <Trash2 className="size-3.5" aria-hidden="true" />
+                {deletingSelected
+                  ? "Menghapus…"
+                  : `Hapus Terpilih (${selectedItems.length})`}
+              </button>
+              <button
+                type="button"
+                disabled={deletingSelected}
+                onClick={() => setSelectedIds([])}
+                className="px-3 py-2 text-xs font-medium text-[var(--muted)] hover:text-[var(--foreground)] rounded-xl focus-visible:outline-2 focus-visible:outline-[var(--accent)] disabled:opacity-50"
+              >
+                Batal Pilih
+              </button>
+            </>
           )}
         </div>
       </BookmarkTextExport>
