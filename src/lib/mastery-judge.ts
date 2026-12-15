@@ -168,16 +168,22 @@ export function gradeReadingAnswer(
   userInput: string,
   targetReading: string
 ): { score: number; normalizedInput: string; normalizedTarget: string } {
+  const strippedTargetReading = targetReading
+    .replace(/\([^)]*\)/g, " ")
+    .replace(/（[^）]*）/g, " ")
+    .trim();
+  const effectiveTargetReading = strippedTargetReading || targetReading;
+
   // Accept natural separators/spacing in typed answers (e.g. "aida, ma")
   // while comparing the actual kana sequence.
   const compactReading = (value: string) =>
     toHiragana(value).replace(/[\s\p{P}\p{S}]/gu, "");
   const normIn = compactReading(userInput);
-  const targets = targetReading
+  const targets = effectiveTargetReading
     .split(/[/／、,・\n]+/)
     .map((t) => compactReading(t))
     .filter(Boolean);
-  const combinedTarget = compactReading(targetReading);
+  const combinedTarget = compactReading(effectiveTargetReading);
 
   if (!normIn || targets.length === 0) {
     return {
@@ -298,10 +304,12 @@ export function gradeJapaneseProduction(
   targetWord: string,
   targetReading?: string
 ): { score: number; normalizedInput: string; normalizedTarget: string } {
-  const cleanIn = stripFurigana(userInput).replace(/\s+/g, "").trim();
+  const cleanIn = stripFurigana(userInput)
+    .replace(/[\s\p{P}\p{S}]+/gu, "")
+    .trim();
   const cleanWord = stripFurigana(targetWord)
     .replace(/^[〜～~\s]+|[〜～~\s]+$/g, "")
-    .replace(/\s+/g, "")
+    .replace(/[\s\p{P}\p{S}]+/gu, "")
     .trim();
 
   if (!cleanIn) {
@@ -548,7 +556,7 @@ export function computeSystemJudgment(
   let readingHitDelta = 0;
   let recallHitDelta = 0;
 
-  if (accuracyScore < 0.52) {
+  if (accuracyScore < 0.45) {
     rating = 1;
     ratingLabel = "Again";
     verdict = "wrong";

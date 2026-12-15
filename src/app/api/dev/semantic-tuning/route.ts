@@ -28,6 +28,8 @@ const postBodySchema = z.discriminatedUnion("action", [
         z.object({
           userInput: z.string(),
           targetMeaning: z.string(),
+          notes: z.string().optional(),
+          contextSentence: z.string().optional(),
         })
       )
       .min(1)
@@ -93,12 +95,23 @@ export async function POST(req: NextRequest) {
       const res = await gradeMeaningSemantic({
         userInput: c.userInput,
         targetMeaning: c.targetMeaning,
+        context:
+          c.notes || c.contextSentence
+            ? {
+                ...(c.notes ? { notes: c.notes } : {}),
+                ...(c.contextSentence
+                  ? { contextSentence: c.contextSentence }
+                  : {}),
+              }
+            : undefined,
         tuningOverride: config,
       });
       const latencyMs = Date.now() - t0;
       results.push({
         userInput: c.userInput,
         targetMeaning: c.targetMeaning,
+        notes: c.notes,
+        contextSentence: c.contextSentence,
         ...res,
         latencyMs,
       });

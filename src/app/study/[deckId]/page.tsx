@@ -43,8 +43,10 @@ import { SpeechInputPad } from "@/components/SpeechInputPad";
 import { useFurigana, type FuriganaMode } from "@/components/FuriganaProvider";
 import { useTts } from "@/components/TtsProvider";
 import {
+  buildMeaningGradeContext,
   type AnswerGradeResult,
   type AnswerMatchMethod,
+  type AnswerMatchSource,
 } from "@/lib/answer-grader";
 import { gradeMeaningHybrid } from "@/lib/semantic-grade-client";
 import { gradeJapaneseSpeech } from "@/lib/speech-judge";
@@ -303,6 +305,7 @@ function StudyPageInner() {
   const [gradingSemantic, setGradingSemantic] = useState(false);
   const [systemMatchInfo, setSystemMatchInfo] = useState<{
     method?: AnswerMatchMethod;
+    source?: AnswerMatchSource;
     reason?: string;
   } | null>(null);
   const [sprintMode, setSprintMode] = useState(false);
@@ -608,6 +611,12 @@ function StudyPageInner() {
       typedAnswerInputRef.current?.focus();
     }
   }, [activeChallenge, cardStyle, gradingSemantic, index, systemJudgment, systemSubmitting, writeResult]);
+
+  useEffect(() => {
+    if (cardStyle === "system" || cardStyle === "write") {
+      fetch("/api/study/grade-meaning?warmup=1").catch(() => {});
+    }
+  }, [cardStyle]);
 
   const challengeReason =
     mode === "weak" && currentCard?.selectionReason
@@ -1965,6 +1974,7 @@ function StudyPageInner() {
             roles,
             readingVal,
             setsuzokuVal,
+            contextVal,
             isReverse,
             frontDefs,
             backDefs,
@@ -2311,9 +2321,17 @@ function StudyPageInner() {
                         } else {
                           setGradingSemantic(true);
                           try {
-                            const res = await gradeMeaningHybrid(typedAnswer, back);
+                            const meaningContext = isReverse
+                              ? undefined
+                              : buildMeaningGradeContext(fields, contextVal);
+                            const res = await gradeMeaningHybrid(
+                              typedAnswer,
+                              back,
+                              meaningContext
+                            );
                             setSystemMatchInfo({
                               method: res.matchMethod,
+                              source: res.matchedSource,
                               reason: res.reason,
                             });
                             await submitSystemAttempt(
@@ -2412,6 +2430,21 @@ function StudyPageInner() {
                         {systemMatchInfo?.method === "semantic" && (
                           <span className="inline-flex items-center px-1.5 py-0.5 rounded-md bg-black/10 dark:bg-white/10 text-[10px] font-semibold">
                             AI Semantik
+                          </span>
+                        )}
+                        {systemMatchInfo?.source &&
+                          systemMatchInfo.source !== "meaning" && (
+                            <span className="inline-flex items-center px-1.5 py-0.5 rounded-md bg-black/10 dark:bg-white/10 text-[10px] font-semibold">
+                              {systemMatchInfo.source === "context"
+                                ? "Dari Contoh Kalimat"
+                                : systemMatchInfo.source === "nuance"
+                                  ? "Dari Nuansa"
+                                  : "Dari Catatan"}
+                            </span>
+                          )}
+                        {systemMatchInfo?.reason && (
+                          <span className="text-[11px] opacity-85">
+                            • {systemMatchInfo.reason}
                           </span>
                         )}
                       </div>
@@ -2704,7 +2737,14 @@ function StudyPageInner() {
                     if (!typedAnswer.trim() || writeResult || gradingSemantic) return;
                     setGradingSemantic(true);
                     try {
-                      const res = await gradeMeaningHybrid(typedAnswer, back);
+                      const meaningContext = isReverse
+                        ? undefined
+                        : buildMeaningGradeContext(fields, contextVal);
+                      const res = await gradeMeaningHybrid(
+                        typedAnswer,
+                        back,
+                        meaningContext
+                      );
                       setWriteResult(res);
                     } finally {
                       setGradingSemantic(false);
@@ -2747,6 +2787,16 @@ function StudyPageInner() {
                               AI Semantik
                             </span>
                           )}
+                          {writeResult.matchedSource &&
+                            writeResult.matchedSource !== "meaning" && (
+                              <span className="inline-flex items-center px-1.5 py-0.5 rounded-md bg-black/10 dark:bg-white/10 text-[10px] font-semibold">
+                                {writeResult.matchedSource === "context"
+                                  ? "Dari Contoh Kalimat"
+                                  : writeResult.matchedSource === "nuance"
+                                    ? "Dari Nuansa"
+                                    : "Dari Catatan"}
+                              </span>
+                            )}
                         </div>
                         <div className="text-xs opacity-80 mt-0.5">
                           Kecocokan: {Math.round(writeResult.score * 100)}% •

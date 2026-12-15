@@ -11,6 +11,12 @@ import {
 const gradeRequestSchema = z.object({
   userInput: z.string(),
   targetMeaning: z.string(),
+  context: z
+    .object({
+      notes: z.string().optional(),
+      contextSentence: z.string().optional(),
+    })
+    .optional(),
 });
 
 export async function GET(req: NextRequest) {
@@ -32,9 +38,9 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const { userInput, targetMeaning } = parsed.data;
+    const { userInput, targetMeaning, context } = parsed.data;
     const tuning = getSemanticTuningConfig();
-    const lexical = gradeTypedAnswer(userInput, targetMeaning);
+    const lexical = gradeTypedAnswer(userInput, targetMeaning, context);
 
     if (lexical.score >= tuning.lexicalBypassThreshold) {
       return NextResponse.json({
@@ -46,6 +52,7 @@ export async function POST(req: NextRequest) {
     const result = await gradeMeaningSemantic({
       userInput,
       targetMeaning,
+      context,
     });
 
     return NextResponse.json({

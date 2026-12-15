@@ -2,10 +2,17 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import {
+  ALMOST_SCORE_THRESHOLD,
+  CORRECT_SCORE_THRESHOLD,
+  STRONG_SUPPLEMENTARY_CAP,
+  WEAK_SUPPLEMENTARY_CAP,
   extractCandidateMeanings,
+  extractSupplementaryCandidates,
   gradeTypedAnswer,
   normalizeText,
   type AnswerGradeResult,
+  type AnswerMatchSource,
+  type MeaningGradeContext,
 } from "@/lib/answer-grader";
 
 export const SEMANTIC_MODEL_ID = "Xenova/paraphrase-multilingual-MiniLM-L12-v2";
@@ -21,9 +28,9 @@ export interface SemanticTuningConfig {
 
 export const DEFAULT_SEMANTIC_TUNING: SemanticTuningConfig = {
   lexicalBypassThreshold: 0.82,
-  correctSimilarityThreshold: 0.78,
-  almostSimilarityThreshold: 0.62,
-  timeoutMs: 8000,
+  correctSimilarityThreshold: 0.72,
+  almostSimilarityThreshold: 0.52,
+  timeoutMs: 12000,
 };
 
 function getCacheBaseDir(): string {
@@ -244,23 +251,27 @@ function calibrateSemanticScore(
       correctSimilarityThreshold - almostSimilarityThreshold
     );
     const t = (similarity - almostSimilarityThreshold) / span;
-    return 0.55 + t * 0.26;
+    return 0.48 + t * 0.33;
   }
-  return Math.max(0, (similarity / Math.max(0.1, almostSimilarityThreshold)) * 0.5);
+  return Math.max(
+    0,
+    (similarity / Math.max(0.1, almostSimilarityThreshold)) * 0.44
+  );
 }
 
 export async function gradeMeaningSemantic(params: {
   userInput: string;
   targetMeaning: string;
+  context?: MeaningGradeContext;
   timeoutMs?: number;
   tuningOverride?: Partial<SemanticTuningConfig>;
 }): Promise<AnswerGradeResult & { semanticSimilarity?: number; lexicalScore?: number }> {
   const config = params.tuningOverride
     ? sanitizeTuningConfig({ ...getSemanticTuningConfig(), ...params.tuningOverride })
     : getSemanticTuningConfig();
-  const { userInput, targetMeaning } = params;
+  const { userInput, targetMeaning, context } = params;
   const timeoutMs = params.timeoutMs ?? config.timeoutMs;
-  const lexical = gradeTypedAnswer(userInput, targetMeaning);
+  const lexical = gradeTypedAnswer(userInput, targetMeaning, context);
 
   if (lexical.score >= config.lexicalBypassThreshold) {
     return { ...lexical, lexicalScore: lexical.score };
@@ -275,62 +286,129 @@ export async function gradeMeaningSemantic(params: {
   try {
     const evalPromise = (async () => {
       const inputVec = await embedText(normInput);
-      let bestSim = -1;
-      let bestTarget = lexical.matchedTarget || candidates[0];
+      let bestPrimarySim = -1;
+      let bestPrimaryTarget = lexical.matchedTarget || candidates[0];
 
       for (const cand of candidates) {
         if (!cand) continue;
         const candVec = await embedText(cand);
         const sim = cosineSimilarity(inputVec, candVec);
-        if (sim > bestSim) {
-          bestSim = sim;
-          bestTarget = cand;
+        if (sim > bestPrimarySim) {
+          bestPrimarySim = sim;
+          bestPrimaryTarget = cand;
         }
       }
 
-      const semanticScore = calibrateSemanticScore(bestSim, config);
-      const finalScore = Math.max(lexical.score, semanticScore);
-      const usedSemantic = semanticScore > lexical.score;
+      const primarySemanticScore = calibrateSemanticScore(bestPrimarySim, config);
+      let bestScore = Math.max(lexical.score, primarySemanticScore);
+      let bestTarget =
+        primarySemanticScore > lexical.score
+          ? bestPrimaryTarget
+          : lexical.matchedTarget;
+      let usedSemantic = primarySemanticScore > lexical.score;
+      let matchedSource: AnswerMatchSource =
+        primarySemanticScore > lexical.score
+          ? "meaning"
+          : (lexical.matchedSource ?? "meaning");
+      let bestSim = bestPrimarySim;
+      let bestReason = usedSemantic
+        ? primarySemanticScore >= CORRECT_SCORE_THRESHOLD
+          ? `Makna selaras secara semantik (${Math.round(bestPrimarySim * 100)}%)`
+          : primarySemanticScore >= ALMOST_SCORE_THRESHOLD
+            ? `Makna cukup dekat (${Math.round(bestPrimarySim * 100)}%)`
+            : undefined
+        : lexical.reason;
 
-      if (finalScore >= 0.82) {
+      // Check supplementary candidates (nuance / notes / contextSentence) when primary < correct
+      if (bestScore < CORRECT_SCORE_THRESHOLD && normInput.length >= 4) {
+        const suppCandidates = extractSupplementaryCandidates(
+          targetMeaning,
+          context
+        )
+          .sort((a, b) => (a.tier === b.tier ? 0 : a.tier === "strong" ? -1 : 1))
+          .slice(0, 8);
+
+        const inputWordCount = normInput.split(" ").filter(Boolean).length;
+
+        for (const supp of suppCandidates) {
+          const candVec = await embedText(supp.text);
+          const sim = cosineSimilarity(inputVec, candVec);
+          let suppScore = 0;
+
+          if (supp.tier === "strong") {
+            if (sim >= config.correctSimilarityThreshold + 0.03) {
+              suppScore = Math.min(
+                STRONG_SUPPLEMENTARY_CAP,
+                calibrateSemanticScore(sim, config)
+              );
+            } else if (sim >= config.almostSimilarityThreshold + 0.02) {
+              suppScore = Math.min(0.78, calibrateSemanticScore(sim, config));
+            }
+          } else if (
+            inputWordCount >= 2 &&
+            sim >= config.correctSimilarityThreshold
+          ) {
+            suppScore = Math.min(
+              WEAK_SUPPLEMENTARY_CAP,
+              calibrateSemanticScore(sim, config)
+            );
+          }
+
+          if (suppScore > bestScore) {
+            bestScore = suppScore;
+            bestTarget = supp.text;
+            usedSemantic = true;
+            matchedSource = supp.source;
+            bestSim = sim;
+            const sourceLabel =
+              supp.source === "context"
+                ? "contoh kalimat"
+                : supp.source === "nuance"
+                  ? "catatan nuansa"
+                  : "catatan kartu";
+            bestReason = `Cocok secara semantik dengan ${sourceLabel} (${Math.round(sim * 100)}%)`;
+          }
+        }
+      }
+
+      if (bestScore >= CORRECT_SCORE_THRESHOLD) {
         return {
           verdict: "correct" as const,
-          score: finalScore,
+          score: bestScore,
           suggestedRating: 3 as const,
           suggestedLabel: "Good",
           matchedTarget: bestTarget,
           matchMethod: usedSemantic ? ("semantic" as const) : ("lexical" as const),
+          matchedSource,
           semanticSimilarity: bestSim,
           lexicalScore: lexical.score,
-          reason: usedSemantic
-            ? `Makna selaras secara semantik (${Math.round(bestSim * 100)}%)`
-            : undefined,
+          ...(bestReason ? { reason: bestReason } : {}),
         };
       }
 
-      if (finalScore >= 0.52) {
+      if (bestScore >= ALMOST_SCORE_THRESHOLD) {
         return {
           verdict: "almost" as const,
-          score: finalScore,
+          score: bestScore,
           suggestedRating: 2 as const,
           suggestedLabel: "Hard",
           matchedTarget: bestTarget,
           matchMethod: usedSemantic ? ("semantic" as const) : ("lexical" as const),
+          matchedSource,
           semanticSimilarity: bestSim,
           lexicalScore: lexical.score,
-          reason: usedSemantic
-            ? `Makna cukup dekat (${Math.round(bestSim * 100)}%)`
-            : undefined,
+          ...(bestReason ? { reason: bestReason } : {}),
         };
       }
 
       return {
         verdict: "wrong" as const,
-        score: finalScore,
+        score: bestScore,
         suggestedRating: 1 as const,
         suggestedLabel: "Again",
         matchedTarget: bestTarget,
         matchMethod: usedSemantic ? ("semantic" as const) : ("lexical" as const),
+        matchedSource,
         semanticSimilarity: bestSim,
         lexicalScore: lexical.score,
       };

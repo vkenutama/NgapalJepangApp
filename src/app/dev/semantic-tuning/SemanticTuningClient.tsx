@@ -21,6 +21,8 @@ interface TestCaseRow {
   id: string;
   userInput: string;
   targetMeaning: string;
+  notes?: string;
+  contextSentence?: string;
 }
 
 interface TestResultRow {
@@ -31,26 +33,40 @@ interface TestResultRow {
   lexicalScore?: number;
   semanticSimilarity?: number;
   matchMethod?: string;
+  matchedSource?: string;
   matchedTarget: string;
   reason?: string;
   latencyMs: number;
 }
 
 const DEFAULT_CASES: TestCaseRow[] = [
-  { id: "c1", userInput: "mengurus", targetMeaning: "mengelola / mengurus" },
-  { id: "c2", userInput: "lari", targetMeaning: "berlari" },
-  { id: "c3", userInput: "mengatur", targetMeaning: "mengelola / mengurus" },
+  { id: "c1", userInput: "terus menerus", targetMeaning: "terus-menerus melakukan... / bukan berarti..." },
+  { id: "c2", userInput: "poin, nilai", targetMeaning: "① Poin / Nilai\n② Poin penting / Inti" },
+  { id: "c3", userInput: "perwat", targetMeaning: "Perawat" },
   { id: "c4", userInput: "santap malam", targetMeaning: "makan malam" },
-  { id: "c5", userInput: "menghampiri", targetMeaning: "mendekati" },
-  { id: "c6", userInput: "tidur", targetMeaning: "makan" },
+  {
+    id: "c5",
+    userInput: "meminta arahan",
+    targetMeaning: "① Memohon atau meminta (arahan, petunjuk, keputusan, dukungan) kepada pihak yang lebih tinggi.",
+    notes: "Kolokasi bisnis wajib: 指示を仰ぐ (meminta arahan), 判断を仰ぐ (meminta keputusan).",
+    contextSentence: "① 重要な案件なので、部長の指示を仰ぎたいと思います。\nKarena ini proyek penting, saya ingin **memohon** arahan dari kepala departemen.",
+  },
+  {
+    id: "c6",
+    userInput: "jelek",
+    targetMeaning: "Sulit dilihat / tidak jelas terbaca",
+    notes: "Hati-hati dengan kanji 醜い (みにくい) yang berarti jelek/buruk rupa. Kata ini khusus untuk masalah visibilitas.",
+    contextSentence: "Karena tulisan di dokumen ini kecil dan sulit dilihat, tolong ubah ke ukuran font yang sedikit lebih besar.",
+  },
+  { id: "c7", userInput: "tidur", targetMeaning: "makan" },
 ];
 
 export function SemanticTuningClient() {
   const [config, setConfig] = useState<TuningConfig>({
     lexicalBypassThreshold: 0.82,
-    correctSimilarityThreshold: 0.78,
-    almostSimilarityThreshold: 0.62,
-    timeoutMs: 8000,
+    correctSimilarityThreshold: 0.72,
+    almostSimilarityThreshold: 0.52,
+    timeoutMs: 12000,
   });
   const [modelStatus, setModelStatus] = useState<string>("idle");
   const [cachedTargets, setCachedTargets] = useState<number>(0);
@@ -81,6 +97,10 @@ export function SemanticTuningClient() {
       .map((c) => ({
         userInput: c.userInput.trim(),
         targetMeaning: c.targetMeaning.trim(),
+        ...(c.notes?.trim() ? { notes: c.notes.trim() } : {}),
+        ...(c.contextSentence?.trim()
+          ? { contextSentence: c.contextSentence.trim() }
+          : {}),
       }))
       .filter((c) => c.userInput && c.targetMeaning);
 
@@ -389,46 +409,81 @@ export function SemanticTuningClient() {
           </button>
         </div>
 
-        <div className="space-y-2">
+        <div className="space-y-3">
           {cases.map((row) => (
-            <div key={row.id} className="grid sm:grid-cols-[1fr_1fr_auto] gap-2">
-              <input
-                type="text"
-                value={row.userInput}
-                onChange={(e) =>
-                  setCases((prev) =>
-                    prev.map((c) =>
-                      c.id === row.id ? { ...c, userInput: e.target.value } : c
+            <div
+              key={row.id}
+              className="rounded-xl border border-stone-200/80 dark:border-stone-800 p-3 space-y-2"
+            >
+              <div className="grid sm:grid-cols-[1fr_1fr_auto] gap-2">
+                <input
+                  type="text"
+                  value={row.userInput}
+                  onChange={(e) =>
+                    setCases((prev) =>
+                      prev.map((c) =>
+                        c.id === row.id ? { ...c, userInput: e.target.value } : c
+                      )
                     )
-                  )
-                }
-                placeholder="Ketikan user..."
-                className="rounded-xl border border-stone-200 dark:border-stone-700 bg-transparent px-3 py-2 text-xs text-[var(--foreground)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
-              />
-              <input
-                type="text"
-                value={row.targetMeaning}
-                onChange={(e) =>
-                  setCases((prev) =>
-                    prev.map((c) =>
-                      c.id === row.id
-                        ? { ...c, targetMeaning: e.target.value }
-                        : c
+                  }
+                  placeholder="Ketikan user..."
+                  className="rounded-xl border border-stone-200 dark:border-stone-700 bg-transparent px-3 py-2 text-xs text-[var(--foreground)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+                />
+                <input
+                  type="text"
+                  value={row.targetMeaning}
+                  onChange={(e) =>
+                    setCases((prev) =>
+                      prev.map((c) =>
+                        c.id === row.id
+                          ? { ...c, targetMeaning: e.target.value }
+                          : c
+                      )
                     )
-                  )
-                }
-                placeholder="Arti target di kartu..."
-                className="rounded-xl border border-stone-200 dark:border-stone-700 bg-transparent px-3 py-2 text-xs text-[var(--foreground)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
-              />
-              <button
-                type="button"
-                onClick={() => removeCaseRow(row.id)}
-                title="Hapus baris"
-                aria-label="Hapus baris"
-                className="p-2 rounded-xl border border-stone-200 dark:border-stone-700 text-stone-500 dark:text-stone-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 hover:text-rose-600 dark:hover:text-rose-300 transition-colors"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-              </button>
+                  }
+                  placeholder="Arti target di kartu..."
+                  className="rounded-xl border border-stone-200 dark:border-stone-700 bg-transparent px-3 py-2 text-xs text-[var(--foreground)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+                />
+                <button
+                  type="button"
+                  onClick={() => removeCaseRow(row.id)}
+                  title="Hapus baris"
+                  aria-label="Hapus baris"
+                  className="p-2 rounded-xl border border-stone-200 dark:border-stone-700 text-stone-500 dark:text-stone-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 hover:text-rose-600 dark:hover:text-rose-300 transition-colors"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <div className="grid sm:grid-cols-2 gap-2">
+                <input
+                  type="text"
+                  value={row.notes ?? ""}
+                  onChange={(e) =>
+                    setCases((prev) =>
+                      prev.map((c) =>
+                        c.id === row.id ? { ...c, notes: e.target.value } : c
+                      )
+                    )
+                  }
+                  placeholder="Opsional: Catatan / Nuansa (notes)..."
+                  className="rounded-xl border border-stone-200/80 dark:border-stone-800 bg-transparent px-3 py-1.5 text-xs text-[var(--foreground)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+                />
+                <input
+                  type="text"
+                  value={row.contextSentence ?? ""}
+                  onChange={(e) =>
+                    setCases((prev) =>
+                      prev.map((c) =>
+                        c.id === row.id
+                          ? { ...c, contextSentence: e.target.value }
+                          : c
+                      )
+                    )
+                  }
+                  placeholder="Opsional: Contoh kalimat (contextSentence)..."
+                  className="rounded-xl border border-stone-200/80 dark:border-stone-800 bg-transparent px-3 py-1.5 text-xs text-[var(--foreground)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+                />
+              </div>
             </div>
           ))}
         </div>
@@ -450,6 +505,7 @@ export function SemanticTuningClient() {
                 <th className="py-2 pr-3">Cosine</th>
                 <th className="py-2 pr-3">Final</th>
                 <th className="py-2 pr-3">Metode</th>
+                <th className="py-2 pr-3">Sumber</th>
                 <th className="py-2">Latensi</th>
               </tr>
             </thead>
@@ -490,6 +546,9 @@ export function SemanticTuningClient() {
                   </td>
                   <td className="py-2 pr-3 font-mono text-[var(--muted)]">
                     {r.matchMethod ?? "-"}
+                  </td>
+                  <td className="py-2 pr-3 font-mono text-[var(--muted)]">
+                    {r.matchedSource ?? "meaning"}
                   </td>
                   <td className="py-2 font-mono text-[var(--muted)]">
                     {r.latencyMs} ms

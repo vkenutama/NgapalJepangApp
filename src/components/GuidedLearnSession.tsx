@@ -15,7 +15,10 @@ import {
 import { FuriganaText } from "@/components/FuriganaText";
 import { MeaningText } from "@/components/MeaningText";
 import { useTts } from "@/components/TtsProvider";
-import { type AnswerGradeResult } from "@/lib/answer-grader";
+import {
+  buildMeaningGradeContext,
+  type AnswerGradeResult,
+} from "@/lib/answer-grader";
 import { gradeMeaningHybrid } from "@/lib/semantic-grade-client";
 import {
   formatPartOfSpeech,
@@ -199,10 +202,14 @@ export function GuidedLearnSession({
       if (!currentQuizCard || writeResult !== null || submitting || gradingTyped) return;
       if (!typedAnswer.trim()) return;
 
-      const { back } = getCardContent(currentQuizCard);
+      const { back, fields } = getCardContent(currentQuizCard);
       setGradingTyped(true);
       try {
-        const result = await gradeMeaningHybrid(typedAnswer, back);
+        const result = await gradeMeaningHybrid(
+          typedAnswer,
+          back,
+          buildMeaningGradeContext(fields)
+        );
         const passed = result.verdict === "correct" || result.verdict === "almost";
         setWriteResult(result);
         setQuizAnsweredCorrect(passed);
@@ -594,13 +601,28 @@ export function GuidedLearnSession({
                       : "border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-200"
                   }`}
                 >
-                  <p className="font-semibold">
-                    {writeResult.verdict === "correct"
-                      ? "Tepat!"
-                      : writeResult.verdict === "almost"
-                        ? `Hampir tepat! (${back})`
-                        : `Belum tepat. Jawaban benar: ${back}`}
+                  <p className="font-semibold flex flex-wrap items-center gap-1.5">
+                    <span>
+                      {writeResult.verdict === "correct"
+                        ? "Tepat!"
+                        : writeResult.verdict === "almost"
+                          ? `Hampir tepat! (${back})`
+                          : `Belum tepat. Jawaban benar: ${back}`}
+                    </span>
+                    {writeResult.matchedSource &&
+                      writeResult.matchedSource !== "meaning" && (
+                        <span className="inline-flex items-center px-1.5 py-0.5 rounded-md bg-black/10 dark:bg-white/10 text-[10px] font-semibold">
+                          {writeResult.matchedSource === "context"
+                            ? "Dari Contoh Kalimat"
+                            : writeResult.matchedSource === "nuance"
+                              ? "Dari Nuansa"
+                              : "Dari Catatan"}
+                        </span>
+                      )}
                   </p>
+                  {writeResult.reason && (
+                    <p className="mt-0.5 opacity-85">{writeResult.reason}</p>
+                  )}
                 </div>
               )}
             </form>
